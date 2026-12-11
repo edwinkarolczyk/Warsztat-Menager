@@ -1,6 +1,7 @@
 # WM-VERSION: 0.1
 # Plik: planista_editor_runtime.py
-# version: 1.5
+# version: 1.6
+# 1.6: edycja rodzaju bez wymiaru zachowuje dotychczasowe dane surowców.
 # 1.5: stała lista wszystkich operacji technologicznych i postępu dla wybranego półproduktu.
 # 1.4: zachowaj osobny pasek wydruków A4 i dwuklik historii.
 # 1.3: edytor rodzajów surowców obsługuje tryb „Ilość oczek”.
@@ -1303,6 +1304,7 @@ def _install_raw_kind_editor() -> None:
             "Ø" if raw_mode == "fi"
             else "Szt." if raw_mode == "szt"
             else "Ilość oczek" if raw_mode == "oczka"
+            else "Brak" if raw_mode == "brak"
             else "Wymiar"
         )
 
@@ -1317,8 +1319,11 @@ def _install_raw_kind_editor() -> None:
             "fi" if selected_mode == "Ø"
             else "szt" if selected_mode == "Szt."
             else "oczka" if selected_mode == "Ilość oczek"
+            else "brak" if selected_mode == "Brak"
             else "wymiar"
         )
+        if mode == "brak":
+            dimensions = []
         if not old_name:
             GMB._msg_error(self, "Rodzaje surowców", "Zaznacz rodzaj surowca do edycji.")
             return
@@ -1348,6 +1353,11 @@ def _install_raw_kind_editor() -> None:
                 continue
             updated = dict(rec)
             updated["rodzaj"] = new_name
+            if mode == "brak":
+                # Brak dotyczy widoczności pola, nie istniejących danych i jednostek.
+                if new_name != old_name:
+                    fresh.add_or_update_surowiec(updated)
+                continue
             size = str(updated.get("rozmiar") or updated.get("wymiar") or updated.get("fi") or "").strip()
             updated.pop("fi", None)
             updated.pop("wymiar", None)

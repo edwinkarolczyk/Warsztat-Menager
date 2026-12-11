@@ -1,5 +1,6 @@
 # WM-VERSION: 0.2
-# Wersja pliku: 2.3
+# Wersja pliku: 2.4
+# 2.4: tryb Brak i wspólna obsługa katalogu wymiarów w karcie surowca.
 # 2.3: rodzaje surowców przechowują opcjonalny katalog wymiarów/rozmiarów używany w karcie surowca.
 # 2.2: widoki Produktów pokazują aktualną jednostkę surowca półproduktu, np. 13 Oczek zamiast starego 13 szt.
 # 2.1: dodano tryb „Ilość oczek” dla rodzajów surowców i dynamiczny opis ilości w półprodukcie.
@@ -45,8 +46,8 @@ HELP = {
     "raw_id": "ID techniczne jest nadawane automatycznie i służy tylko do powiązań. Użytkownik pracuje nazwą i rozmiarem surowca.",
     "raw_name": "Wpisz czytelną nazwę surowca, np. Pręt Ø8. Nazwę można później poprawić bez zrywania powiązań.",
     "raw_type": "Wybierz rodzaj surowca: rura, profil albo pręt. Wybór ustala, czy obok podajesz Ø, pełny wymiar albo tryb sztukowy.",
-    "raw_size": "Wybierz rozmiar z listy przypisanej do rodzaju surowca albo wpisz własny. Dla trybu Szt. możesz użyć oznaczeń, np. M10.",
-    "raw_kinds": "Dodaj rodzaj, wybierz pole Ø/Wymiar/Szt. i wpisz dostępne rozmiary oddzielone przecinkami. Lista pojawi się przy dodawaniu surowca; pole nadal pozwala wpisać inny rozmiar.",
+    "raw_size": "Jeśli rodzaj ma katalog rozmiarów, wybierz wartość z listy. Bez katalogu wpisz rozmiar ręcznie. Tryb Brak ukrywa pole.",
+    "raw_kinds": "Wybierz Ø/Wymiar/Szt./Ilość oczek lub Brak. Rozmiary oddziel przecinkami. Pusta lista pozwala wpisać rozmiar ręcznie; Brak ukrywa wymiar.",
     "bars": "Podaj liczbę sztuk / pełnych sztang znajdujących się na stanie. WM sam przeliczy łączną długość i pokaże ją także w metrach.",
     "bar_length": "Podaj długość jednej sztangi w milimetrach, np. 6000. Łączny stan jest liczony jako sztangi × długość.",
     "stock": "Łączny stan długości jest zapisywany w milimetrach. Dla surowca liniowego WM pokazuje także metry.",
@@ -232,6 +233,8 @@ def _raw_dimension_label(kind: str, mode: str | None = None) -> str:
     selected = str(mode or "").strip().casefold()
     if not selected:
         selected = "wymiar" if _normalize_raw_kind(kind) == "Profil" else "fi"
+    if selected == "brak":
+        return ""
     if selected == "wymiar":
         return "Wymiar"
     if selected == "szt":
@@ -260,7 +263,7 @@ def _raw_dimension_fields(kind: str, value: str, mode: str | None = None) -> dic
     size = str(value or "").strip()
     fields = {"rozmiar": size}
     selected = str(mode or "").strip().casefold()
-    if selected in {"szt", "oczka"}:
+    if selected in {"szt", "oczka", "brak"}:
         return fields
     if selected == "wymiar" or (not selected and normalized == "Profil"):
         fields["wymiar"] = size
@@ -588,6 +591,7 @@ class MagazynBOM(ttk.Frame):
             state="readonly",
         )
         self.s_kind_combo.grid(row=1, column=1, sticky="ew", padx=4, pady=2)
+        self.s_kind_combo.bind("<<ComboboxSelected>>", self._on_raw_kind_choice)
         self._help(form, 1, HELP["raw_type"])
         self.s_size_label = ttk.Label(form, text="Ø [mm]")
         self.s_size_label.grid(row=2, column=0, sticky="w", padx=4, pady=2)
@@ -599,7 +603,7 @@ class MagazynBOM(ttk.Frame):
         self.s_size_list.bind("<<ListboxSelect>>", self._on_raw_dimension_select)
         self.s_size_entry = ttk.Entry(form, textvariable=self.s_vars["rozmiar"])
         self.s_size_entry.grid(row=2, column=1, sticky="ew", padx=4, pady=2)
-        self._help(form, 2, HELP["raw_size"])
+        self.s_size_help = self._help(form, 2, HELP["raw_size"])
         for row, (key, label, help_text, readonly) in enumerate(fields):
             if row:
                 row += 2
@@ -626,17 +630,37 @@ class MagazynBOM(ttk.Frame):
         # Ustaw katalog wymiarów także jawnie; nie polegaj wyłącznie na trace StringVar.
         self._update_raw_dimension_label()
 
+    def _on_raw_kind_choice(self, _event=None) -> None:
+        self.s_vars["rozmiar"].set("")
+        self._update_raw_dimension_label()
+
     def _update_raw_dimension_label(self) -> None:
         kind = self.s_vars["rodzaj"].get().strip()
+        mode = self._kind_dimension_modes.get(kind)
+        hidden = mode == "brak"
+        for name in ("s_size_label", "s_size_help"):
+            widget = getattr(self, name, None)
+            if widget is not None:
+                if hidden:
+                    widget.grid_remove()
+                else:
+                    widget.grid()
         if hasattr(self, "s_size_label"):
-            self.s_size_label.configure(
-                text=_raw_dimension_label(kind, self._kind_dimension_modes.get(kind))
-            )
+            self.s_size_label.configure(text=_raw_dimension_label(kind, mode))
         if hasattr(self, "s_size_list") and hasattr(self, "s_size_entry"):
+            if hidden:
+                self.s_size_list.grid_remove()
+                self.s_size_entry.grid_remove()
+                return
             values = tuple(self._kind_dimension_values.get(kind, ()))
+            current = self.s_vars["rozmiar"].get().strip()
             self.s_size_list.delete(0, "end")
             for value in values:
                 self.s_size_list.insert("end", value)
+            if values and current and current not in values:
+                # Starszy zapis spoza katalogu pozostaje widoczny przy edycji.
+                self.s_size_list.insert("end", current)
+                values = (*values, current)
             if values:
                 self.s_size_entry.grid_remove()
                 self.s_size_list.grid()
@@ -740,7 +764,7 @@ class MagazynBOM(ttk.Frame):
         ttk.Combobox(
             top,
             textvariable=self.raw_kind_mode,
-            values=("Ø", "Wymiar", "Szt.", "Ilość oczek"),
+            values=("Ø", "Wymiar", "Szt.", "Ilość oczek", "Brak"),
             state="readonly",
             width=14,
         ).grid(row=1, column=1, sticky="w", padx=(8, 0))
@@ -774,6 +798,7 @@ class MagazynBOM(ttk.Frame):
                 "Ø" if raw_mode == "fi"
                 else "Szt." if raw_mode == "szt"
                 else "Ilość oczek" if raw_mode == "oczka"
+                else "Brak" if raw_mode == "brak"
                 else "Wymiar"
             )
             dimensions = ", ".join(str(value) for value in (item.get("wymiary") or []))
@@ -792,9 +817,10 @@ class MagazynBOM(ttk.Frame):
             "fi" if selected_mode == "Ø"
             else "szt" if selected_mode == "Szt."
             else "oczka" if selected_mode == "Ilość oczek"
+            else "brak" if selected_mode == "Brak"
             else "wymiar"
         )
-        dimensions = _raw_kind_dimensions({"wymiary": self.raw_kind_dimensions.get()})
+        dimensions = [] if mode == "brak" else _raw_kind_dimensions({"wymiary": self.raw_kind_dimensions.get()})
         records = [*self.model.raw_kinds, {"nazwa": name, "pole": mode, "wymiary": dimensions}]
         self.model.save_raw_kinds(records)
         self._kind_dimension_modes[name] = mode

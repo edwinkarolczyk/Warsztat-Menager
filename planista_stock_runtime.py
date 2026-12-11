@@ -1,6 +1,7 @@
 # WM-VERSION: 0.1
 # Plik: planista_stock_runtime.py
-# version: 1.3
+# version: 1.4
+# 1.4: katalog rozmiarów i opcjonalny wymiar w karcie powiązanej z Magazynem.
 # 1.3: obsługa trybu „Ilość oczek” z jednostką oczek.
 # 1.2: nowy surowiec startuje ze standardową długością sztangi 6000 mm.
 # 1.1: bezpieczne, transakcyjne usuwanie definicji i pustej karty Magazynu.
@@ -66,7 +67,7 @@ def raw_kind_modes() -> dict[str, str]:
             name = str(item.get("nazwa") or "").strip()
             mode = str(item.get("pole") or "wymiar").strip().casefold()
             if name:
-                out[name] = mode if mode in {"fi", "wymiar", "szt", "oczka"} else "wymiar"
+                out[name] = mode if mode in {"fi", "wymiar", "szt", "oczka", "brak"} else "wymiar"
     return out
 
 
@@ -82,7 +83,7 @@ def _apply_raw_definition_changes(
     """Czysta transformacja definicji; nie dotyka stanu ani rezerwacji."""
     rec = dict(record)
     normalized_mode = str(mode or "wymiar").strip().casefold()
-    if normalized_mode not in {"fi", "wymiar", "szt", "oczka"}:
+    if normalized_mode not in {"fi", "wymiar", "szt", "oczka", "brak"}:
         normalized_mode = "wymiar"
 
     rec["nazwa"] = str(name or "").strip()
@@ -97,6 +98,8 @@ def _apply_raw_definition_changes(
         rec["wymiar"] = rec["rozmiar"]
 
     unit = "szt" if normalized_mode == "szt" else "oczek" if normalized_mode == "oczka" else "mm"
+    if normalized_mode == "brak":
+        unit = str(record.get("jednostka") or "mm")
     length = 0.0 if unit in {"szt", "oczek"} else max(0.0, _num(bar_length_mm))
     rec["jednostka"] = unit
     rec["dlugosc_sztangi_mm"] = length
@@ -122,8 +125,8 @@ def update_linked_raw_definition(
 
     modes = raw_kind_modes()
     mode = str(modes.get(str(kind or "").strip()) or "").casefold()
-    if mode not in {"fi", "wymiar", "szt", "oczka"}:
-        raise ValueError("Wybrany rodzaj surowca nie ma poprawnego trybu Ø / Wymiar / Szt. / Ilość oczek.")
+    if mode not in {"fi", "wymiar", "szt", "oczka", "brak"}:
+        raise ValueError("Wybrany rodzaj surowca nie ma poprawnego trybu Ø / Wymiar / Szt. / Ilość oczek / Brak.")
 
     LM, warehouse, items = _physical_items()
     item = items.get(code)
@@ -138,6 +141,8 @@ def update_linked_raw_definition(
     else:
         old_unit = "mm"
     new_unit = "szt" if mode == "szt" else "oczek" if mode == "oczka" else "mm"
+    if mode == "brak":
+        new_unit = old_unit
     stock = max(0.0, _num(item.get("stan", 0)))
     reserved = max(0.0, _num(item.get("rezerwacje", 0)))
     if old_unit != new_unit and (stock > 0 or reserved > 0):
@@ -586,14 +591,17 @@ def _install_planista_raw_ui() -> None:
             state="readonly",
         )
         self.s_kind_combo.grid(row=0, column=1, sticky="ew", padx=4, pady=2)
+        self.s_kind_combo.bind("<<ComboboxSelected>>", self._on_raw_kind_choice)
         self._help(form, 0, GMB.HELP["raw_type"])
 
         self.s_size_label = ttk.Label(form, text="Ø [mm]")
         self.s_size_label.grid(row=1, column=0, sticky="w", padx=4, pady=2)
-        ttk.Entry(form, textvariable=self.s_vars["rozmiar"]).grid(
-            row=1, column=1, sticky="ew", padx=4, pady=2
-        )
-        self._help(form, 1, GMB.HELP["raw_size"])
+        self.s_size_list = tk.Listbox(form, height=4, exportselection=False, activestyle="dotbox")
+        self.s_size_list.grid(row=1, column=1, sticky="ew", padx=4, pady=2)
+        self.s_size_list.bind("<<ListboxSelect>>", self._on_raw_dimension_select)
+        self.s_size_entry = ttk.Entry(form, textvariable=self.s_vars["rozmiar"])
+        self.s_size_entry.grid(row=1, column=1, sticky="ew", padx=4, pady=2)
+        self.s_size_help = self._help(form, 1, GMB.HELP["raw_size"])
 
         fields = (
             ("dlugosc_sztangi_mm", "Standardowa długość sztangi [mm]", help_text["bar_length"], False),
@@ -678,6 +686,7 @@ def _install_planista_raw_ui() -> None:
         self.s_vars["rozmiar"].set(
             rec.get("rozmiar") or rec.get("wymiar") or rec.get("fi") or ""
         )
+        self._update_raw_dimension_label()
         length = rec.get("dlugosc_sztangi_mm", rec.get("dlugosc", 0))
         self.s_vars["dlugosc_sztangi_mm"].set(_fmt_num(length or 0))
         self.s_vars["prog_alertu"].set(_fmt_num(rec.get("prog_alertu", 0)))
@@ -691,8 +700,18 @@ def _install_planista_raw_ui() -> None:
         size = self.s_vars["rozmiar"].get().strip()
         length = _num(self.s_vars["dlugosc_sztangi_mm"].get())
         alert = _num(self.s_vars["prog_alertu"].get())
-        if not kind or not size:
-            GMB._msg_error(self, "Surowce", "Wymagane pola: rodzaj i Ø/Wymiar/oznaczenie.")
+        mode = str(self._kind_dimension_modes.get(kind) or "").casefold()
+        existing = self.model.surowce.get(code) or {}
+        same_kind = str(existing.get("rodzaj") or "").strip().casefold() == kind.casefold()
+        old_size = str(existing.get("rozmiar") or existing.get("wymiar") or existing.get("fi") or "").strip()
+        if mode == "brak":
+            size = old_size if same_kind else ""
+        if not kind or (mode != "brak" and not size):
+            GMB._msg_error(self, "Surowce", "Wymagane pola: rodzaj oraz wymiar, jeśli rodzaj go wymaga.")
+            return
+        allowed = self._kind_dimension_values.get(kind) or []
+        if mode != "brak" and allowed and size not in allowed and not (same_kind and size == old_size):
+            GMB._msg_error(self, "Surowce", "Wybierz rozmiar z katalogu tego rodzaju.")
             return
         if length < 0 or alert < 0:
             GMB._msg_error(
@@ -700,15 +719,16 @@ def _install_planista_raw_ui() -> None:
             )
             return
 
-        mode = str(self._kind_dimension_modes.get(kind) or "").casefold()
         unit = "szt" if mode == "szt" else "oczek" if mode == "oczka" else "mm"
-        if mode in {"szt", "oczka"}:
+        if mode == "brak" and existing:
+            unit = str(existing.get("jednostka") or "mm")
+        if unit in {"szt", "oczek"}:
             length = 0.0
         rec = {
             "kod": code,
             "id": code,
             "rodzaj": kind,
-            "nazwa": f"{kind} - {size}",
+            "nazwa": (existing.get("nazwa") or kind) if mode == "brak" and same_kind else (f"{kind} - {size}" if size else kind),
             "dlugosc_sztangi_mm": length,
             "dlugosc": length,
             "jednostka": unit,
@@ -721,6 +741,10 @@ def _install_planista_raw_ui() -> None:
                 self._kind_dimension_modes.get(kind),
             )
         )
+        if mode == "brak" and same_kind:
+            for field in ("fi", "wymiar"):
+                if field in existing:
+                    rec[field] = existing[field]
         self.model.add_or_update_surowiec(rec)
         self._load_surowce()
         self._refresh_raw_selector()
