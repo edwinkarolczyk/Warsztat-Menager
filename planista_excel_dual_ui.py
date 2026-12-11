@@ -156,16 +156,19 @@ def show_excel_sources_window(owner) -> None:
         conflicts_tab, text="Rozbieżności blokują automatyczne zapisanie danej pozycji."
     ).grid(row=0, column=0, sticky="w")
     conflict_tree = ttk.Treeview(
-        conflicts_tab, columns=("key", "a", "b", "reason"), show="headings", height=11
+        conflicts_tab, columns=("order", "source", "product", "a", "b", "reason"), show="headings", height=11
     )
     for col, label, width in (
-        ("key", "Zlecenie / produkt", 245),
+        ("order", "Nr zlec.", 65),
+        ("source", "Źródło", 60),
+        ("product", "Produkt", 150),
         ("a", "Excel A", 270),
         ("b", "Excel B", 270),
         ("reason", "Przyczyna", 350),
     ):
         conflict_tree.heading(col, text=label)
-        conflict_tree.column(col, width=width, stretch=col in {"a", "b", "reason"})
+        conflict_tree.column(col, width=width, stretch=col in {"a", "b", "reason"},
+                             anchor="center" if col in {"order", "source"} else "w")
     conflict_tree.grid(row=1, column=0, sticky="nsew", pady=(8, 8))
     conflict_records = {}
 
@@ -204,8 +207,15 @@ def show_excel_sources_window(owner) -> None:
                 return f"{row.get('ilosc', '—')} szt. | {row.get('data_wysylki') or '—'} | {row.get('proces') or '—'}"
             iid = str(idx)
             conflict_records[iid] = conflict
+            key = str(conflict.get("key") or "")
+            order, separator, product_key = key.partition("|")
+            if not separator:
+                order, product_key = "", key
+            source, separator, product = product_key.partition(":")
+            if not separator or source not in {"WM", "EXCEL"}:
+                source, product = "", product_key
             conflict_tree.insert("", "end", iid=iid, values=(
-                conflict.get("key", ""), describe(conflict.get("A")),
+                order, source, product, describe(conflict.get("A")),
                 describe(conflict.get("B")), conflict.get("reason", ""),
             ))
         counts = data.get("match_summary") or {}
