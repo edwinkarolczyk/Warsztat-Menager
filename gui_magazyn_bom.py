@@ -1237,9 +1237,6 @@ class MagazynBOM(ttk.Frame):
         if not symbol or not name:
             _msg_error(self, "Produkty", "Wymagane pola: oznaczenie produktu i nazwa.")
             return
-        if not self._product_bom_rows:
-            _msg_error(self, "Produkty", "Dodaj przynajmniej jeden półprodukt do składu produktu.")
-            return
         rec = {"symbol": symbol, "nazwa": name, "BOM": [dict(row) for row in self._product_bom_rows]}
         self.model.add_or_update_produkt(rec)
         self._load_produkty()

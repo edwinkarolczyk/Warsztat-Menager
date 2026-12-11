@@ -147,9 +147,6 @@ def install_planista_versions_runtime() -> None:
         if not revision:
             GMB._msg_error(self, "Produkty", "Rewizja składu nie może być pusta.")
             return
-        if not self._product_bom_rows:
-            GMB._msg_error(self, "Produkty", "Dodaj przynajmniej jeden półprodukt do składu produktu.")
-            return
         rec = {
             "symbol": symbol,
             "nazwa": name,
