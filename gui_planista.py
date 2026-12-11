@@ -278,12 +278,12 @@ def _cutting_diagrams_html(order, raw_summary):
                 tooltip = html.escape(f"{name}: {_fmt_qty(detail)} mm", quote=True)
                 segments.append(
                     f"<rect x='{x:.3f}' y='9' width='{width:.3f}' height='42' "
-                    f"fill='#9dcced' stroke='#fff'><title>{tooltip}</title></rect>"
+                    f"fill='#e5e5e5' stroke='#fff'><title>{tooltip}</title></rect>"
                 )
                 if width >= 100:
                     segments.append(
                         f"<text x='{x + width / 2:.3f}' y='35' text-anchor='middle' "
-                        f"font-size='19' font-weight='bold' fill='#13283b'>"
+                        f"font-size='19' font-weight='bold' fill='#000000'>"
                         f"{html.escape(_fmt_qty(detail))} mm</text>"
                     )
                 position += detail
@@ -292,7 +292,7 @@ def _cutting_diagrams_html(order, raw_summary):
                     # Wąski rzaz jest podkreślony wizualnie, opis podaje realną wartość.
                     segments.append(
                         f"<line x1='{saw_x:.3f}' x2='{saw_x:.3f}' y1='9' y2='51' "
-                        f"stroke='#175e3e' stroke-width='3'/>"
+                        f"stroke='#111111' stroke-width='3'/>"
                     )
                     position += saw
                 descriptions.append(f"{html.escape(_fmt_qty(detail))} mm")
@@ -302,14 +302,14 @@ def _cutting_diagrams_html(order, raw_summary):
             if remainder_width > 0:
                 segments.append(
                     f"<rect x='{position * scale:.3f}' y='9' width='{remainder_width:.3f}' "
-                    f"height='42' fill='#f0b76c'><title>Resztka: "
+                    f"height='42' fill='#b3b3b3'><title>Resztka: "
                     f"{html.escape(_fmt_qty(remainder))} mm</title></rect>"
                 )
                 if remainder_width >= 100:
                     segments.append(
                         f"<text x='{(position + remainder / 2) * scale:.3f}' y='35' "
                         f"text-anchor='middle' font-size='18' font-weight='bold' "
-                        f"fill='#362300'>{html.escape(_fmt_qty(remainder))} mm</text>"
+                        f"fill='#000000'>{html.escape(_fmt_qty(remainder))} mm</text>"
                     )
             diagram = (
                 "<svg class='cut-diagram' viewBox='0 0 800 59' "
@@ -485,6 +485,44 @@ def _work_order_dates(order):
     return _print_timestamp(bom_date), _print_timestamp(changes[-1] if changes else ""), outdated
 
 
+def _print_material_group(rec):
+    raw = rec.get("surowiec") or {}
+    if not isinstance(raw, dict):
+        raw = {}
+    code = str(raw.get("kod") or raw.get("id") or "").strip()
+    if code:
+        return (0, code)
+    name = str(raw.get("nazwa") or "").strip()
+    return (1, name)
+
+
+def _sorted_work_order_items(order, raw_summary):
+    """Sortuj kopię listy do wydruku; nie zmieniaj planu produkcji."""
+    def sort_key(item):
+        code, rec = item
+        raw = rec.get("surowiec") or {}
+        if not isinstance(raw, dict):
+            raw = {}
+        group = _print_material_group(rec)
+        info = raw_summary.get(group[1], {}) if isinstance(raw_summary, dict) and group[0] == 0 else {}
+        unit = str(info.get("jednostka") or raw.get("jednostka") or "").strip().lower()
+        length = None
+        if unit in {"mm", "milimetr", "milimetry", "milimetrów"}:
+            try:
+                value = float(raw.get("ilosc_na_szt"))
+                if math.isfinite(value) and value >= 0:
+                    length = value
+            except (TypeError, ValueError, OverflowError):
+                pass
+        name = str(rec.get("nazwa") or code)
+        return (group[0], group[1].casefold(), group[1],
+                length is None, -(length or 0), name.casefold(), str(code))
+
+    items = [(code, rec) for code, rec in (order.get("plan_polprodukty") or {}).items()
+             if isinstance(rec, dict)]
+    return sorted(items, key=sort_key)
+
+
 def _work_order_html(order):
     try:
         raw_summary = ZL.material_bar_summary(order)
@@ -496,9 +534,8 @@ def _work_order_html(order):
         }
 
     rows = []
-    for code, rec in (order.get("plan_polprodukty") or {}).items():
-        if not isinstance(rec, dict):
-            continue
+    previous_group = None
+    for position, (code, rec) in enumerate(_sorted_work_order_items(order, raw_summary), 1):
         operation_names = [
             str(x).strip()
             for x in (rec.get("czynnosci") or [])
@@ -512,9 +549,20 @@ def _work_order_html(order):
             or "—"
         )
         raw = rec.get("surowiec") or {}
+        if not isinstance(raw, dict):
+            raw = {}
         raw_code = str(raw.get("kod") or raw.get("id") or "—")
         raw_info = raw_summary.get(raw_code, {}) if isinstance(raw_summary, dict) else {}
         raw_name = str(raw.get("nazwa") or raw_info.get("nazwa") or raw_code)
+        group = _print_material_group(rec)
+        if group != previous_group:
+            if group[0] == 0:
+                group_name = str(raw_info.get("nazwa") or raw_name)
+                label = group[1] if group_name == group[1] else f"{group[1]} — {group_name}"
+            else:
+                label = group[1] or "Brak przypisanego surowca"
+            rows.append(f"<tr class='material-group'><td colspan='4'>{html.escape(label)}</td></tr>")
+            previous_group = group
         raw_unit = str(raw_info.get("jednostka") or raw.get("jednostka") or "")
         per_piece_value = raw.get("ilosc_na_szt")
         if per_piece_value in (None, ""):
@@ -547,7 +595,7 @@ def _work_order_html(order):
         )
         rows.append(
             "<tr>"
-            f"<td><div class='semi-cell'>{thumb_html}<div><span class='small'>Poz. {len(rows)+1:02d}</span><br><b>{html.escape(str(rec.get('nazwa') or code).replace('_', ' '))}</b><br><span class='small'>{html.escape(str(code))}</span></div></div></td>"
+            f"<td><div class='semi-cell'>{thumb_html}<div><span class='small'>Poz. {position:02d}</span><br><b>{html.escape(str(rec.get('nazwa') or code).replace('_', ' '))}</b><br><span class='small'>{html.escape(str(code))}</span></div></div></td>"
             f"<td>{qty_text}</td>"
             f"<td><b class='cut-raw-name'>{html.escape(raw_name)}</b><br><span class='small'>{html.escape(raw_code)}</span><br>"
             f"{per_piece_text}</td>"
@@ -641,12 +689,12 @@ h2 {{ font-size:11pt; margin:4mm 0 2mm; }}
 .qr-block img {{ width:24mm; height:24mm; display:block; margin:0 auto 1mm; image-rendering:pixelated; }}
 .meta {{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:0.6mm 2mm; margin-bottom:2mm; font-size:8pt; }}
 .wide {{ grid-column:1 / -1; }}
-.warn-inline {{ color:#922; font-size:7.5pt; }}
+.warn-inline {{ color:#111; font-size:7.5pt; font-weight:bold; }}
 table {{ width:100%; border-collapse:collapse; font-size:8.5pt; page-break-inside:auto; }}
 tr {{ page-break-inside:avoid; }}
 th,td {{ border:1px solid #555; padding:0.8mm 1mm; vertical-align:middle; overflow-wrap:anywhere; }}
 th {{ background:#eee; }}
-.warn {{ margin-top:4mm; border:2px solid #b33; padding:2mm; }}
+.warn {{ margin-top:4mm; border:2px solid #111; padding:2mm; }}
 .notes {{ margin-top:2mm; border:1px solid #777; padding:1mm; }}
 .small {{ font-size:7.5pt; color:#555; }}
 .semi-cell {{ display:flex; align-items:center; gap:1.2mm; }}
@@ -656,6 +704,10 @@ th {{ background:#eee; }}
 .bom-warning {{ border:1px solid #333; padding:1mm; margin-bottom:1.5mm; font-weight:bold; font-size:8pt; }}
 thead {{ display:table-header-group; }}
 .semi-table {{ table-layout:fixed; }}
+.material-group {{ break-after:avoid; page-break-after:avoid; }}
+.material-group td {{ background:#ededed; color:#000; font-size:8pt; font-weight:bold; padding:0.6mm 1mm; border-top:1.5px solid #111; }}
+@media print {{ .material-group td {{ print-color-adjust:exact; -webkit-print-color-adjust:exact; }} }}
+.product-thumb, .semi-thumb {{ filter:grayscale(100%); }}
 .operation {{ display:flex; align-items:center; gap:1mm; margin:0.4mm 0; }}
 .check-box {{ display:inline-block; width:3.2mm; height:3.2mm; border:1.2px solid #111; flex:0 0 3.2mm; }}
 .operations-note {{ margin-top:1mm; padding:1mm 1.5mm; border:1px solid #777; font-weight:bold; }}

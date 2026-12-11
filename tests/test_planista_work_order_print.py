@@ -138,7 +138,7 @@ def test_cutting_diagram_two_2900_pieces_has_two_kerfs_and_196_remainder(monkeyp
     assert "Wariant 1 — 1 × sztanga 6000 mm" in rendered
     assert "Cięcia: 2900 mm + 2900 mm" in rendered
     assert "resztka: 196 mm / sztangę" in rendered
-    assert rendered.count("stroke='#175e3e'") == 2
+    assert rendered.count("stroke='#111111'") == 2
     assert "class='cut-major'>2900 mm" in rendered
     # Te istniejące elementy karty muszą pozostać po zmianie układu.
     assert "<h1>ZLECENIE DO WYKONANIA</h1>" in rendered
@@ -223,3 +223,39 @@ def test_current_preview_uses_only_current_order():
     fake = SimpleNamespace(_selected=lambda: {"id": "0061"}, _print_orders=lambda ids, **kw: calls.append((ids, kw)))
     PlanistaPanel.preview_current_order(fake)
     assert calls == [(["0061"], {"preview": True})]
+
+
+
+def test_print_groups_material_and_sorts_lengths_without_changing_bom(monkeypatch):
+    from copy import deepcopy
+    import gui_planista as GP
+
+    def semi(name, material, length, unit="mm"):
+        return {"nazwa": name, "potrzeba": 2, "do_wykonania": 2,
+                "czynnosci": ["Cięcie", "Gratowanie"],
+                "surowiec": {"kod": material, "nazwa": material, "jednostka": unit,
+                             "ilosc_na_szt": length}}
+
+    order = _sample_order()
+    order["plan_polprodukty"] = {
+        "SHORT": semi("Krótki", "SUR-028", 156),
+        "OTHER": semi("Drugi", "SUR-030", 2000),
+        "SAME-B": semi("Zawias", "SUR-028", 1003),
+        "LONG": semi("Długi", "SUR-028", 1456),
+        "SAME-A": semi("Bok", "SUR-028", 1003),
+        "UNKNOWN": semi("Bez długości", "SUR-028", None),
+        "NONLINEAR": semi("Sztuki", "SUR-030", 99, "szt."),
+    }
+    original = deepcopy(order)
+    monkeypatch.setattr(GP.ZL, "material_bar_summary", lambda _order: {})
+    rendered = _work_order_html(order)
+    assert rendered.count("class='material-group'") == 2
+    table = rendered.split("<table class='semi-table'>", 1)[1].split("</table>", 1)[0]
+    codes = ["LONG", "SAME-A", "SAME-B", "SHORT", "UNKNOWN", "OTHER", "NONLINEAR"]
+    offsets = [table.index(f">{code}</span>") for code in codes]
+    assert offsets == sorted(offsets)
+    assert all(f"Poz. {i:02d}" in table for i in range(1, 8))
+    assert table.count("class='check-box'") == 14
+    assert "Poz. 08" not in table
+    assert order == original
+    assert "grayscale(100%)" in rendered
