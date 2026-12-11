@@ -1,4 +1,5 @@
-# version: 1.14
+# version: 1.15
+# Zmiany 1.15: stałe szerokości kolumn z zapisem ręcznej korekty; czytelne ID i obiekt poleceń ogólnych.
 # Zmiany 1.14:
 # - Timer Dyspozycji nie przebudowuje tabeli co 5 s, jeśli dane się nie zmieniły.
 # - Przy rzeczywistym odświeżeniu zachowywane są zaznaczenie oraz pozycja przewijania.
@@ -53,7 +54,6 @@ import datetime as _dt
 import json
 import logging
 import tkinter as tk
-import tkinter.font as tkfont
 from tkinter import messagebox, simpledialog, ttk
 from typing import Any, Callable
 
@@ -85,6 +85,26 @@ from ui_dialogs_safe import error_box
 
 
 logger = logging.getLogger(__name__)
+
+
+_DYSP_COLUMN_WIDTHS = {
+    "typ": 160, "id": 90, "obiekt": 220, "zadanie": 300,
+    "stan_obiektu": 160, "status_dyspozycji": 110, "przypisane": 120,
+    "termin": 100, "za_ile": 150, "priorytet": 100,
+    "lokalizacja": 150, "utworzono": 145,
+}
+_DYSP_COLUMN_MIN_WIDTHS = {**dict.fromkeys(_DYSP_COLUMN_WIDTHS, 60), "typ": 160, "id": 70}
+_DYSP_COLUMN_WIDTHS_KEY = "dyspozycje.ui.column_widths"
+
+
+def _validated_column_widths(saved=None) -> dict[str, int]:
+    widths = dict(_DYSP_COLUMN_WIDTHS)
+    if isinstance(saved, dict):
+        for column in widths:
+            value = saved.get(column)
+            if isinstance(value, int) and not isinstance(value, bool):
+                widths[column] = max(_DYSP_COLUMN_MIN_WIDTHS[column], min(4000, value))
+    return widths
 
 
 def _dysp_ui_config() -> dict[str, Any]:
@@ -551,11 +571,49 @@ def _source_type_label(item: dict[str, Any]) -> str:
     return labels.get(kind, _dysp_type_label(item))
 
 
+def _general_object_display(item: dict[str, Any]) -> tuple[str, str]:
+    """Odczytaj powiązanie do prezentacji, bez zmiany identyfikatora w danych."""
+    meta = item.get("meta") if isinstance(item.get("meta"), dict) else {}
+    raw = str(item.get("obiekt_id") or "").strip()
+    parts = raw.split(":", 2)
+    subtype = parts[1].casefold() if len(parts) > 1 and parts[0].casefold() == "ogolne" else ""
+    if subtype == "inne" or meta.get("zakres_ogolny") == "Inne zadanie":
+        return "—", "Zadanie własne"
+    oid = str(meta.get("powiazanie_id") or (parts[2] if subtype and len(parts) == 3 else "")).strip()
+    label = str(meta.get("object_label") or "").strip()
+    if oid:
+        for separator in (" — ", " - ", " | "):
+            if label.startswith(oid + separator):
+                label = label[len(oid + separator):].strip()
+                break
+        if label == oid:
+            label = ""
+    if subtype == "pozycja":
+        live = _load_order_info_cache().get(oid.casefold(), {})
+        product = str(live.get("produkt") or meta.get("produkt") or "").strip()
+        label = product or label.split(" — pozostało", 1)[0].strip() or "Pozycja zlecenia"
+    elif subtype == "calosc":
+        label = "Całe zlecenie"
+    elif subtype in {"maszyna", "narzędzie", "narzedzie"}:
+        cache = _load_machine_info_cache() if subtype == "maszyna" else _load_tool_info_cache()
+        for key in _normalize_object_id(oid):
+            name = str((cache.get(key) or {}).get("name") or "").strip()
+            if name:
+                label = name
+                break
+        label = label or ("Maszyna" if subtype == "maszyna" else "Narzędzie")
+    return oid or "—", label or "Zadanie ogólne"
+
+
 def _source_id_label(item: dict[str, Any]) -> str:
+    if item.get("typ_dyspozycji") == "zlecenie_ogolne":
+        return _general_object_display(item)[0]
     return _source_object_id(item) or _dysp_object_label(item) or "—"
 
 
 def _source_name_label(item: dict[str, Any]) -> str:
+    if item.get("typ_dyspozycji") == "zlecenie_ogolne":
+        return _general_object_display(item)[1]
     kind = _source_type(item)
     live = _source_live_info(item) or {}
     if kind == "planista":
@@ -1027,20 +1085,13 @@ class ZleceniaView(ttk.Frame):
             "lokalizacja": "Lokalizacja",
             "utworzono": "Utworzono",
         }
-        self._tree_width_limits = {
-            "typ": (70, 110),
-            "id": (70, 130),
-            "obiekt": (110, 300),
-            "zadanie": (180, 520),
-            "stan_obiektu": (120, 240),
-            "status_dyspozycji": (90, 150),
-            "przypisane": (100, 210),
-            "termin": (105, 145),
-            "za_ile": (80, 190),
-            "priorytet": (85, 120),
-            "lokalizacja": (100, 230),
-            "utworzono": (115, 150),
-        }
+        try:
+            saved_widths = ConfigManager().get(_DYSP_COLUMN_WIDTHS_KEY, {})
+        except Exception:
+            logger.exception("[DYSP] Nie udało się odczytać szerokości kolumn.")
+            saved_widths = {}
+        self._column_widths = _validated_column_widths(saved_widths)
+        self._resizing_column = False
 
         tree_frame = ttk.Frame(self)
         tree_frame.pack(fill="both", expand=True)
@@ -1052,11 +1103,10 @@ class ZleceniaView(ttk.Frame):
         )
         for column in self._tree_columns:
             self.tree.heading(column, text=self._tree_headings[column])
-            min_width, max_width = self._tree_width_limits[column]
             self.tree.column(
                 column,
-                width=min_width,
-                minwidth=min_width,
+                width=self._column_widths[column],
+                minwidth=_DYSP_COLUMN_MIN_WIDTHS[column],
                 anchor="w" if column in {
                     "obiekt",
                     "zadanie",
@@ -1064,7 +1114,7 @@ class ZleceniaView(ttk.Frame):
                     "przypisane",
                     "lokalizacja",
                 } else "center",
-                stretch=column in {"obiekt", "zadanie"},
+                stretch=False,
             )
 
         x_scroll = ttk.Scrollbar(
@@ -1079,6 +1129,8 @@ class ZleceniaView(ttk.Frame):
         x_scroll.pack(fill="x", side="bottom")
         self._apply_visible_columns()
 
+        self.tree.bind("<ButtonPress-1>", self._on_column_resize_start, add=True)
+        self.tree.bind("<ButtonRelease-1>", self._on_column_resize_end, add=True)
         self.tree.bind("<Double-1>", self._on_double_click, add=True)
         self.tree.bind(
             "<<TreeviewSelect>>",
@@ -1106,62 +1158,31 @@ class ZleceniaView(ttk.Frame):
             self.tree.configure(displaycolumns=self._visible_tree_columns())
         except Exception:
             return
-        self._autosize_tree_columns()
 
-    def _tree_font(self):
+    def _on_column_resize_start(self, event) -> None:
+        self._resizing_column = self.tree.identify_region(event.x, event.y) == "separator"
+
+    def _on_column_resize_end(self, _event) -> None:
+        if self._resizing_column:
+            self._resizing_column = False
+            self.after_idle(self._save_column_widths)
+
+    def _save_column_widths(self) -> None:
         try:
-            style = ttk.Style(self.tree)
-            font_spec = style.lookup("Dyspozycje.Treeview", "font")
-            if font_spec:
-                return tkfont.Font(font=font_spec)
+            if not self.tree.winfo_exists():
+                return
+            widths = _validated_column_widths({
+                column: int(self.tree.column(column, "width"))
+                for column in self._tree_columns
+            })
+            if widths == self._column_widths:
+                return
+            cfg = ConfigManager()
+            cfg.set(_DYSP_COLUMN_WIDTHS_KEY, widths)
+            cfg.save()
+            self._column_widths = widths
         except Exception:
-            pass
-        try:
-            return tkfont.nametofont("TkDefaultFont")
-        except Exception:
-            return None
-
-    def _autosize_tree_columns(self) -> None:
-        if not hasattr(self, "tree"):
-            return
-        font = self._tree_font()
-        visible = set(self._visible_tree_columns())
-        for column in self._tree_columns:
-            if column not in visible:
-                continue
-            min_width, max_width = self._tree_width_limits[column]
-            heading = self._tree_headings[column]
-            if font is not None:
-                try:
-                    desired = int(font.measure(heading)) + 28
-                except Exception:
-                    desired = min_width
-            else:
-                desired = max(min_width, len(heading) * 9 + 28)
-
-            for iid in self.tree.get_children(""):
-                try:
-                    value = str(self.tree.set(iid, column) or "")
-                except Exception:
-                    value = ""
-                if font is not None:
-                    try:
-                        measured = int(font.measure(value)) + 24
-                    except Exception:
-                        measured = len(value) * 8 + 24
-                else:
-                    measured = len(value) * 8 + 24
-                if measured > desired:
-                    desired = measured
-                if desired >= max_width:
-                    desired = max_width
-                    break
-
-            width = max(min_width, min(max_width, desired))
-            try:
-                self.tree.column(column, width=width, minwidth=min_width)
-            except Exception:
-                pass
+            logger.exception("[DYSP] Nie udało się zapisać szerokości kolumn.")
 
     def _apply_dysp_ui_config(self) -> None:
         self._dysp_ui = _dysp_ui_config()
@@ -1408,7 +1429,6 @@ class ZleceniaView(ttk.Frame):
             self._order_rows[iid] = order
             if order_key:
                 self._order_ids[iid] = order_key
-        self._autosize_tree_columns()
         if selected_iid:
             try:
                 if self.tree.exists(selected_iid):

@@ -341,3 +341,35 @@ def test_remove_button_switches_to_hide_for_automatic_disposition(monkeypatch):
 
     assert view.btn_remove.disabled is False
     assert view.btn_remove.text == "Ukryj / Pomiń"
+
+
+def test_general_task_id_and_object_are_display_only(monkeypatch):
+    monkeypatch.setattr(GZ, "_load_tool_info_cache", lambda: {"571": {"name": "Wykrojnik"}})
+    monkeypatch.setattr(GZ, "_load_machine_info_cache", lambda: {})
+    monkeypatch.setattr(GZ, "_load_order_info_cache", lambda: {})
+    tool = {"typ_dyspozycji": "zlecenie_ogolne", "obiekt_id": "ogolne:Narzędzie:571",
+            "meta": {"powiazanie_id": "571", "object_label": "571 - Stara nazwa"}}
+    assert GZ._source_id_label(tool) == "571"
+    assert GZ._source_name_label(tool) == "Wykrojnik"
+    assert tool["obiekt_id"] == "ogolne:Narzędzie:571"
+    machine = {"typ_dyspozycji": "zlecenie_ogolne", "obiekt_id": "ogolne:Maszyna:22",
+               "meta": {"object_label": "22 - Wykrawarka"}}
+    assert GZ._source_id_label(machine) == "22"
+    assert GZ._source_name_label(machine) == "Wykrawarka"
+    order = {"typ_dyspozycji": "zlecenie_ogolne", "obiekt_id": "ogolne:pozycja:0052",
+             "meta": {"produkt": "G750"}}
+    assert GZ._source_id_label(order) == "0052"
+    assert GZ._source_name_label(order) == "G750"
+    own = {"typ_dyspozycji": "zlecenie_ogolne", "obiekt_id": "ogolne:inne"}
+    assert GZ._source_id_label(own) == "—"
+    assert GZ._source_name_label(own) == "Zadanie własne"
+
+
+def test_fixed_column_width_defaults_and_saved_values():
+    assert GZ._validated_column_widths()["typ"] == 160
+    assert GZ._validated_column_widths()["id"] == 90
+    widths = GZ._validated_column_widths({"typ": 200, "id": 115, "zadanie": "bad", "unknown": 10})
+    assert widths["typ"] == 200 and widths["id"] == 115
+    assert widths["zadanie"] == 300
+    assert "unknown" not in widths
+    assert GZ._validated_column_widths({"typ": 10})["typ"] == 160
