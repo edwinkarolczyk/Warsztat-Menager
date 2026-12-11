@@ -179,6 +179,33 @@ def _preview_row_matches_search(row: dict, query: str) -> bool:
     return not needle or needle in _preview_row_search_text(row)
 
 
+def create_excel_catalog_product(symbol: str, name: str) -> dict:
+    """Utwórz nową kartę bez BOM, nigdy nie nadpisuj istniejącego produktu."""
+    import re
+    from gui_magazyn_bom import WarehouseModel
+    from machine_file_guard import file_write_lock
+
+    symbol, name = str(symbol or "").strip(), str(name or "").strip()
+    if not symbol or not name:
+        raise ValueError("Podaj oznaczenie i nazwę produktu.")
+    if (re.search(r'[<>:"/\\|?*\x00-\x1f]', symbol) or symbol.endswith(".")
+            or symbol in {".", ".."} or "__v" in symbol.casefold()
+            or symbol.split(".")[0].upper() in {"CON", "PRN", "AUX", "NUL", *[f"COM{i}" for i in range(1, 10)], *[f"LPT{i}" for i in range(1, 10)]}):
+        raise ValueError("Oznaczenie produktu zawiera niedozwolone znaki lub nazwę pliku.")
+    model = WarehouseModel()
+    with file_write_lock(model.prd_dir / "_excel_catalog_create.guard", label="tworzenia produktu Excel"):
+        model = WarehouseModel()
+        for key, record in model.produkty.items():
+            existing = str(record.get("symbol") or record.get("kod") or key).strip()
+            if existing.casefold() == symbol.casefold():
+                raise ValueError("Produkt o tym oznaczeniu już istnieje. Użyj Przypisz Produkt WM.")
+        if any(path.name.casefold() == f"{symbol}.json".casefold() for path in model.prd_dir.glob("*.json")):
+            raise ValueError("Plik produktu już istnieje. Nie nadpisano danych.")
+        record = {"symbol": symbol, "nazwa": name, "BOM": [], "version": "1.0", "revision": 1, "is_default": True}
+        model.add_or_update_produkt(record)
+    return record
+
+
 def _show_excel_import_preview(owner, payload: dict) -> None:
     rows = list(payload.get("rows") or [])
     removed_rows = list(payload.get("removed_rows") or [])
@@ -411,6 +438,66 @@ def _show_excel_import_preview(owner, payload: dict) -> None:
                 tags=("wm_found",) if found_in_wm else (),
             )
         visible_var.set(f"Widoczne: {len(filtered)} / {len(display_rows)}")
+
+    def create_wm_product() -> None:
+        chosen = tree.selection()
+        row = row_by_iid.get(chosen[0]) if chosen else None
+        if row is None or all(row is not active_row for active_row in rows):
+            messagebox.showinfo("Nowy produkt", "Wybierz aktualny wiersz Excela.", parent=dlg)
+            return
+        if row.get("match_status") == STATUS_FOUND:
+            messagebox.showinfo("Nowy produkt", "Ta pozycja jest już dopasowana do produktu WM.", parent=dlg)
+            return
+        excel_text = str(row.get("produkt") or "").strip()
+        win = tk.Toplevel(dlg)
+        win.title("Utwórz produkt WM — bez półproduktów")
+        win.transient(dlg)
+        win.grab_set()
+        form = ttk.Frame(win, padding=14)
+        form.pack(fill="both", expand=True)
+        symbol_var = tk.StringVar(value=str(row.get("excel_oznaczenie") or ""))
+        name_var = tk.StringVar(value=excel_text)
+        ttk.Label(form, text="Oznaczenie").pack(anchor="w")
+        ttk.Entry(form, textvariable=symbol_var, width=65).pack(fill="x", pady=(3, 8))
+        ttk.Label(form, text="Nazwa produktu").pack(anchor="w")
+        ttk.Entry(form, textvariable=name_var, width=65).pack(fill="x", pady=(3, 8))
+        ttk.Label(form, text="UWAGA: brak półproduktów (BOM). Zapotrzebowanie nie jest znane.",
+                  foreground="#e59b32", wraplength=480).pack(anchor="w", pady=6)
+
+        def save_new():
+            nonlocal display_rows
+            symbol, name = symbol_var.get().strip(), name_var.get().strip()
+            dims_excel = product_dimensions(excel_text)
+            dims_name, dims_symbol = product_dimensions(name), product_dimensions(symbol)
+            dims_wm = catalog_product_dimensions(name, symbol)
+            if (dims_name and dims_symbol and dims_name != dims_symbol) or (dims_excel and dims_wm and dims_excel != dims_wm):
+                messagebox.showerror("Nowy produkt", "Niezgodne wymiary produktu.", parent=win)
+                return
+            try:
+                create_excel_catalog_product(symbol, name)
+            except Exception as exc:
+                messagebox.showerror("Nowy produkt", str(exc), parent=win)
+                return
+            try:
+                remember_manual_mapping(excel_text, symbol)
+                matched = (_load_auto_payload(owner, _auto_source_from_owner(owner))
+                           if payload.get("dual_mode") else _match_with_current_catalog(payload))
+                rows[:] = matched["rows"]
+                payload.update(matched)
+                payload["rows"] = rows
+                owner._excel_plan_import = payload
+                _refresh_auto_pending(owner)
+                update_match_summary()
+                display_rows = sorted(rows, key=_preview_row_sort_key) + removed_rows
+                render_rows()
+                if hasattr(owner, "refresh"):
+                    owner.refresh()
+            except Exception as exc:
+                messagebox.showwarning("Nowy produkt", f"Produkt zapisano. Nie udało się odświeżyć dopasowania: {exc}. Użyj Przypisz Produkt WM.", parent=win)
+            win.destroy()
+
+        ttk.Button(form, text="Utwórz i przypisz", command=save_new).pack(side="left", pady=8)
+        ttk.Button(form, text="Anuluj", command=win.destroy).pack(side="right", pady=8)
 
     def choose_wm_product() -> None:
         chosen = tree.selection()
@@ -659,6 +746,7 @@ def _show_excel_import_preview(owner, payload: dict) -> None:
     ttk.Button(
         actions, text="Przypisz Produkt WM…", command=choose_wm_product,
     ).pack(side="left")
+    ttk.Button(actions, text="Utwórz produkt WM…", command=create_wm_product).pack(side="left", padx=(8, 0))
     ttk.Button(
         actions, text="Zmień datę wysyłki…", command=choose_delivery_date,
     ).pack(side="left", padx=(8, 0))

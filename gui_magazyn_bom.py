@@ -1121,6 +1121,7 @@ class MagazynBOM(ttk.Frame):
         for key, label, width in (("symbol", "Oznaczenie", 150), ("nazwa", "Nazwa produktu", 240), ("sklad", "Skład", 420)):
             self.tree_pr.heading(key, text=label)
             self.tree_pr.column(key, width=width, anchor="w")
+        self.tree_pr.tag_configure("missing_bom", foreground="#e59b32")
         self.tree_pr.pack(fill="both", expand=True, padx=6, pady=4)
         self.tree_pr.bind("<<TreeviewSelect>>", self._on_pr_select)
 
@@ -1332,7 +1333,7 @@ class MagazynBOM(ttk.Frame):
                 measure = self._semi_measure_for_display(semi)
                 label = f"{name} — {measure}" if measure else name
                 parts.append(f"{label} ×{_fmt_num(item.get('ilosc_na_sztuke', 1))}")
-            self.tree_pr.insert("", "end", values=(symbol, rec.get("nazwa", ""), ", ".join(parts)))
+            self.tree_pr.insert("", "end", values=(symbol, rec.get("nazwa", ""), ", ".join(parts) if parts else "⚠ Brak półproduktów (BOM)"), tags=() if parts else ("missing_bom",))
 
 
 def make_window(root: tk.Misc) -> ttk.Frame:

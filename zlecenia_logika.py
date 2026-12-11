@@ -607,10 +607,13 @@ def create_zlecenie(
     plan_pp, bom_sr = build_production_plan(kod_produktu, ilosc, cut_mm=rzaz_mm, version=version, overrides=overrides)
     braki, zlec_id = check_materials(bom_sr, 1), _next_id()
     reserved_raw, reserved_pp = {}, {}
-    if reserve:
+    if reserve and plan_pp:
         reserved_pp = _reserve_semis(plan_pp, autor, f"zlecenie:{zlec_id}")
         _updated, reserved_raw = reserve_materials(bom_sr, 1, user=autor, context=f"zlecenie:{zlec_id}", with_reserved=True)
     zlec = {"id": zlec_id, "produkt": kod_produktu, "ilosc": ilosc, "wykonano": 0.0, "status": "nowe", "termin": str(termin or ""), "rzaz_mm": rzaz_mm, "utworzono": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "uwagi": uwagi, "plan_polprodukty": plan_pp, "zapotrzebowanie_surowce": bom_sr, "rezerwacje_polprodukty": reserved_pp, "rezerwacje_surowce": reserved_raw, "materialy_zarezerwowane": bool(reserve), "zezwol_nadprodukcja": bool(allow_overproduction), "historia": [{"kiedy": datetime.now().isoformat(timespec="seconds"), "kto": autor, "co": "utworzenie"}]}
+    if not plan_pp:
+        zlec["brak_bom"] = True
+        zlec["materialy_zarezerwowane"] = False
     if str(wmm_request_id or "").strip():
         zlec["wmm_request_id"] = str(wmm_request_id).strip()
     if version is not None:

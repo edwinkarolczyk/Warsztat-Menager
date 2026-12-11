@@ -199,6 +199,8 @@ def _planista_order_summary(orders, *, today: date | None = None) -> dict[str, i
 
 def _semi_progress_display(order: dict) -> str:
     """Tylko prezentacja: kompletne zestawy półproduktów / ilość zlecenia."""
+    if order.get("brak_bom"):
+        return "⚠ Brak półproduktów"
     try:
         from planista_semi_progress_runtime import proposed_product_completion
 

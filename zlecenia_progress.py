@@ -517,6 +517,8 @@ def rozlicz_material(zlec_id, kto="system"):
 
     if done <= settled + 1e-9:
         return order
+    if order.get("brak_bom"):
+        raise ValueError("Brak półproduktów (BOM) w planie zlecenia. Nie można rozliczyć nieznanego zapotrzebowania materiałowego.")
     if done < 0 or (
         done > qty + 1e-9 and not order.get("zezwol_nadprodukcja")
     ):
