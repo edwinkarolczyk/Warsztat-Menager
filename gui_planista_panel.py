@@ -1,6 +1,7 @@
 # WM-VERSION: 0.1
 # Plik: gui_planista_panel.py
-# version: 1.24
+# version: 1.25
+# 1.25: dwa kompaktowe rzędy akcji, menu wydruków i archiwum.
 # 1.24: kompaktowy pasek podsumowania zleceń z filtrami i stanem Excel.
 # 1.23: status gotowości zlecenia z kompletności półproduktów i automatyczna propozycja ilości wykonanej.
 # 1.22: hotfix kontenera tabeli Planisty — poprawne osadzenie Treeview i pasków przewijania.
@@ -454,9 +455,11 @@ class PlanistaPanel(ttk.Frame):
             lambda event: None if self._open_print_history_on_double_click(event) else self.edit_term(),
         )
 
-        buttons = ttk.Frame(parent)
+        action_row = ttk.Frame(parent)
+        action_row.pack(fill="x", pady=(6, 0))
+        buttons = ttk.Frame(action_row)
         self._orders_action_bar = buttons
-        buttons.pack(fill="x", pady=(8, 0))
+        buttons.pack(side="left")
         ttk.Button(buttons, text="Ustaw / zmień termin", command=self.edit_term).pack(side="left")
         ttk.Button(buttons, text="Ilość / rzaz / półprodukty…", command=self.edit_production).pack(side="left", padx=6)
         ttk.Button(buttons, text="Wykonano…", command=self.report_done).pack(side="left")
@@ -476,8 +479,8 @@ class PlanistaPanel(ttk.Frame):
             lambda _e: (self._refresh_approval_button(), self._update_print_checks()),
         )
 
-        filter_bar = ttk.Frame(parent)
-        filter_bar.pack(fill="x", pady=(6, 0))
+        filter_bar = ttk.Frame(action_row)
+        filter_bar.pack(side="left", padx=(12, 0), fill="x", expand=True)
         ttk.Label(filter_bar, text="Widok:").pack(side="left")
         order_filter = ttk.Combobox(
             filter_bar, textvariable=self._order_filter_var, state="readonly", width=17,
@@ -490,57 +493,51 @@ class PlanistaPanel(ttk.Frame):
         self._order_search_var = tk.StringVar()
         self._order_search_var.trace_add("write", lambda *_: self.refresh())
         ttk.Entry(filter_bar, textvariable=self._order_search_var, width=23).pack(side="left", padx=(6, 12))
-        self._archive_button = ttk.Button(
-            filter_bar, text="Archiwizuj", command=lambda: self._set_selected_archived(True),
-            state="disabled",
-        )
-        self._archive_button.pack(side="left")
-        self._restore_button = ttk.Button(
-            filter_bar, text="Przywróć z archiwum", command=lambda: self._set_selected_archived(False),
-            state="disabled",
-        )
-        self._restore_button.pack(side="left", padx=(6, 0))
+        from ui_context_help import bind_help
 
-        print_bar = ttk.Frame(parent)
-        print_bar.pack(fill="x", pady=(6, 0))
-        ttk.Label(print_bar, text="Wydruki:").pack(side="left")
+        menu_bar = ttk.Frame(parent)
+        menu_bar.pack(fill="x", pady=(5, 0))
+        self._orders_menu_bar = menu_bar
+
+        def make_menu(label, help_text):
+            button = ttk.Menubutton(menu_bar, text=label)
+            menu = tk.Menu(button, tearoff=False)
+            button.configure(menu=menu)
+            button.pack(side="left", padx=(0, 7))
+            bind_help(button, help_text)
+            return menu
+
+        print_menu = make_menu(
+            "Wydruki A4", "Wysłano oznacza przekazanie do systemu drukowania, nie potwierdzenie wydruku na papierze.",
+        )
+        print_menu.add_command(label="Podgląd PDF", command=self.preview_selected_orders)
+        print_menu.add_command(label="Drukuj zaznaczone", command=self.print_selected_orders)
+        print_menu.add_command(label="Drukuj niewydrukowane", command=self.print_unprinted_orders)
+        print_menu.add_command(label="Historia wydruków", command=self.show_print_history)
+        print_menu.add_separator()
         self._print_filter_var = tk.StringVar(value="Wszystkie")
-        self._print_filter = ttk.Combobox(
-            print_bar, state="readonly", width=18, textvariable=self._print_filter_var,
-            values=("Wszystkie", "Do wydrukowania", *PRINT_STATES),
-        )
-        self._print_filter.pack(side="left", padx=(6, 10))
-        self._print_filter.bind("<<ComboboxSelected>>", lambda _e: self.refresh())
-        ttk.Button(
-            print_bar, text="Podgląd PDF", command=self.preview_selected_orders,
-        ).pack(side="left", padx=(0, 7))
-        ttk.Button(
-            print_bar, text="Drukuj zaznaczone", command=self.print_selected_orders,
-        ).pack(side="left", padx=(0, 7))
-        ttk.Button(
-            print_bar, text="Drukuj niewydrukowane", command=self.print_unprinted_orders,
-        ).pack(side="left", padx=(0, 7))
-        ttk.Button(
-            print_bar, text="Historia wydruków", command=self.show_print_history,
-        ).pack(side="left", padx=(0, 7))
-        ttk.Label(
-            print_bar,
-            text="Wysłano ≠ potwierdzenie wydruku na papierze.",
-        ).pack(side="left", padx=(9, 0))
+        print_filter = tk.Menu(print_menu, tearoff=False)
+        for state in ("Wszystkie", "Do wydrukowania", *PRINT_STATES):
+            print_filter.add_radiobutton(
+                label=state, value=state, variable=self._print_filter_var, command=self.refresh,
+            )
+        print_menu.add_cascade(label="Filtr wydruków", menu=print_filter)
 
-        label_bar = ttk.Frame(parent)
-        label_bar.pack(fill="x", pady=(5, 0))
-        ttk.Label(label_bar, text="Etykiety A5:").pack(side="left")
-        ttk.Button(
-            label_bar, text="Podgląd etykiet A5", command=self.preview_labels_a5,
-        ).pack(side="left", padx=(8, 7))
-        ttk.Button(
-            label_bar, text="Drukuj etykiety A5", command=self.print_labels_a5,
-        ).pack(side="left", padx=(0, 7))
-        ttk.Label(
-            label_bar,
-            text="Jedna etykieta na pozycję WM • duży numer wewnętrzny • osobny QR",
-        ).pack(side="left", padx=(7, 0))
+        labels_menu = make_menu(
+            "Etykiety A5", "Jedna etykieta na pozycję WM, duży numer wewnętrzny i osobny QR.",
+        )
+        labels_menu.add_command(label="Podgląd etykiet A5", command=self.preview_labels_a5)
+        labels_menu.add_command(label="Drukuj etykiety A5", command=self.print_labels_a5)
+
+        self._archive_menu = make_menu(
+            "Archiwum", "Archiwizuj lub przywróć wybrane zlecenie.",
+        )
+        self._archive_menu.add_command(
+            label="Archiwizuj", command=lambda: self._set_selected_archived(True), state="disabled",
+        )
+        self._archive_menu.add_command(
+            label="Przywróć z archiwum", command=lambda: self._set_selected_archived(False), state="disabled",
+        )
 
     def _on_tab_changed(self, _event=None):
         try:
@@ -603,8 +600,8 @@ class PlanistaPanel(ttk.Frame):
             pass
         order = self._selected()
         archived = bool(order and order.get("archiwum"))
-        self._archive_button.configure(state="normal" if order and not archived else "disabled")
-        self._restore_button.configure(state="normal" if archived else "disabled")
+        self._archive_menu.entryconfigure(0, state="normal" if order and not archived else "disabled")
+        self._archive_menu.entryconfigure(1, state="normal" if archived else "disabled")
 
     def _set_selected_archived(self, archived: bool):
         order = self._selected()

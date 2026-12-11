@@ -971,7 +971,7 @@ def _set_pending_count(owner, count: int) -> None:
     try:
         manager = getattr(owner, "_excel_ui_mode", "") == "manager"
         button.configure(
-            text=(f"Plan Excel — do akceptacji ({count})" if count else "Plan Excel — źródła i zmiany…")
+            text=(f"Plan Excel ({count})" if count else "Plan Excel")
             if manager else f"Do akceptacji ({count})",
             state="normal" if manager else ("normal" if count > 0 else "disabled"),
             bg=("#f59e0b" if count > 0 else "#374151"),
@@ -1402,20 +1402,20 @@ def install_planista_excel_runtime() -> None:
         self._excel_auto_blink_job = None
         self._excel_manual_buttons = []
 
-        excel_bar = ttk.Frame(parent)
-        excel_bar.pack(fill="x", pady=(6, 0))
+        excel_bar = getattr(self, "_orders_menu_bar", None)
+        if excel_bar is None:
+            excel_bar = ttk.Frame(parent)
+            excel_bar.pack(fill="x", pady=(6, 0))
         manager_button = tk.Button(
-            excel_bar, text="Plan Excel — źródła i zmiany…",
+            excel_bar, text="Plan Excel",
             command=lambda: _open_excel_control(self),
             bg="#374151", fg="white", activeforeground="white",
             disabledforeground="#9ca3af", relief="flat", padx=10, pady=4,
             cursor="hand2",
         )
         manager_button.pack(side="left")
-        ttk.Label(
-            excel_bar,
-            text="Dwa źródła, akceptacja, konflikty, historia i druk w jednym oknie",
-        ).pack(side="left", padx=(12, 0))
+        from ui_context_help import bind_help
+        bind_help(manager_button, "Dwa źródła, akceptacja, konflikty, historia i druk w jednym oknie.")
         self._excel_auto_source_label = None
         self._excel_ui_mode = "manager"
         self._excel_auto_accept_button = manager_button
