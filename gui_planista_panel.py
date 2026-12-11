@@ -335,6 +335,7 @@ class PlanistaPanel(ttk.Frame):
         )
         self.approve_button.pack(side="left", padx=(8, 0))
         ttk.Button(buttons, text="Drukuj A4", command=self.print_work_order).pack(side="left", padx=(8, 0))
+        ttk.Button(buttons, text="Podgląd PDF bieżącego", command=self.preview_current_order).pack(side="left", padx=(4, 0))
         self.tree.bind("<Button-1>", self._toggle_print_selection, add="+")
         self.tree.bind(
             "<<TreeviewSelect>>",
@@ -954,6 +955,13 @@ class PlanistaPanel(ttk.Frame):
             ):
                 return
         self._print_orders([str(order["id"])], single=True)
+
+    def preview_current_order(self):
+        order = self._selected()
+        if not order:
+            messagebox.showinfo("Podgląd PDF", "Wybierz zlecenie.", parent=self)
+            return
+        self._print_orders([str(order["id"])], preview=True)
 
     def preview_selected_orders(self):
         order_ids = self._selected_ids_for_pdf()

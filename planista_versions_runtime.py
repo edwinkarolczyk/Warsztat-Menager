@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 import tkinter as tk
 from tkinter import simpledialog, ttk
 
@@ -93,6 +94,12 @@ def install_planista_versions_runtime() -> None:
                     archived["version"] = old_version
                     archived["is_default"] = False
                     GMB._save_json(self.prd_dir / _archive_name(symbol, old_version), archived)
+            if not isinstance(current, dict) or old_version != new_version or _bom_signature(current) != _bom_signature(rec):
+                rec["bom_updated_at"] = datetime.now().isoformat(timespec="seconds")
+            elif current.get("bom_updated_at"):
+                rec["bom_updated_at"] = current["bom_updated_at"]
+            else:
+                rec.pop("bom_updated_at", None)
             result = current_add(self, rec)
             self.produkty[symbol] = rec
             return result

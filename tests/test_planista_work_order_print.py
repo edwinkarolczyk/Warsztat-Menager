@@ -60,11 +60,9 @@ def test_work_order_contains_raw_material_per_piece_and_total():
     assert "Zlecenie warsztatowe:" in html
     assert "ZW-77" in html
     assert "Profil 40x40" in html
-    assert "Długość detalu: 1250 mm (1.25 m)" in html
-    assert (
-        "Do odcięcia: <b>1250 mm (1.25 m) + grubość piły/taśmy 2 mm = "
-        "1252 mm (1.252 m) / szt.</b>"
-    ) in html
+    assert "class='cut-major'>1250 mm" in html
+    assert "Zużycie z rzazem: <b>1252 mm / szt.</b>" in html
+    assert "class='qty-major'>8" in html
     assert "Surowiec do pobrania i cięcia" in html
     assert "10016 mm (10.016 m)" in html
     assert "6000 mm (6 m)" in html
@@ -192,9 +190,36 @@ def test_cutting_diagram_repeats_pattern_instead_of_hundreds_of_drawings(monkeyp
 
 def test_a4_print_keeps_original_qr_operations_and_cutting_diagram():
     rendered = _work_order_html(_sample_order())
-    assert "@page { size: A4 portrait; margin: 12mm; }" in rendered
+    assert "@page { size: A4 portrait; margin: 8mm;" in rendered
     assert "karta robocza A4" in rendered
     assert "WM:PLANISTA:ORDER:000123" in rendered
     assert "<div class='qr-block'>" in rendered
     assert "class='check-box'" in rendered
     assert "Plan cięcia sztang" in rendered
+
+
+
+def test_work_order_dates_and_version_warning(monkeypatch):
+    import bom
+    monkeypatch.setattr(bom, "get_produkt", lambda code, version=None: {
+        "version": version or "4",
+        "bom_updated_at": "2026-12-10T08:30:00" if version else "2026-12-11T09:00:00",
+    })
+    order = _sample_order()
+    order["historia"] = [{"co": "zmiana terminu", "kiedy": "2026-12-11T07:45:00"}]
+    order["uwagi"] = ""
+    rendered = _work_order_html(order)
+    assert "Zmiana BOM:</b> 10.12.2026 08:30" in rendered
+    assert "Zmiana zlecenia:</b> 11.12.2026 07:45" in rendered
+    assert "aktualny BOM 4" in rendered
+    assert "class='notes'" not in rendered
+    assert "Wydruk:</b>" in rendered
+
+
+def test_current_preview_uses_only_current_order():
+    from gui_planista_panel import PlanistaPanel
+    from types import SimpleNamespace
+    calls = []
+    fake = SimpleNamespace(_selected=lambda: {"id": "0061"}, _print_orders=lambda ids, **kw: calls.append((ids, kw)))
+    PlanistaPanel.preview_current_order(fake)
+    assert calls == [(["0061"], {"preview": True})]

@@ -36,7 +36,7 @@ import tkinter as tk
 import webbrowser
 
 import qrcode
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from tkinter import messagebox, ttk
 
@@ -439,6 +439,52 @@ def _product_thumbnail_data_uri(order):
         return ""
 
 
+def _print_timestamp(value):
+    raw = str(value or "").strip()
+    if not raw:
+        return "brak danych"
+    try:
+        return datetime.fromisoformat(raw).strftime("%d.%m.%Y %H:%M")
+    except ValueError:
+        return raw
+
+
+def _work_order_dates(order):
+    """Data BOM dotyczy wersji zlecenia, a nie aktualnej kartoteki."""
+    bom_date = ""
+    outdated = ""
+    code = str(order.get("produkt") or order.get("product_code") or "").strip()
+    version = str(order.get("version") or "").strip()
+    if code and version:
+        try:
+            import bom
+
+            selected = bom.get_produkt(code, version=version)
+            bom_date = selected.get("bom_updated_at") or ""
+        except Exception:
+            pass
+        try:
+            import bom
+
+            current = bom.get_produkt(code)
+            current_version = str(current.get("version") or "").strip()
+            if current_version and current_version != version:
+                outdated = (
+                    f"UWAGA: aktualny BOM {current_version}; "
+                    f"zmiana: {_print_timestamp(current.get('bom_updated_at'))}. "
+                    "Karta dotyczy wersji zapisanej w zleceniu."
+                )
+        except Exception:
+            pass
+    changes = [
+        str(event.get("kiedy") or "")
+        for event in (order.get("historia") or [])
+        if isinstance(event, dict) and event.get("kiedy")
+        and str(event.get("co") or "").strip().lower() != "utworzenie"
+    ]
+    return _print_timestamp(bom_date), _print_timestamp(changes[-1] if changes else ""), outdated
+
+
 def _work_order_html(order):
     try:
         raw_summary = ZL.material_bar_summary(order)
@@ -479,22 +525,20 @@ def _work_order_html(order):
             per_piece_text = (
                 f"<span class='cut-major'>{html.escape(_fmt_qty(per_piece_value))} "
                 f"{html.escape(raw_unit)}</span>"
-                f"{measure_label}: {_fmt_linear(per_piece_value, raw_unit)}"
+                + ("" if is_linear else f"{measure_label}: {_fmt_linear(per_piece_value, raw_unit)}")
             )
             if is_linear:
                 try:
                     with_cut = float(per_piece_value or 0) + max(0.0, float(order.get("rzaz_mm", 2) or 0))
                     per_piece_text += (
-                        f"<br>Do odcięcia: <b>{_fmt_linear(per_piece_value, raw_unit)} + "
-                        f"grubość piły/taśmy {_fmt_qty(order.get('rzaz_mm', 2))} mm = "
-                        f"{_fmt_linear(with_cut, raw_unit)} / szt.</b>"
+                        f"Zużycie z rzazem: <b>{_fmt_qty(with_cut)} mm / szt.</b>"
                     )
                 except Exception:
                     pass
         qty_text = (
             f"Potrzeba: {_fmt_qty(rec.get('potrzeba', rec.get('ilosc', 0)))}<br>"
             f"Z magazynu: {_fmt_qty(rec.get('z_magazynu', 0))}<br>"
-            f"<b>Do wykonania: {_fmt_qty(rec.get('do_wykonania', rec.get('ilosc', 0)))}</b>"
+            f"Do wykonania: <b class='qty-major'>{_fmt_qty(rec.get('do_wykonania', rec.get('ilosc', 0)))}</b>"
         )
         thumb_uri = _semiproduct_thumbnail_data_uri(code)
         thumb_html = (
@@ -503,7 +547,7 @@ def _work_order_html(order):
         )
         rows.append(
             "<tr>"
-            f"<td>{thumb_html}<b>{html.escape(str(rec.get('nazwa') or code))}</b><br><span class='small'>{html.escape(str(code))}</span></td>"
+            f"<td><div class='semi-cell'>{thumb_html}<div><span class='small'>Poz. {len(rows)+1:02d}</span><br><b>{html.escape(str(rec.get('nazwa') or code).replace('_', ' '))}</b><br><span class='small'>{html.escape(str(code))}</span></div></div></td>"
             f"<td>{qty_text}</td>"
             f"<td><b class='cut-raw-name'>{html.escape(raw_name)}</b><br><span class='small'>{html.escape(raw_code)}</span><br>"
             f"{per_piece_text}</td>"
@@ -573,40 +617,51 @@ def _work_order_html(order):
         if product_image_uri else "<div class='product-thumb product-thumb-empty' aria-label='Brak zdjęcia'></div>"
     )
 
+    bom_date, order_date, outdated = _work_order_dates(order)
+    warning_html = f"<div class='bom-warning'>{html.escape(outdated)}</div>" if outdated else ""
+    notes = str(order.get("uwagi") or "").strip()
+    notes_html = f"<div class='notes'><b>Uwagi:</b> {html.escape(notes)}</div>" if notes else ""
+    printed_at = datetime.now().strftime("%d.%m.%Y %H:%M")
     return f"""<!doctype html>
 <html lang='pl'><head><meta charset='utf-8'><title>Zlecenie {html.escape(str(order.get('id') or ''))}</title>
 <style>
-@page {{ size: A4 portrait; margin: 12mm; }}
+@page {{ size: A4 portrait; margin: 8mm; @bottom-right {{ content: 'Strona ' counter(page) ' / ' counter(pages); font-size: 7pt; }} }}
 body {{ font-family: Arial, sans-serif; font-size: 9.5pt; color:#111; margin:0; }}
 h1 {{ font-size:15pt; margin:0; }}
 h2 {{ font-size:11pt; margin:4mm 0 2mm; }}
-.header {{ display:flex; justify-content:space-between; align-items:flex-start; gap:4mm; margin-bottom:3mm; }}
+.header {{ display:flex; justify-content:space-between; align-items:flex-start; gap:2mm; margin-bottom:1mm; }}
 .header-title {{ flex:1 1 auto; }}
 .product-block {{ flex:0 1 61mm; display:flex; align-items:center; gap:2mm; min-width:0; font-size:8pt; }}
-.product-thumb {{ width:28mm; height:22mm; object-fit:contain; flex:0 0 28mm; border:0.3mm solid #bbb; }}
+.product-thumb {{ width:20mm; height:18mm; object-fit:contain; flex:0 0 20mm; border:0.3mm solid #bbb; }}
 .product-info {{ min-width:0; flex:1 1 auto; overflow-wrap:anywhere; }}
 .product-name {{ display:block; font-size:11.5pt; font-weight:800; line-height:1.15; }}
 .product-code {{ display:block; font-size:8pt; overflow-wrap:anywhere; }}
 .product-thumb-empty, .semi-thumb-empty {{ box-sizing:border-box; background:#fff; }}
 .qr-block {{ flex:0 0 26mm; text-align:center; font-size:6.7pt; line-height:1.15; color:#333; }}
 .qr-block img {{ width:24mm; height:24mm; display:block; margin:0 auto 1mm; image-rendering:pixelated; }}
-.meta {{ display:grid; grid-template-columns:1fr 1fr; gap:1.5mm 7mm; margin-bottom:4mm; }}
+.meta {{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:0.6mm 2mm; margin-bottom:2mm; font-size:8pt; }}
 .wide {{ grid-column:1 / -1; }}
 .warn-inline {{ color:#922; font-size:7.5pt; }}
 table {{ width:100%; border-collapse:collapse; font-size:8.5pt; page-break-inside:auto; }}
 tr {{ page-break-inside:avoid; }}
-th,td {{ border:1px solid #555; padding:1.6mm; vertical-align:top; }}
+th,td {{ border:1px solid #555; padding:0.8mm 1mm; vertical-align:middle; overflow-wrap:anywhere; }}
 th {{ background:#eee; }}
 .warn {{ margin-top:4mm; border:2px solid #b33; padding:2mm; }}
-.notes {{ margin-top:4mm; min-height:14mm; border:1px solid #777; padding:2mm; }}
+.notes {{ margin-top:2mm; border:1px solid #777; padding:1mm; }}
 .small {{ font-size:7.5pt; color:#555; }}
-.semi-thumb {{ display:block; width:24mm; height:18mm; object-fit:contain; margin:0 0 1.2mm; border:0.3mm solid #bbb; }}
-.operation {{ display:flex; align-items:center; gap:1.5mm; margin:0.7mm 0; }}
+.semi-cell {{ display:flex; align-items:center; gap:1.2mm; }}
+.semi-cell > div:last-child {{ min-width:0; }}
+.semi-thumb {{ display:block; width:15mm; height:15mm; flex:0 0 15mm; object-fit:contain; margin:0; border:0.25mm solid #bbb; }}
+.qty-major {{ display:block; font-size:18pt; line-height:1; }}
+.bom-warning {{ border:1px solid #333; padding:1mm; margin-bottom:1.5mm; font-weight:bold; font-size:8pt; }}
+thead {{ display:table-header-group; }}
+.semi-table {{ table-layout:fixed; }}
+.operation {{ display:flex; align-items:center; gap:1mm; margin:0.4mm 0; }}
 .check-box {{ display:inline-block; width:3.2mm; height:3.2mm; border:1.2px solid #111; flex:0 0 3.2mm; }}
-.operations-note {{ margin-top:2mm; padding:1.8mm 2mm; border:1px solid #777; font-weight:bold; }}
+.operations-note {{ margin-top:1mm; padding:1mm 1.5mm; border:1px solid #777; font-weight:bold; }}
 .stock-note {{ margin:1.5mm 0 0; }}
-.cut-major {{ display:block; font-size:17pt; font-weight:800; line-height:1.12; margin:1mm 0; }}
-.cut-raw-name {{ font-size:11pt; line-height:1.2; }}
+.cut-major {{ display:block; font-size:16pt; font-weight:800; line-height:1.05; margin:0.3mm 0; }}
+.cut-raw-name {{ font-size:9pt; line-height:1.1; }}
 .cut-material {{ border:1px solid #777; padding:2mm; margin:2.5mm 0; break-inside:avoid; }}
 .cut-material-head {{ display:flex; justify-content:space-between; gap:2mm; align-items:center; font-size:9.5pt; }}
 .cut-material-head span {{ font-weight:bold; }}
@@ -637,16 +692,20 @@ th {{ background:#eee; }}
 <div><b>Wykonano:</b> {html.escape(_fmt_qty(order.get('wykonano', 0)))}</div>
 <div><b>Pozostało:</b> {html.escape(_fmt_qty(remaining))}</div>
 <div><b>Wersja BOM:</b> {html.escape(str(order.get('version') or '—'))}</div>
-<div class='wide'><b>Grubość piły/taśmy:</b> {html.escape(_fmt_qty(order.get('rzaz_mm', 2)))} mm</div>
+<div><b>Grubość piły/taśmy:</b> {html.escape(_fmt_qty(order.get('rzaz_mm', 2)))} mm</div>
 <div><b>Nadprodukcja:</b> {'TAK' if order.get('zezwol_nadprodukcja') else 'NIE'}</div>
+<div><b>Zmiana BOM:</b> {html.escape(bom_date)}</div>
+<div><b>Zmiana zlecenia:</b> {html.escape(order_date)}</div>
+<div><b>Wydruk:</b> {printed_at}</div>
 </div>
-<table><thead><tr><th>Półprodukt</th><th>Ilości</th><th>Surowiec / długość cięcia</th><th>Operacje</th></tr></thead>
+{warning_html}
+<table class='semi-table'><colgroup><col style='width:32%'><col style='width:18%'><col style='width:31%'><col style='width:19%'></colgroup><thead><tr><th>Półprodukt · {html.escape(str(order.get('id') or ''))}</th><th>Ilości</th><th>Surowiec / długość cięcia</th><th>Operacje</th></tr></thead>
 <tbody>{''.join(rows) or '<tr><td colspan="4">Brak półproduktów</td></tr>'}</tbody></table>
 <div class='operations-note'>Po wykonaniu wszystkich operacji oznacz zlecenie jako wykonane w WM.</div>
 {raw_total_block}
 {cutting_diagrams_block}
 {shortage_block}
-<div class='notes'><b>Uwagi:</b><br>{html.escape(str(order.get('uwagi') or ''))}</div>
+{notes_html}
 <p class='small'>Warsztat Menager — karta robocza A4. Kopia została zapisana w aktywnym ROOT WM.</p>
 <script>window.addEventListener('load',()=>setTimeout(()=>window.print(),250));</script>
 </body></html>"""

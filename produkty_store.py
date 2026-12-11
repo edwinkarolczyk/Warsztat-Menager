@@ -170,6 +170,8 @@ class ProductCatalog:
         payload["nazwa"] = name
         payload["version"] = str(fields.get("version") or "1.0").strip() or "1.0"
         payload["bom_revision"] = revision
+        if not raw or str(raw.get("version") or "1.0") != payload["version"]:
+            payload["bom_updated_at"] = datetime.now().isoformat(timespec="seconds")
         payload["is_default"] = bool(fields.get("is_default", True))
         if "polprodukty" not in payload and "BOM" not in payload and "bom" not in payload:
             payload["polprodukty"] = []
@@ -254,6 +256,8 @@ class ProductCatalog:
                 for row in clean_entries
             ]
 
+        if self._normalise_bom_entries(raw) != self._normalise_bom_entries(payload):
+            payload["bom_updated_at"] = datetime.now().isoformat(timespec="seconds")
         self._backup(path)
         tmp = path.with_suffix(path.suffix + '.tmp')
         try:
