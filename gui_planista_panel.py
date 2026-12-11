@@ -1,6 +1,7 @@
 # WM-VERSION: 0.1
 # Plik: gui_planista_panel.py
-# version: 1.23
+# version: 1.24
+# 1.24: kompaktowy pasek podsumowania zleceń z filtrami i stanem Excel.
 # 1.23: status gotowości zlecenia z kompletności półproduktów i automatyczna propozycja ilości wykonanej.
 # 1.22: hotfix kontenera tabeli Planisty — poprawne osadzenie Treeview i pasków przewijania.
 # 1.21: poprawny pomiar czcionek i autoszerokość kolumn; paski przewijania tabeli; oznaczenie błędnych dat 1900.
@@ -98,6 +99,23 @@ def _display_order_date(value) -> str:
     return f"{parsed.day:02d} {_MONTHS_PL_GENITIVE[parsed.month - 1]} {parsed.year % 100:02d}"
 
 
+_ORDER_SUMMARY_FILTERS = (
+    ("Aktywne", "Aktywne"),
+    ("W produkcji", "W produkcji"),
+    ("Zaległe", "Po terminie"),
+    ("Brak materiału", "Brak materiału"),
+    ("Do rozliczenia", "Do rozliczenia"),
+    ("Zakończone", "Zakończone"),
+)
+
+
+def _summary_number(value) -> float:
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _planista_order_visible(order: dict, mode: str, search: str = "", today: date | None = None) -> bool:
     """Filtr wyłącznie widoku; nie zmienia stanu zlecenia."""
     archived = bool(order.get("archiwum"))
@@ -118,6 +136,35 @@ def _planista_order_visible(order: dict, mode: str, search: str = "", today: dat
             return False
         if not active or deadline >= (today or date.today()):
             return False
+    if mode == "W produkcji":
+        semi_done = order.get("wykonano_polprodukty") or {}
+        operation_done = order.get("postep_operacji_polproduktow") or {}
+        has_semi_progress = (
+            any(_summary_number(value) > 0 for value in semi_done.values())
+            if isinstance(semi_done, dict) else False
+        )
+        has_operation_progress = (
+            any(_summary_number(value) > 0
+                for operations in operation_done.values() if isinstance(operations, dict)
+                for value in operations.values())
+            if isinstance(operation_done, dict) else False
+        )
+        if not active or not (
+            done > 0 or status in {"w trakcie", "w_trakcie", "w toku", "w_toku"}
+            or has_semi_progress or has_operation_progress
+        ):
+            return False
+    if mode == "Brak materiału":
+        if not active or not any(
+            isinstance(item, dict) and _summary_number(item.get("brakuje")) > 1e-9
+            for item in (order.get("braki") or [])
+        ):
+            return False
+    if mode == "Do rozliczenia":
+        if archived or status == "anulowane" or done <= _summary_number(
+            order.get("materialy_rozliczono_do")
+        ) + 1e-9:
+            return False
     if mode == "Do akceptacji" and (archived or status != "do akceptacji"):
         return False
     if mode == "Zakończone" and (archived or not finished):
@@ -134,6 +181,19 @@ def _planista_order_visible(order: dict, mode: str, search: str = "", today: dat
         order.get("termin"), order.get("status"), external.get("nr_zlec"),
     ))
     return term in haystack.casefold()
+
+
+def _planista_order_summary(orders, *, today: date | None = None) -> dict[str, int]:
+    """Liczby dotyczą wszystkich zapisanych zleceń, nie aktualnej wyszukiwarki."""
+    reference = today or date.today()
+    counts = dict.fromkeys((mode for mode, _label in _ORDER_SUMMARY_FILTERS), 0)
+    for order in orders:
+        if not isinstance(order, dict) or not order.get("id"):
+            continue
+        for mode in counts:
+            if _planista_order_visible(order, mode, today=reference):
+                counts[mode] += 1
+    return counts
 
 
 def _semi_progress_display(order: dict) -> str:
@@ -240,9 +300,83 @@ class PlanistaPanel(ttk.Frame):
             return
         now = datetime.now()
         self._clock_var.set(now.strftime("%d.%m.%Y  •  %H:%M:%S"))
+        self._refresh_summary_excel()
         self.after(1000, self._update_clock)
 
+    def _build_order_summary(self, parent):
+        self._order_filter_var = tk.StringVar(value="Aktywne")
+        bar = ttk.Frame(parent)
+        bar.pack(fill="x", pady=(0, 4))
+        self._summary_buttons = {}
+        for index, (mode, label) in enumerate(_ORDER_SUMMARY_FILTERS):
+            button = ttk.Radiobutton(
+                bar, text=f"{label}: —", value=mode,
+                variable=self._order_filter_var, style="Toolbutton",
+                command=self._select_summary_filter,
+            )
+            button.grid(row=0, column=index, sticky="ew", padx=(0, 4))
+            bar.columnconfigure(index, weight=1)
+            self._summary_buttons[mode] = button
+        self._summary_excel_var = tk.StringVar(value="Excel • Brak bieżącej analizy")
+        ttk.Label(parent, textvariable=self._summary_excel_var).pack(
+            anchor="w", fill="x", pady=(0, 5),
+        )
+        self._summary_excel_payload = None
+
+    def _select_summary_filter(self):
+        # Licznik dotyczy całej listy; kliknięcie pokazuje wszystkie policzone
+        # pozycje, niezależnie od poprzedniego wyszukiwania i filtra wydruku.
+        self._print_filter_var.set("Wszystkie")
+        if self._order_search_var.get():
+            self._order_search_var.set("")  # istniejący trace wywoła refresh
+        else:
+            self.refresh()
+
+    def _refresh_order_summary(self, orders):
+        counts = _planista_order_summary(orders)
+        for mode, label in _ORDER_SUMMARY_FILTERS:
+            button = self._summary_buttons.get(mode)
+            if button is not None:
+                button.configure(text=f"{label}: {counts[mode]}")
+
+    def _refresh_summary_excel(self):
+        if not hasattr(self, "_summary_excel_var"):
+            return
+        payload = getattr(self, "_excel_plan_import", None)
+        if not isinstance(payload, dict):
+            watcher = getattr(self.root, "_wm_excel_watch_owner", None)
+            payload = getattr(watcher, "_excel_plan_import", None)
+        if not isinstance(payload, dict):
+            self._summary_excel_payload = None
+            self._summary_excel_var.set("Excel • Brak bieżącej analizy")
+            return
+        if payload is self._summary_excel_payload:
+            return
+        self._summary_excel_payload = payload
+        if payload.get("dual_mode"):
+            sources = payload.get("dual_sources") or {}
+            stamps = []
+            for name in ("A", "B"):
+                raw = (sources.get(name) or {}).get("checked_at")
+                if raw:
+                    try:
+                        stamps.append(datetime.fromisoformat(raw).astimezone())
+                    except (TypeError, ValueError):
+                        pass
+            text = "Excel A+B"
+            if stamps:
+                text += f" • Ostatni udany odczyt: {max(stamps):%d.%m %H:%M}"
+            conflicts = len(payload.get("dual_conflicts") or [])
+            errors = len(payload.get("dual_source_errors") or [])
+            text += f" • Konflikty: {conflicts}"
+            if errors:
+                text += f" • Błędy źródeł: {errors}"
+        else:
+            text = f"Excel • {payload.get('source_name') or 'Wczytano plan'}"
+        self._summary_excel_var.set(text)
+
     def _build_orders(self, parent):
+        self._build_order_summary(parent)
         cols = (
             "wybor",
             "zlec_wew",
@@ -345,10 +479,10 @@ class PlanistaPanel(ttk.Frame):
         filter_bar = ttk.Frame(parent)
         filter_bar.pack(fill="x", pady=(6, 0))
         ttk.Label(filter_bar, text="Widok:").pack(side="left")
-        self._order_filter_var = tk.StringVar(value="Aktywne")
         order_filter = ttk.Combobox(
             filter_bar, textvariable=self._order_filter_var, state="readonly", width=17,
-            values=("Aktywne", "Zaległe", "Do akceptacji", "Zakończone", "Archiwum", "Wszystkie"),
+            values=("Aktywne", "W produkcji", "Zaległe", "Brak materiału",
+                    "Do rozliczenia", "Do akceptacji", "Zakończone", "Archiwum", "Wszystkie"),
         )
         order_filter.pack(side="left", padx=(6, 12))
         order_filter.bind("<<ComboboxSelected>>", lambda _e: self.refresh())
@@ -556,6 +690,8 @@ class PlanistaPanel(ttk.Frame):
         selected = set(self.tree.selection())
         first_y = self.tree.yview()[0] if self.tree.get_children() else 0.0
         orders = list(ZL.list_zlecenia())
+        self._refresh_order_summary(orders)
+        self._refresh_summary_excel()
         order_mode = self._order_filter_var.get()
         search = self._order_search_var.get()
         print_mode = (
