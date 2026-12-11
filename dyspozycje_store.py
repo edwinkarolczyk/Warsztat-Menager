@@ -56,6 +56,7 @@ DISP_ALLOWED_TYPES = {
     "magazyn",
     "zamowienie",
     "zlecenie_wykonania",
+    "zlecenie_ogolne",
 }
 DISP_TYPE_ALIASES = {
     "zamowienie": "zlecenie_wykonania",

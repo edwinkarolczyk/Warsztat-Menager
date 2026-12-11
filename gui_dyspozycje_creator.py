@@ -48,6 +48,7 @@ _DYSP_TYPE_LABELS = {
     "maszyna": "Maszyna",
     "magazyn": "Magazyn",
     "zlecenie_wykonania": "Wykonanie produkcji",
+    "zlecenie_ogolne": "Zlecenie ogólne",
 }
 
 
@@ -642,16 +643,27 @@ def open_dyspozycje_creator(
 
     ttk.Label(frame, text="Typ Dyspozycji:").grid(row=1, column=0, sticky="w", pady=4)
     initial_type = _dysp_type_value(ctx.get("typ_dyspozycji") or "narzedzie")
+    if not edit_mode and initial_type == "zlecenie_wykonania":
+        initial_type = "zlecenie_ogolne"
     var_type = tk.StringVar(value=initial_type)
     var_type_display = tk.StringVar(value=_dysp_type_label(initial_type))
     cb_type = ttk.Combobox(
         frame,
         textvariable=var_type_display,
-        values=list(_DYSP_TYPE_LABELS.values()),
+        values=[label for key, label in _DYSP_TYPE_LABELS.items() if edit_mode or key not in {"magazyn", "zlecenie_wykonania"}],
         state="readonly",
         width=24,
     )
     cb_type.grid(row=1, column=1, sticky="w", pady=4)
+    from dyspozycje_pracownicze import GENERAL_SCOPES, general_targets
+    scope_frame = ttk.Frame(frame)
+    scope_frame.grid(row=1, column=2, sticky="w", padx=(10, 0))
+    ttk.Label(scope_frame, text="Dotyczy:").pack(side="left")
+    var_general_scope = tk.StringVar(value=str((ctx.get("meta") or {}).get("zakres_ogolny") or GENERAL_SCOPES[0]))
+    cb_general_scope = ttk.Combobox(scope_frame, textvariable=var_general_scope, values=GENERAL_SCOPES, state="readonly", width=28)
+    cb_general_scope.pack(side="left", padx=5)
+    scope_frame.grid_remove()
+    general_contexts = {}
 
     var_object_label = tk.StringVar(value="Obiekt:")
     lbl_object = ttk.Label(frame, textvariable=var_object_label)
@@ -1098,7 +1110,22 @@ def open_dyspozycje_creator(
 
     def _refresh_object_choices(*_args) -> None:
         nonlocal options_map, all_labels
-        source_key, label_text, options = _options_for_type(var_type.get())
+        general = var_type.get() == "zlecenie_ogolne"
+        scope_frame.grid() if general else scope_frame.grid_remove()
+        general_contexts.clear()
+        if general:
+            general_contexts.update(general_targets(var_general_scope.get(), include_completed=edit_mode))
+            options = [(key, rec["label"]) for key, rec in general_contexts.items()]
+            source_key, label_text = "dyspozycje", "Powiązanie:"
+            saved_id = str(ctx.get("obiekt_id") or "")
+            saved_meta = ctx.get("meta") or {}
+            if edit_mode and saved_id and saved_meta.get("zakres_ogolny") == var_general_scope.get():
+                label = str(saved_meta.get("object_label") or saved_id)
+                if saved_id not in general_contexts:
+                    general_contexts[saved_id] = {"label": label, **saved_meta}
+                    options.append((saved_id, label))
+        else:
+            source_key, label_text, options = _options_for_type(var_type.get())
         source_module["value"] = source_key
         var_object_label.set(label_text)
         options_map = {label: object_id for object_id, label in options}
@@ -1106,7 +1133,7 @@ def open_dyspozycje_creator(
         labels = list(all_labels)
         cb_object.configure(values=labels)
         var_object_search.set("")
-        if source_key in {"narzedzia", "maszyny", "zlecenia"}:
+        if source_key in {"narzedzia", "maszyny", "zlecenia"} or general:
             lbl_object_search.grid()
             ent_object_search.grid()
         else:
@@ -1123,7 +1150,9 @@ def open_dyspozycje_creator(
         if not picked and labels:
             picked = labels[0]
         var_object_display.set(picked)
-        if source_key == 'zlecenia':
+        if general:
+            _refresh_general_qty()
+        elif source_key == 'zlecenia':
             exec_qty_frame.grid()
             selected_id = options_map.get(picked, '')
             selected_ctx = load_zlecenie_wykonania_context(selected_id) or {}
@@ -1134,6 +1163,18 @@ def open_dyspozycje_creator(
             exec_qty_frame.grid_remove()
         _refresh_object_panel()
 
+    def _refresh_general_qty(_event=None):
+        if var_type.get() != "zlecenie_ogolne":
+            return
+        target = general_contexts.get(options_map.get(var_object_display.get(), ""), {})
+        if var_general_scope.get() == GENERAL_SCOPES[0]:
+            exec_qty_frame.grid()
+            ent_exec_qty.configure(state="normal")
+            if not edit_mode or options_map.get(var_object_display.get()) != ctx.get("obiekt_id"):
+                var_exec_qty.set(str(target.get("pozostalo", 1)))
+        else:
+            exec_qty_frame.grid_remove()
+
     _toggle_assigned()
     var_all.trace_add("write", _toggle_assigned)
     def _on_type_selected(*_args) -> None:
@@ -1141,10 +1182,11 @@ def open_dyspozycje_creator(
         _refresh_object_choices()
 
     cb_type.bind("<<ComboboxSelected>>", _on_type_selected)
+    cb_general_scope.bind("<<ComboboxSelected>>", _refresh_object_choices)
     _refresh_object_choices()
 
     def _filter_objects(*_args) -> None:
-        if source_module["value"] not in {"narzedzia", "maszyny", "zlecenia"}:
+        if source_module["value"] not in {"narzedzia", "maszyny", "zlecenia"} and var_type.get() != "zlecenie_ogolne":
             return
         query = var_object_search.get().strip().lower()
         if not query:
@@ -1162,6 +1204,7 @@ def open_dyspozycje_creator(
                 var_object_display.set(filtered[0])
         else:
             var_object_display.set("")
+        _refresh_general_qty()
         _refresh_object_panel()
 
     def _mark_exec_qty(*_args):
@@ -1172,6 +1215,7 @@ def open_dyspozycje_creator(
     var_exec_qty.trace_add('write', _mark_exec_qty)
     var_object_search.trace_add("write", _filter_objects)
     cb_object.bind("<<ComboboxSelected>>", _refresh_object_panel)
+    cb_object.bind("<<ComboboxSelected>>", _refresh_general_qty, add="+")
     _refresh_object_panel()
 
     btns = ttk.Frame(win, padding=(12, 0, 12, 12))
@@ -1212,6 +1256,11 @@ def open_dyspozycje_creator(
             parent=win,
         ):
             return
+        if var_type.get() == "zlecenie_ogolne":
+            from dyspozycje_store import get_dyspozycja, set_dyspozycja_status
+            current = get_dyspozycja(existing_id) or {}
+            if current.get("status") == "nowa":
+                set_dyspozycja_status(existing_id, "w_toku", changed_by=_actor_login())
         changed = close_dyspozycja(existing_id, closed_by=_actor_login())
         if not changed:
             messagebox.showerror(
@@ -1253,6 +1302,13 @@ def open_dyspozycje_creator(
             return
 
         assigned = var_assigned.get().strip()
+        general = var_type.get() == "zlecenie_ogolne"
+        if general and not var_all.get() and assigned.casefold() not in {login.casefold() for login in _load_user_logins()}:
+            messagebox.showwarning("Dyspozycje", "Wybierz istniejącego użytkownika WM albo zaznacz dla wszystkich.", parent=win)
+            return
+        if general and not txt_desc.get("1.0", "end").strip():
+            messagebox.showwarning("Dyspozycje", "Wpisz polecenie pracy w polu Opis.", parent=win)
+            return
         for_all = bool(var_all.get()) or not assigned
         if for_all:
             assigned = ""
@@ -1262,6 +1318,14 @@ def open_dyspozycje_creator(
         meta_payload = dict(ctx.get("meta") or {}) if isinstance(ctx.get("meta"), dict) else {}
         meta_payload["object_label"] = selected_label
         exec_level = ""
+        if general:
+            from dyspozycje_pracownicze import general_task_meta
+            try:
+                new_meta = general_task_meta(var_general_scope.get(), general_contexts.get(object_id, {}), var_exec_qty.get())
+                meta_payload = {**{k: val for k, val in (ctx.get("meta") or {}).items() if k == "historia_statusow"}, **new_meta}
+            except ValueError as exc:
+                messagebox.showwarning("Dyspozycje", str(exc), parent=win)
+                return
         if var_type.get().strip().lower() == "zlecenie_wykonania":
             try:
                 exec_qty = float(var_exec_qty.get().strip().replace(",", "."))
@@ -1289,6 +1353,8 @@ def open_dyspozycje_creator(
                 title = f"Wykonaj produkt {meta_payload.get('product_code') or ''}".strip()
             elif exec_level == "polprodukt":
                 title = f"Wykonaj półprodukt {meta_payload.get('polprodukt_code') or ''}".strip()
+        if general:
+            title = txt_desc.get("1.0", "end").strip().splitlines()[0][:160]
         title = title or selected_label or var_type.get().strip()
         payload = {
             "typ_dyspozycji": var_type.get().strip(),

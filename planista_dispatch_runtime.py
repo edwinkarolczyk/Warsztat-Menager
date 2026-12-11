@@ -71,7 +71,7 @@ def creator_type_values(values, *, edit_mode: bool) -> list[str]:
     result = [str(value) for value in values]
     if edit_mode:
         return result
-    return [value for value in result if value.strip().casefold() != "magazyn"]
+    return [value for value in result if value.strip().casefold() not in {"magazyn", *_PRODUCTION_LABELS}]
 
 
 def _planista_orders() -> list[dict[str, Any]]:

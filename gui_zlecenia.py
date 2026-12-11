@@ -192,6 +192,8 @@ def _dysp_sort_key(item: dict[str, Any]) -> tuple[int, int, str, str]:
 
 
 def _dysp_object_label(item: dict[str, Any]) -> str:
+    if item.get("typ_dyspozycji") == "zlecenie_ogolne":
+        return str((item.get("meta") or {}).get("object_label") or "Zadanie ogólne")
     object_id = str(
         item.get("obiekt_id")
         or item.get("object_id")
@@ -672,6 +674,8 @@ def _dysp_type_label(item: dict[str, Any]) -> str:
     value = str(item.get("typ_dyspozycji") or item.get("typ") or "").strip()
     if value == "zlecenie_wykonania":
         return "zlecenie wykonania"
+    if value == "zlecenie_ogolne":
+        return "Zlecenie ogólne"
     return value or "—"
 
 
@@ -942,6 +946,7 @@ class ZleceniaView(ttk.Frame):
         if not is_role_action_allowed(self._login_role, ACTION_EDIT):
             self.btn_sync_planista.state(["disabled"])
 
+        ttk.Button(toolbar, text="Wydruk dla pracownika", command=self._on_print_employee).pack(side="left", padx=(8, 0))
         filters = ttk.Frame(toolbar)
         filters.pack(side="right")
 
@@ -2010,6 +2015,10 @@ class ZleceniaView(ttk.Frame):
             "Dyspozycja została usunięta.",
             parent=self,
         )
+
+    def _on_print_employee(self) -> None:
+        from dyspozycje_pracownicze import open_employee_print
+        open_employee_print(self, login=self._login_user, role=self._login_role, selected=self._selected_row())
 
     def _on_sync_planista(self) -> None:
         from planista_dispatch_runtime import reconcile_finished_planista_dispatches

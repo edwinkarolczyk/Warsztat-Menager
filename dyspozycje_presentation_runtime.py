@@ -12,6 +12,7 @@ _TYPE_LABELS = {
     "magazyn": "Magazyn",
     "zamowienie": "Zlecenie wykonania",
     "zlecenie_wykonania": "Zlecenie wykonania",
+    "zlecenie_ogolne": "Zlecenie ogólne",
 }
 
 _PRIORITY_LABELS = {
@@ -94,6 +95,8 @@ def _pretty_choice(object_id: str, label: str) -> str:
 
 
 def _object_label(item: dict[str, Any]) -> str:
+    if item.get("typ_dyspozycji") == "zlecenie_ogolne":
+        return str((item.get("meta") or {}).get("object_label") or "Zadanie ogólne")
     object_id = _raw_object_id(item)
     if not object_id:
         return "—"
