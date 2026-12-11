@@ -655,6 +655,8 @@ def open_dyspozycje_creator(
         width=24,
     )
     cb_type.grid(row=1, column=1, sticky="w", pady=4)
+    if edit_mode:
+        cb_type.configure(state="disabled")
     from dyspozycje_pracownicze import GENERAL_SCOPES, general_targets
     scope_frame = ttk.Frame(frame)
     scope_frame.grid(row=1, column=2, sticky="w", padx=(10, 0))

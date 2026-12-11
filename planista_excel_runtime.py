@@ -375,6 +375,8 @@ def _show_excel_import_preview(owner, payload: dict) -> None:
         foreground=get_theme_color("fg", fallback="#ffffff"),
     )
 
+    tree.tag_configure("missing_bom", foreground="#e59b32")
+
     yscroll = ttk.Scrollbar(body, orient="vertical", command=tree.yview)
     xscroll = ttk.Scrollbar(body, orient="horizontal", command=tree.xview)
     tree.configure(yscrollcommand=yscroll.set, xscrollcommand=xscroll.set)
@@ -404,6 +406,8 @@ def _show_excel_import_preview(owner, payload: dict) -> None:
             wm_symbol = str(row.get("wm_symbol") or "").strip()
             wm_name = str(row.get("wm_nazwa") or "").strip()
             wm_product = " | ".join(part for part in (wm_symbol, wm_name) if part)
+            if row.get("wm_brak_bom") and wm_symbol:
+                wm_product = "⚠ Brak BOM | " + wm_product
             note_parts = [
                 str(row.get("excel_change_note") or "").strip(),
                 str(row.get("match_note") or "").strip(),
@@ -414,6 +418,8 @@ def _show_excel_import_preview(owner, payload: dict) -> None:
                     f"zaproponowano rok {str(row.get('data_wysylki') or '')[:4]} na podstawie dzisiejszej daty."
                 )
             notes = "; ".join(part for part in note_parts if part)
+            if row.get("wm_brak_bom") and wm_symbol:
+                notes = "Brak półproduktów — zapotrzebowanie nieznane. " + notes
             found_in_wm = (
                 str(row.get("match_status") or "").strip() == STATUS_FOUND
                 and str(row.get("excel_change_status") or "").strip() != CHANGE_REMOVED
@@ -435,7 +441,7 @@ def _show_excel_import_preview(owner, payload: dict) -> None:
                     wm_product,
                     notes,
                 ),
-                tags=("wm_found",) if found_in_wm else (),
+                tags=("missing_bom",) if found_in_wm and row.get("wm_brak_bom") else (("wm_found",) if found_in_wm else ()),
             )
         visible_var.set(f"Widoczne: {len(filtered)} / {len(display_rows)}")
 

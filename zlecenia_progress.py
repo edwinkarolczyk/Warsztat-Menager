@@ -106,7 +106,7 @@ def _replan_remaining(order, kto="system", pending_snapshot=None):
     order["zapotrzebowanie_surowce"] = raw
     order["braki"] = ZL.check_materials(raw, 1)
 
-    if remaining > 0:
+    if remaining > 0 and not order.get("brak_bom"):
         order["rezerwacje_polprodukty"] = ZL._reserve_semis(
             plan, kto, f"zlecenie:{order.get('id')}"
         )
@@ -117,7 +117,7 @@ def _replan_remaining(order, kto="system", pending_snapshot=None):
             context=f"zlecenie:{order.get('id')}",
             with_reserved=True,
         )
-    order["materialy_zarezerwowane"] = bool(remaining > 0)
+    order["materialy_zarezerwowane"] = bool(remaining > 0 and not order.get("brak_bom"))
     return order
 
 
@@ -391,6 +391,18 @@ def update_zlecenie(
             )
 
     if przelicz_bom:
+        if order.get("brak_bom"):
+            if _f(order.get("wykonano")) > 1e-9:
+                raise ValueError("Zlecenie ma wykonanie bez BOM. Wymaga ręcznej weryfikacji materiału; nie przeliczamy historii automatycznie.")
+            current_product = bom.get_produkt(order["produkt"])
+            if not bom._product_components(current_product):
+                raise ValueError("Najpierw uzupełnij półprodukty w kartotece produktu.")
+            version = current_product.get("version")
+            if version is not None:
+                order["version"] = version
+            else:
+                order.pop("version", None)
+            order.pop("brak_bom", None)
         if str(order.get("status") or "").casefold() in {"zakończone", "anulowane"}:
             raise ValueError("Nie można przeliczyć zamkniętego lub anulowanego zlecenia.")
         if _f(order.get("ilosc")) <= _f(order.get("wykonano")):

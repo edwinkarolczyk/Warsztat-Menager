@@ -396,10 +396,20 @@ def match_production_plan(payload: dict, products: dict, manual_mappings: dict |
         STATUS_MISSING: 0,
         STATUS_AMBIGUOUS: 0,
     }
+    catalog_bom = {}
+    for key, record in (products or {}).items():
+        if isinstance(record, dict):
+            symbol = str(record.get("symbol") or record.get("kod") or key).strip()
+            components = record.get("polprodukty")
+            if components is None:
+                components = record.get("BOM") or record.get("bom") or []
+            catalog_bom[symbol] = bool(components)
     for raw_row in list(payload.get("rows") or []):
         row = dict(raw_row) if isinstance(raw_row, dict) else {}
         match = match_excel_product(row.get("produkt"), products, manual_mappings=manual_mappings)
         row.update(match)
+        symbol = str(row.get("wm_symbol") or "")
+        row["wm_brak_bom"] = bool(symbol in catalog_bom and not catalog_bom[symbol])
         matched_rows.append(row)
         status = match["match_status"]
         if status in counts:

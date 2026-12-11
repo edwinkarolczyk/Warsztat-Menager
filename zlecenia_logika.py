@@ -614,6 +614,8 @@ def create_zlecenie(
     if not plan_pp:
         zlec["brak_bom"] = True
         zlec["materialy_zarezerwowane"] = False
+        if version is None:
+            version = bom.get_produkt(kod_produktu).get("version")
     if str(wmm_request_id or "").strip():
         zlec["wmm_request_id"] = str(wmm_request_id).strip()
     if version is not None:

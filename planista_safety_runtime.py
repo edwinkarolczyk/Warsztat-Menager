@@ -31,6 +31,8 @@ def _sync_bom_root() -> Path:
 
 def _reservation_state(order: dict) -> tuple[bool, str]:
     """Zwraca (czy pełna rezerwacja, opis stanu)."""
+    if order.get("brak_bom"):
+        return False, "brak BOM — nieznane zapotrzebowanie"
     raw_need = order.get("zapotrzebowanie_surowce") or {}
     raw_reserved = order.get("rezerwacje_surowce") or {}
     plan = order.get("plan_polprodukty") or {}
