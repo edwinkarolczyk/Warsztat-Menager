@@ -6,6 +6,7 @@ from html import escape
 import math
 import os
 from pathlib import Path
+from typing import Any
 import subprocess
 import tempfile
 import tkinter as tk
@@ -64,9 +65,34 @@ def general_task_meta(scope, target, quantity):
         result["pozycje"] = list(target.get("pozycje") or [])
     return result
 
+def is_automatic_disposition(item: dict[str, Any]) -> bool:
+    """Automatyczny wpis pozostaje własnością modułu źródłowego."""
+    if not isinstance(item, dict):
+        return False
+    meta = item.get("meta") if isinstance(item.get("meta"), dict) else {}
+    if bool(meta.get("auto_created")):
+        return True
+    if str(meta.get("auto_source") or "").strip():
+        return True
+    if str(meta.get("auto_key") or "").strip():
+        return True
+
+    source = str(item.get("modul_zrodlowy") or "").strip().casefold()
+    object_id = str(item.get("obiekt_id") or "").strip().casefold()
+    # Planista tworzy zarówno Dyspozycję wykonania, jak i automatyczne braki
+    # Magazynu. Oba rekordy mają zachować życie razem ze zleceniem źródłowym.
+    return source == "zlecenia" and object_id.startswith("zlecenie:")
+
+def matches_task_group(item, group):
+    if not isinstance(item, dict):
+        return False
+    automatic = is_automatic_disposition(item)
+    return automatic if group == "automatic" else not automatic if group == "employee" else True
+
+
 def active_employee_rows(rows, login):
     key = str(login or "").strip().casefold()
-    return [row for row in rows if isinstance(row, dict) and key
+    return [row for row in rows if matches_task_group(row, "employee") and key
             and str(row.get("przypisane_do") or "").strip().casefold() == key
             and not row.get("dla_wszystkich") and row.get("status") != "zamknieta"
             and not (row.get("meta") or {}).get("ukryta") and not (row.get("meta") or {}).get("hidden")]
@@ -131,7 +157,7 @@ def open_employee_print(parent, *, login, role, selected=None):
     users = _load_user_logins() if can_all else [login]
     users = [user for user in users if user]
     win = tk.Toplevel(parent)
-    win.title("Wydruk dyspozycji A4")
+    win.title("Wydruk poleceń pracy A4")
     win.transient(parent)
     form = ttk.Frame(win, padding=14)
     form.pack(fill="both", expand=True)
@@ -152,7 +178,9 @@ def open_employee_print(parent, *, login, role, selected=None):
             if mode.get() == options[1]:
                 item = next((r for r in rows if r.get("id") == (selected or {}).get("id")), None)
                 if not item:
-                    raise ValueError("Najpierw zaznacz dyspozycję w tabeli.")
+                    raise ValueError("Najpierw zaznacz polecenie pracy w tabeli.")
+                if is_automatic_disposition(item):
+                    raise ValueError("Dyspozycje automatyczne nie są poleceniami pracy dla pracownika.")
                 owner = str(item.get("przypisane_do") or "")
                 if not can_all and owner.casefold() != str(login).casefold() and not item.get("dla_wszystkich"):
                     raise PermissionError("Brak dostępu do wydruku tej dyspozycji.")

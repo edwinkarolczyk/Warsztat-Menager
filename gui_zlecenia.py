@@ -766,22 +766,8 @@ def _resolve_creator() -> Callable[..., tk.Toplevel] | None:
 
 
 def _is_automatic_disposition(item: dict[str, Any]) -> bool:
-    """Automatyczny wpis pozostaje własnością modułu źródłowego."""
-    if not isinstance(item, dict):
-        return False
-    meta = item.get("meta") if isinstance(item.get("meta"), dict) else {}
-    if bool(meta.get("auto_created")):
-        return True
-    if str(meta.get("auto_source") or "").strip():
-        return True
-    if str(meta.get("auto_key") or "").strip():
-        return True
-
-    source = str(item.get("modul_zrodlowy") or "").strip().casefold()
-    object_id = str(item.get("obiekt_id") or "").strip().casefold()
-    # Planista tworzy zarówno Dyspozycję wykonania, jak i automatyczne braki
-    # Magazynu. Oba rekordy mają zachować życie razem ze zleceniem źródłowym.
-    return source == "zlecenia" and object_id.startswith("zlecenie:")
+    from dyspozycje_pracownicze import is_automatic_disposition
+    return is_automatic_disposition(item)
 
 
 def _is_hidden_disposition(item: dict[str, Any]) -> bool:
@@ -999,6 +985,18 @@ class ZleceniaView(ttk.Frame):
         )
         self.status_filter.pack(side="left")
         self.status_filter.bind("<<ComboboxSelected>>", self._on_filters_changed, add=True)
+
+        groups = ttk.Frame(self)
+        groups.pack(fill="x", pady=(0, 6))
+        self._task_group_var = tk.StringVar(value="employee")
+        for value, label in (
+            ("employee", "Polecenia pracy"),
+            ("automatic", "Dyspozycje automatyczne"),
+        ):
+            ttk.Radiobutton(
+                groups, text=label, variable=self._task_group_var, value=value,
+                style="Toolbutton", command=self._on_filters_changed,
+            ).pack(side="left", padx=(0, 6))
 
     def _build_tree(self) -> None:
         self._tree_columns = (
@@ -1295,9 +1293,12 @@ class ZleceniaView(ttk.Frame):
         scope = str(self._scope_filter_var.get() or "Moje + Dla wszystkich").strip()
         status_filter = str(self._status_filter_var.get() or "Aktywne").strip()
         filtered: list[dict] = []
+        from dyspozycje_pracownicze import matches_task_group
+        group_var = getattr(self, "_task_group_var", None)
+        group = group_var.get() if group_var is not None else "all"
 
         for item in rows:
-            if not isinstance(item, dict):
+            if not matches_task_group(item, group):
                 continue
 
             assigned = str(item.get("przypisane_do") or "").strip().lower()
@@ -1454,11 +1455,15 @@ class ZleceniaView(ttk.Frame):
     def _on_add(self) -> None:
         if not self._open_order_creator:
             return
+        if hasattr(self, "_task_group_var"):
+            self._task_group_var.set("employee")
+            self._status_filter_var.set("Aktywne")
+            self._refresh(force=True)
         try:
             self._open_order_creator(
                 self,
                 autor=self._login_user,
-                context={"modul_zrodlowy": "dyspozycje"},
+                context={"modul_zrodlowy": "dyspozycje", "typ_dyspozycji": "zlecenie_ogolne"},
             )
         except Exception as exc:  # pragma: no cover - wymagane GUI
             logger.exception("[DYSP] Błąd otwierania kreatora: %s", exc)

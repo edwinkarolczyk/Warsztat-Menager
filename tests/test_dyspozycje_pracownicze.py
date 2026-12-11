@@ -36,3 +36,15 @@ def test_missing_bom_is_not_fully_reserved():
     ready, label = PS._reservation_state({"brak_bom": True})
     assert ready is False
     assert "BOM" in label
+
+
+def test_employee_and_automatic_groups_are_disjoint():
+    manual = {"typ_dyspozycji": "zlecenie_ogolne", "modul_zrodlowy": "dyspozycje", "obiekt_id": "ogolne:pozycja:0052", "przypisane_do": "Edwin", "status": "nowa"}
+    auto_order = dict(manual, typ_dyspozycji="zlecenie_wykonania", modul_zrodlowy="zlecenia", obiekt_id="zlecenie:0052")
+    auto_stock = dict(auto_order, typ_dyspozycji="magazyn", obiekt_id="zlecenie:0052:surowiec:SUR-1")
+    auto_machine = dict(manual, typ_dyspozycji="maszyna", meta={"auto_source": "machine_cycle_review"})
+    manual_machine = dict(manual, typ_dyspozycji="maszyna", modul_zrodlowy="maszyny", obiekt_id="75")
+    rows = [manual, auto_order, auto_stock, auto_machine, manual_machine]
+    assert [r for r in rows if DP.matches_task_group(r, "employee")] == [manual, manual_machine]
+    assert [r for r in rows if DP.matches_task_group(r, "automatic")] == [auto_order, auto_stock, auto_machine]
+    assert DP.active_employee_rows(rows, "Edwin") == [manual, manual_machine]
