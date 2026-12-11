@@ -156,7 +156,7 @@ def _dysp_is_paused(item: dict[str, Any]) -> bool:
 
 
 def _dysp_is_overdue(item: dict[str, Any]) -> bool:
-    if _dysp_is_closed(item):
+    if _dysp_is_closed(item) or _dysp_needs_close_confirmation(item):
         return False
     raw = str(item.get("termin") or item.get("deadline") or "").strip()
     if not raw:
@@ -645,21 +645,14 @@ def _dysp_title_label(item: dict[str, Any]) -> str:
 
 
 def _dysp_needs_close_confirmation(item: dict[str, Any]) -> bool:
-    """Czy obiekt Planisty jest zakończony, ale Dyspozycja nadal wymaga zamknięcia."""
-    if _dysp_status(item) != "w_toku" or _source_type(item) != "planista":
+    """Starsza dyspozycja aktywna mimo pełnego wykonania zlecenia."""
+    if _dysp_is_closed(item) or _source_type(item) != "planista":
         return False
     live = _source_live_info(item)
     if not live:
         return False
-    raw_status = str(live.get("status") or "").strip().casefold()
-    if raw_status in {"zakończone", "zakończone ", "zakończony", "zakończona"}:
-        return True
-    try:
-        qty = float(live.get("ilosc") or 0)
-        done = float(live.get("wykonano") or 0)
-    except (TypeError, ValueError):
-        return False
-    return qty > 0 and done + 1e-9 >= qty
+    import zlecenia_logika as ZL
+    return ZL._production_fully_done(live)
 
 
 def _dysp_status_label(item: dict[str, Any]) -> str:
@@ -941,6 +934,13 @@ class ZleceniaView(ttk.Frame):
             command=self._on_delete,
         )
         self.btn_remove.pack(side="left", padx=(8, 0))
+        from dyspozycje_access import ACTION_EDIT, is_role_action_allowed
+        self.btn_sync_planista = ttk.Button(
+            toolbar, text="Synchronizuj z Planistą", command=self._on_sync_planista,
+        )
+        self.btn_sync_planista.pack(side="left", padx=(8, 0))
+        if not is_role_action_allowed(self._login_role, ACTION_EDIT):
+            self.btn_sync_planista.state(["disabled"])
 
         filters = ttk.Frame(toolbar)
         filters.pack(side="right")
@@ -1363,10 +1363,10 @@ class ZleceniaView(ttk.Frame):
                 tags.append("dysp_closed")
             elif _dysp_is_overdue(order):
                 tags.append("dysp_overdue")
-            elif _dysp_is_new(order):
-                tags.append("dysp_new")
             elif _dysp_needs_close_confirmation(order):
                 tags.append("dysp_ready_to_close")
+            elif _dysp_is_new(order):
+                tags.append("dysp_new")
             elif _dysp_is_in_progress(order):
                 tags.append("dysp_in_progress")
             elif _dysp_is_paused(order):
@@ -2010,6 +2010,35 @@ class ZleceniaView(ttk.Frame):
             "Dyspozycja została usunięta.",
             parent=self,
         )
+
+    def _on_sync_planista(self) -> None:
+        from planista_dispatch_runtime import reconcile_finished_planista_dispatches
+
+        if not messagebox.askyesno(
+            "Synchronizacja z Planistą",
+            "Zamknąć dyspozycje wykonanych w 100% zleceń i ich nieaktualne braki materiałowe?\n\n"
+            "Stany, rezerwacje i rozliczenia Magazynu pozostaną bez zmian.",
+            parent=self,
+        ):
+            return
+        try:
+            report = reconcile_finished_planista_dispatches(
+                who=self._login_user or "system", role=self._login_role,
+            )
+        except Exception as exc:
+            messagebox.showerror("Synchronizacja z Planistą", str(exc), parent=self)
+            return
+        self._refresh(force=True)
+        summary = (
+            f"Zamknięte dyspozycje produkcji: {report['production']}\n"
+            f"Zamknięte zgłoszenia braków: {report['material']}\n"
+            "Magazyn i rezerwacje bez zmian."
+        )
+        if report["errors"]:
+            summary += "\n\nBłędy (pozostałe wpisy można sprawdzić ponownie):\n" + "\n".join(report["errors"][:10])
+            messagebox.showwarning("Synchronizacja z Planistą", summary, parent=self)
+        else:
+            messagebox.showinfo("Synchronizacja z Planistą", summary, parent=self)
 
     def _on_double_click(self, event: Any) -> None:
         del event

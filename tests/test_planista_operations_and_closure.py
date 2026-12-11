@@ -48,14 +48,14 @@ def test_only_last_operation_makes_semi(monkeypatch):
     assert state["wykonano_polprodukty"]["A"] == 6
 
 
-def test_closure_requires_completed_and_settled():
+def test_closure_requires_completed_not_settled():
     active = {"id": "D1", "status": "w_toku"}
     original = PD.find_active_planista_dispatch
     try:
         PD.find_active_planista_dispatch = lambda _oid: active
         order = {"id": "000125", "ilosc": 6, "wykonano": 6,
                  "materialy_rozliczono_do": 0}
-        assert not PD.closure_readiness(order)["ready"]
+        assert PD.closure_readiness(order)["ready"]
         order["materialy_rozliczono_do"] = 6
         assert PD.closure_readiness(order)["ready"]
         order["wykonano"] = 5
@@ -86,7 +86,7 @@ def test_dispatch_close_never_reconsumes_material(monkeypatch):
         "000125", who="Edwin", role="brygadzista",
     )
     assert result["status"] == "zamknieta"
-    assert calls == [("release", "D1"), ("D1", "zamknieta")]
+    assert calls == [("D1", "zamknieta")]
 
 
 def test_repeat_close_returns_existing_without_releasing_again(monkeypatch):

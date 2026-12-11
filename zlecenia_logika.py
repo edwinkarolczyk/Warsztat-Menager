@@ -1,6 +1,7 @@
 # =============================
 # FILE: zlecenia_logika.py
-# version: 2.0.4
+# version: 2.0.5
+# Zmiany 2.0.5: zamknięcie Dyspozycji po wykonaniu produkcji niezależnie od Magazynu.
 # Zmiany 2.0.4:
 # - zapotrzebowanie liniowe zna standardową długość sztangi i liczy liczbę sztang do cięcia;
 # - liczba sztang uwzględnia długości odcinków, rzaz na każdą sztukę i normę strat.
@@ -381,6 +382,18 @@ def _find_disposition_for_order(order_id):
     return None
 
 
+def _production_fully_done(order):
+    """Potwierdzona ilość, niezależnie od stanu i rozliczenia magazynu."""
+    if str(order.get("status") or "").strip().casefold() == "anulowane":
+        return False
+    try:
+        qty = float(order.get("ilosc") or 0)
+        done = float(order.get("wykonano") or 0)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(qty) and math.isfinite(done) and qty > 0 and done + 1e-9 >= qty
+
+
 def _execution_dispatch_target_status(order):
     """Status Dyspozycji wynikający wyłącznie ze stanu Planisty."""
     raw_status = str(order.get("status") or "").strip().casefold()
@@ -392,15 +405,12 @@ def _execution_dispatch_target_status(order):
 
     if raw_status == "anulowane":
         return "wstrzymana"
+    if _production_fully_done(order):
+        return "zamknieta"
     if raw_status == "wstrzymane":
         return "wstrzymana"
     if raw_status == "w przygotowaniu":
         return "w_toku"
-    # Planista rozlicza zużycie materiałów już w report_wykonano().
-    # Pole materialy_rozliczono_do nie jest tam ustawiane, więc jego sprawdzanie
-    # blokowało automatyczne zamknięcie mimo zakończenia pełnej ilości.
-    if raw_status in {"zakończone", "zakonczone"} and qty > 0 and done + 1e-9 >= qty:
-        return "zamknieta"
     if done > 1e-9 or raw_status in {"w trakcie", "w_trakcie"}:
         return "w_toku"
     return "nowa"
@@ -419,7 +429,7 @@ def _execution_dispatch_actor(order, autor="system"):
     return candidate or "system"
 
 
-def _apply_execution_dispatch_status(DS, dispatch, target, *, actor):
+def _apply_execution_dispatch_status(DS, dispatch, target, *, actor, reason="Zamknięto automatycznie ze źródła: Planista."):
     current = str(dispatch.get("status") or "nowa").strip().lower()
     if current == "zamknieta" or target == current:
         return dispatch
@@ -456,9 +466,54 @@ def _apply_execution_dispatch_status(DS, dispatch, target, *, actor):
                 dysp_id,
                 "zamknieta",
                 changed_by=actor,
-                uwagi="Zamknięto automatycznie ze źródła: Planista.",
+                uwagi="\n".join(filter(None, (str(dispatch.get("uwagi") or "").strip(), reason))),
             ) or changed
     return changed
+
+
+def _planista_dispatch_kind(dispatch, order_id):
+    """Tylko dyspozycje wykonania całego zlecenia i jego własnych braków."""
+    if not isinstance(dispatch, dict) or not order_id:
+        return ""
+    typ = str(dispatch.get("typ_dyspozycji") or "").strip().casefold()
+    obj = str(dispatch.get("obiekt_id") or "").strip().casefold()
+    key = f"zlecenie:{order_id}".casefold()
+    source = str(dispatch.get("modul_zrodlowy") or "").strip().casefold()
+    meta = dispatch.get("meta") if isinstance(dispatch.get("meta"), dict) else {}
+    if typ == "magazyn" and obj.startswith(key + ":surowiec:") and len(obj) > len(key + ":surowiec:"):
+        return "material"
+    if typ in {"zlecenie_wykonania", "zamowienie"}:
+        if str(meta.get("poziom_wykonania") or "").casefold() == "polprodukt":
+            return ""
+        if obj == key or (source in {"zlecenia", "planista", "planowanie"} and obj == str(order_id).casefold()):
+            return "production"
+        if not obj and source in {"zlecenia", "planista", "planowanie"}:
+            linked = str(meta.get("zlecenie_id") or meta.get("order_id") or meta.get("nr_zlecenia") or "").strip()
+            if linked.casefold() == str(order_id).casefold():
+                return "production"
+    return ""
+
+
+def close_finished_order_dispositions(order, autor="system"):
+    """Zamknij istniejące wpisy, bez zmian zlecenia, Magazynu lub rezerwacji."""
+    import dyspozycje_store as DS
+    result = {"production": 0, "material": 0}
+    oid = str(order.get("id") or "").strip()
+    if not oid or not _production_fully_done(order):
+        return result
+    for dispatch in DS.load_dyspozycje():
+        kind = _planista_dispatch_kind(dispatch, oid)
+        if not kind or dispatch.get("status") == "zamknieta":
+            continue
+        reason = ("Zamknięto brak materiału: produkcja zlecenia zakończona."
+                  if kind == "material" else "Zamknięto automatycznie ze źródła: Planista.")
+        changed = _apply_execution_dispatch_status(
+            DS, dispatch, "zamknieta", actor=autor, reason=reason,
+        )
+        if changed.get("status") != "zamknieta":
+            raise RuntimeError(f"Nie zamknięto Dyspozycji {dispatch.get('id')}.")
+        result[kind] += 1
+    return result
 
 
 def _sync_execution_disposition(order, autor="system"):
@@ -479,9 +534,16 @@ def _sync_execution_disposition(order, autor="system"):
         updated = DS.update_dyspozycja(existing["id"], payload) or existing
         target = _execution_dispatch_target_status(order)
         actor = _execution_dispatch_actor(order, autor)
-        return _apply_execution_dispatch_status(
+        changed = _apply_execution_dispatch_status(
             DS, updated, target, actor=actor
         )
+        if target == "zamknieta":
+            close_finished_order_dispositions(order, autor=actor)
+        return changed
+    if _production_fully_done(order):
+        # Nie twórz nowej Dyspozycji dla zakończonej produkcji.
+        close_finished_order_dispositions(order, autor=_execution_dispatch_actor(order, autor))
+        return None
     created = DS.add_dyspozycja(DS.make_dyspozycja(
         typ_dyspozycji="zlecenie_wykonania",
         tytul=title,
@@ -503,6 +565,9 @@ def _sync_material_dispositions(order, autor="system"):
     try:
         import dyspozycje_store as DS
     except Exception:
+        return []
+    if _production_fully_done(order):
+        close_finished_order_dispositions(order, autor=autor)
         return []
     created, oid, existing = [], str(order.get("id") or ""), DS.load_dyspozycje()
     for shortage in order.get("braki") or []:

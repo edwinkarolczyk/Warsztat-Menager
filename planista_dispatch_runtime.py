@@ -253,31 +253,23 @@ def ensure_planista_dispatch(
 
 
 def closure_readiness(order: dict[str, Any]) -> dict[str, Any]:
-    """Read-only Planista closure gate: never consumes warehouse material."""
-    qty = float(order.get("ilosc") or 0)
-    done = float(order.get("wykonano") or 0)
-    settled = float(order.get("materialy_rozliczono_do") or 0)
+    """Gotowość produkcji, niezależna od rozliczenia materiału."""
+    import zlecenia_logika as ZL
     result = {"ready": False, "reason": "", "dispatch": None}
-    if qty <= 0 or done + 1e-9 < qty:
-        result["reason"] = "Zlecenie nie jest wykonane w 100%."
-        return result
-    if settled + 1e-9 < done:
-        result["reason"] = "Najpierw rozlicz materiał do wykonanej ilości."
+    if not ZL._production_fully_done(order):
+        result["reason"] = "Zlecenie nie jest wykonane w 100% lub zostało anulowane."
         return result
     dispatch = find_active_planista_dispatch(_order_id(order))
     if not dispatch:
         result["reason"] = "Brak aktywnej dyspozycji wykonania."
         return result
     result["dispatch"] = dispatch
-    if str(dispatch.get("status") or "") not in {"w_toku", "wstrzymana"}:
-        result["reason"] = "Najpierw rozpocznij dyspozycję w module Dyspozycje."
-        return result
     result["ready"] = True
     return result
 
 
 def close_completed_planista_dispatch(order_id: str, *, who: str, role: str) -> dict[str, Any]:
-    """Close by explicit consent, without running production warehouse actions twice."""
+    """Zamknięcie statusu bez rozchodu ani zwalniania rezerwacji."""
     import zlecenia_logika as ZL
     import dyspozycje_store as DS
     from dyspozycje_access import ACTION_EDIT, is_role_action_allowed
@@ -285,30 +277,47 @@ def close_completed_planista_dispatch(order_id: str, *, who: str, role: str) -> 
     if not is_role_action_allowed(role, ACTION_EDIT):
         raise PermissionError("Ta ranga nie ma uprawnienia do edycji Dyspozycji.")
     order = ZL._read_json(ZL._order_path(str(order_id)))
-    qty = float(order.get("ilosc") or 0)
-    done = float(order.get("wykonano") or 0)
-    settled = float(order.get("materialy_rozliczono_do") or 0)
-    if qty > 0 and done + 1e-9 >= qty and settled + 1e-9 >= done:
+    if not ZL._production_fully_done(order):
+        raise ValueError("Zlecenie nie jest wykonane w 100% lub zostało anulowane.")
+    state = closure_readiness(order)
+    if not state["ready"]:
         closed = find_closed_planista_dispatch(str(order_id))
         if closed is not None:
             return closed
-    state = closure_readiness(order)
-    if not state["ready"]:
         raise ValueError(state["reason"])
-    dispatch = state["dispatch"]
-    # This dyspozycja may have its own reservation ledger from Start.
-    # Release any unused reservations; never invoke its second consumption path.
-    from planowanie_magazyn import release_execution_reservations
-    release_execution_reservations(
-        str(dispatch["id"]), user=who,
-        context=f"Zamknięcie z Planisty {order_id}",
+    changed = ZL._apply_execution_dispatch_status(
+        DS, state["dispatch"], "zamknieta", actor=who,
     )
-    changed = DS.set_dyspozycja_status(
-        str(dispatch["id"]), "zamknieta", changed_by=who,
-    )
-    if not changed:
+    if changed.get("status") != "zamknieta":
         raise RuntimeError("Dyspozycja zmieniła status; odśwież i sprawdź ponownie.")
     return changed
+
+
+def reconcile_finished_planista_dispatches(*, who: str, role: str) -> dict[str, Any]:
+    """Jednorazowa synchronizacja starych wpisów, wyłącznie statusy Dyspozycji."""
+    import zlecenia_logika as ZL
+    from dyspozycje_access import ACTION_EDIT, is_role_action_allowed
+    from machine_file_guard import file_write_lock
+
+    if not is_role_action_allowed(role, ACTION_EDIT):
+        raise PermissionError("Ta ranga nie ma uprawnienia do edycji Dyspozycji.")
+    report = {"production": 0, "material": 0, "errors": []}
+    for order in ZL.list_zlecenia():
+        if not isinstance(order, dict) or not ZL._production_fully_done(order):
+            continue
+        oid = str(order.get("id") or "").strip()
+        if not oid:
+            continue
+        try:
+            path = ZL._order_path(oid)
+            with file_write_lock(path, label="synchronizacji Dyspozycji Planisty"):
+                fresh = ZL._read_json(path)
+                counts = ZL.close_finished_order_dispositions(fresh, autor=who)
+            for key in ("production", "material"):
+                report[key] += counts[key]
+        except Exception as exc:
+            report["errors"].append(f"{oid}: {exc}")
+    return report
 
 
 def enhance_work_order_html(order: dict[str, Any], source_html: str) -> str:
