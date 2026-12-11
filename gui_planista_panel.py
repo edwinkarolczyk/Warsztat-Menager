@@ -444,7 +444,7 @@ class PlanistaPanel(ttk.Frame):
         self.tree.tag_configure("ready", background="#EAF5E8", foreground="#356B35")
         self.tree.tag_configure("overdue", background="#FCE7E7", foreground="#8B2525")
         self.tree.tag_configure("approval", background="#FFF2CC", foreground="#765500")
-        self.tree.tag_configure("active", background="#E8F1FC", foreground="#234B78")
+        self.tree.tag_configure("active", background="#E8F1FC", foreground="#FFFFFF")
         self.tree.tag_configure("archived", background="#EEEEEE", foreground="#666666")
         self.tree.grid(row=0, column=0, sticky="nsew")
         y_scroll = ttk.Scrollbar(table_host, orient="vertical", command=self.tree.yview)
