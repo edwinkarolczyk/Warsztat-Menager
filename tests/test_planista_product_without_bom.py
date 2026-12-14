@@ -38,6 +38,10 @@ def test_product_card_allows_empty_bom_with_version(monkeypatch, tmp_path):
         key: SimpleNamespace(get=lambda v=value: v, set=lambda v: None)
         for key, value in {"symbol": "TEST", "nazwa": "Produkt bez BOM", "version": "1.0", "revision": "1"}.items()
     }
+    ui.pr_photo = SimpleNamespace(
+        save_with=lambda record, _id, save, _existing: (save(record), True)[1],
+    )
+    ui.pr_draft = SimpleNamespace(mark_clean=lambda: None)
     ui._product_bom_rows = []
     ui._save_produkt()
     assert not errors

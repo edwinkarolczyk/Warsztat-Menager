@@ -12,6 +12,8 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
     import gui_planowanie  # noqa: F401 - rejestruje również wersjonowanie produktów
     import gui_magazyn_bom as catalog
     import planista_catalog_photo as media_ui
+    import planista_catalog_draft as draft_ui
+    import planista_operations_runtime as operations
     from gui_planista_panel import PlanistaPanel
 
     try:
@@ -23,6 +25,7 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
         data = tmp_path / "data"
         monkeypatch.setattr(catalog, "_data_dir", lambda: data)
         monkeypatch.setattr(catalog, "get_path", lambda name: None)
+        monkeypatch.setattr(operations, "_load_operations", lambda: ["Cięcie", "Wiercenie"])
         monkeypatch.setattr(PlanistaPanel, "refresh", lambda self: None)
         monkeypatch.setattr(PlanistaPanel, "_update_clock", lambda self: None)
         errors = []
@@ -30,8 +33,14 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
         monkeypatch.setattr(catalog, "_msg_error", lambda parent, title, text: errors.append(text))
         model = catalog.WarehouseModel()
         identity = "POL-001" if semi else "PR-001"
+        model.add_or_update_surowiec({"kod": "SUR-001", "nazwa": "Profil", "jednostka": "mm"})
+        model.add_or_update_surowiec({"kod": "SUR-002", "nazwa": "Rura", "jednostka": "mm"})
+        model.add_or_update_polprodukt(
+            {"kod": "POL-010", "nazwa": "Część do BOM", "surowiec": {
+                "kod": "SUR-001", "jednostka": "mm", "ilosc_na_szt": 20,
+            }}
+        )
         if semi:
-            model.add_or_update_surowiec({"kod": "SUR-001", "nazwa": "Profil", "jednostka": "mm"})
             model.add_or_update_polprodukt(
                 {"kod": identity, "nazwa": "Uchwyt", "surowiec": {
                     "kod": "SUR-001", "jednostka": "mm", "ilosc_na_szt": 20,
@@ -53,6 +62,9 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
         read_record = lambda: json.loads(record_path.read_text(encoding="utf-8"))
 
         planista = PlanistaPanel(root)
+        planista.pack(fill="both", expand=True)
+        root.deiconify()
+        root.update()
         label = "Półprodukty" if semi else "Produkty"
         host = planista._catalog_hosts[label]
         planista.nb.select(host)
@@ -62,6 +74,7 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
         assert isinstance(editor, catalog.MagazynBOM)
         tree = editor.tree_pp if semi else editor.tree_pr
         photo = editor.pp_photo if semi else editor.pr_photo
+        draft = editor.pp_draft if semi else editor.pr_draft
         expected_row = 7 if semi else 4
         assert photo.grid_info()["row"] == expected_row
         peers_on_row = [
@@ -81,7 +94,7 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
             prompts.append((args, kwargs))
             return answers.pop(0)
 
-        monkeypatch.setattr(media_ui.messagebox, "askyesno", confirm)
+        monkeypatch.setattr(draft_ui.messagebox, "askyesno", confirm)
 
         def select(card=identity):
             column = -1 if semi else 0
@@ -95,12 +108,65 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
         selection = [str(files[0])]
         monkeypatch.setattr(media_ui.filedialog, "askopenfilename", lambda **kwargs: selection[0])
         select()
-        photo.choose.invoke()
-        assert photo.status.cget("text") == "Nowe zdjęcie · zapisz kartę"
-        assert "zmiana zdjęcia" in save.cget("text")
+        # Nazwa i pola karty reagują niezależnie od zdjęcia, również po cofnięciu.
+        style = ttk.Style(root)
+        style.theme_use("clam")
+
+        def assert_yellow():
+            assert draft.pending
+            assert "niezapisane zmiany" in save.cget("text")
+            assert save.cget("style") == draft_ui.DIRTY_STYLE
+            assert style.lookup(save.cget("style"), "background", ("!active",)) == "#ffeb00"
+            assert style.lookup(save.cget("style"), "foreground", ("!disabled",)) == "#111111"
+
+        assert not draft.pending
+        fields = editor.pp_vars if semi else editor.pr_vars
+        names = {"nazwa": "Nowa nazwa"}
+        if semi:
+            names.update(sr_ilosc="25", norma_strat="5")
+        else:
+            names.update(symbol="PR-NOWE", version="3.0", revision="8")
+
+        for key, changed in names.items():
+            previous = fields[key].get()
+            fields[key].set(changed)
+            assert_yellow()
+            fields[key].set(previous)
+            assert not draft.pending
+
+        if semi:
+            previous_raw = editor.pp_raw_choice.get()
+            editor.pp_raw_choice.set(editor._raw_id_to_display["SUR-002"])
+            assert_yellow()
+            editor.pp_raw_choice.set(previous_raw)
+            assert not draft.pending
+            editor.pp_lb.selection_set(1)
+            editor.pp_lb.event_generate("<<ListboxSelect>>")
+            assert_yellow()
+            editor.pp_lb.selection_clear(1)
+            editor.pp_lb.event_generate("<<ListboxSelect>>")
+            assert not draft.pending
+        else:
+            editor.pr_semi_choice.set(editor._semi_id_to_display["POL-010"])
+            editor.pr_semi_qty.set("2")
+            editor._add_bom_row()
+            assert_yellow()
+            row, = editor.pr_bom_tree.get_children()
+            editor.pr_bom_tree.selection_set(row)
+            editor._remove_bom_row()
+            assert not draft.pending
+
+        fields["nazwa"].set("Nazwa do zapisania")
         answers.append(False)
         select(other)
-        assert photo.identity == identity and photo.pending
+        assert draft.identity == identity and fields["nazwa"].get() == "Nazwa do zapisania"
+
+        photo.choose.invoke()
+        assert photo.status.cget("text") == "Nowe zdjęcie · zapisz kartę"
+        assert_yellow()
+        answers.append(False)
+        select(other)
+        assert draft.identity == identity and photo.pending
         assert prompts[-1][1]["default"] == "no"
 
         # Zmiana zakładki nie tworzy od nowa formularza ze szkicem.
@@ -122,9 +188,11 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
         viewer.destroy()
         save.invoke()
         assert not errors
-        assert "zmiana zdjęcia" not in save.cget("text")
+        assert "niezapisane zmiany" not in save.cget("text")
+        assert not draft.pending
 
         first = read_record()
+        assert first["nazwa"] == "Nazwa do zapisania"
         original = data / first["zdjecie"]
         assert original.read_bytes() == files[0].read_bytes()
         assert (data / first["zdjecie_miniatura"]).is_file()
@@ -157,7 +225,7 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
             broken.setattr(catalog, "_save_catalog_record", fail_write)
             save.invoke()
         assert "zapis zablokowany" in errors.pop()
-        assert "zmiana zdjęcia" in save.cget("text")
+        assert_yellow()
         assert read_record()["zdjecie"] == first["zdjecie"]
         assert len(list(data.glob("*_media/**/*.*"))) == 2
         save.invoke()  # ponowienie pozostaje możliwe

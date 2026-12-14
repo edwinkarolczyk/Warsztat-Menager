@@ -565,7 +565,7 @@ class PlanistaPanel(ttk.Frame):
         """Ładuje świeżą kartotekę z aktywnego WM data root przy każdym wejściu w zakładkę."""
         host = self._catalog_hosts[label]
         for child in host.winfo_children():
-            pending = getattr(child, "has_pending_catalog_photo", None)
+            pending = getattr(child, "has_pending_catalog_changes", None)
             if callable(pending) and pending():
                 return
             child.destroy()

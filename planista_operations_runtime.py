@@ -115,7 +115,9 @@ def install_planista_operations_runtime() -> None:
     def refresh_pp_operations(self, selected=None):
         if not hasattr(self, "pp_lb"):
             return
-        selected = set(selected or [])
+        if selected is None:
+            selected = [self.pp_lb.get(index) for index in self.pp_lb.curselection()]
+        selected = set(selected)
         operations = _load_operations()
         # Zachowaj starsze operacje używane już przez kartę, nawet jeśli słownik był pusty.
         for name in selected:
@@ -128,6 +130,7 @@ def install_planista_operations_runtime() -> None:
         for idx, op in enumerate(operations):
             if op in selected:
                 self.pp_lb.selection_set(idx)
+        self.pp_draft.refresh()
 
     def add_operation(self):
         name = self.operation_name.get().strip()
@@ -174,6 +177,7 @@ def install_planista_operations_runtime() -> None:
         code = str(self.tree_pp.item(sel[0], "values")[-1])
         rec = self.model.polprodukty.get(code, {})
         self._refresh_pp_operations(rec.get("czynnosci", []) if isinstance(rec, dict) else [])
+        self.pp_draft.mark_clean(code)
 
     UI._build_ui = build_ui
     UI._build_operations_dictionary = build_operations_dictionary

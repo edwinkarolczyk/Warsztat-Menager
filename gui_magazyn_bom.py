@@ -17,6 +17,7 @@ from tkinter import messagebox, ttk
 
 from config.paths import get_path
 from config_manager import ConfigManager
+from planista_catalog_draft import CatalogDraft
 from planista_catalog_photo import CatalogPhoto
 from ui_context_help import SearchableCombobox, add_help_button
 from ui_theme import ensure_theme_applied
@@ -895,12 +896,12 @@ class MagazynBOM(ttk.Frame):
             self.pp_raw_combo.set_values(values)
 
     @staticmethod
-    def _start_catalog_card(photo, new_card) -> None:
-        if photo.confirm_discard():
+    def _start_catalog_card(draft, new_card) -> None:
+        if draft.confirm_discard():
             new_card()
 
     @staticmethod
-    def _select_catalog_card(tree, photo, column, select_card, event) -> None:
+    def _select_catalog_card(tree, draft, column, select_card, event) -> None:
         selection = tree.selection()
         if not selection:
             return
@@ -908,12 +909,12 @@ class MagazynBOM(ttk.Frame):
         def identity(row):
             return str(tree.item(row, "values")[column])
 
-        if photo.pending:
-            if identity(selection[0]) == photo.identity:
+        if draft.pending:
+            if identity(selection[0]) == draft.identity:
                 return
-            if not photo.confirm_discard():
+            if not draft.confirm_discard():
                 original = next(
-                    (row for row in tree.get_children() if identity(row) == photo.identity), "",
+                    (row for row in tree.get_children() if identity(row) == draft.identity), "",
                 )
                 if original:
                     tree.selection_set(original)
@@ -924,16 +925,16 @@ class MagazynBOM(ttk.Frame):
                 return
         select_card(event)
 
-    def has_pending_catalog_photo(self) -> bool:
-        return self.pr_photo.pending or self.pp_photo.pending
+    def has_pending_catalog_changes(self) -> bool:
+        return self.pr_draft.pending or self.pp_draft.pending
 
     def confirm_leave_catalog(self) -> bool:
-        return self.pr_photo.confirm_discard() and self.pp_photo.confirm_discard()
+        return self.pr_draft.confirm_discard() and self.pp_draft.confirm_discard()
 
     def _build_polprodukty(self, parent) -> None:
         bar = ttk.Frame(parent)
         bar.pack(fill="x", padx=6, pady=4)
-        ttk.Button(bar, text="Nowy", command=lambda: self._start_catalog_card(self.pp_photo, self._new_polprodukt)).pack(side="left")
+        ttk.Button(bar, text="Nowy", command=lambda: self._start_catalog_card(self.pp_draft, self._new_polprodukt)).pack(side="left")
         save_button = ttk.Button(bar, text="Zapisz", command=self._save_polprodukt)
         save_button.pack(side="right", padx=4)
         ttk.Button(bar, text="Usuń", command=self._delete_polprodukt).pack(side="right", padx=4)
@@ -944,7 +945,7 @@ class MagazynBOM(ttk.Frame):
         self.tree_pp.pack(fill="both", expand=True, padx=6, pady=4)
         self.tree_pp.bind(
             "<<TreeviewSelect>>", lambda event: self._select_catalog_card(
-                self.tree_pp, self.pp_photo, -1, self._on_pp_select, event,
+                self.tree_pp, self.pp_draft, -1, self._on_pp_select, event,
             ),
         )
 
@@ -983,10 +984,23 @@ class MagazynBOM(ttk.Frame):
         ttk.Label(form, text="ID techniczne").grid(row=6, column=0, sticky="w", padx=4, pady=2)
         ttk.Entry(form, textvariable=self.pp_vars["kod"], state="readonly").grid(row=6, column=1, sticky="ew", padx=4, pady=2)
         self._help(form, 6, HELP["semi_code"])
-        self.pp_photo = CatalogPhoto(form, self.model.data_dir, save_button=save_button, semi=True)
+        self.pp_photo = CatalogPhoto(form, self.model.data_dir, semi=True)
         self.pp_photo.grid(row=7, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
         form.columnconfigure(1, weight=1)
+        self.pp_draft = CatalogDraft(save_button, self._snapshot_semiproduct, self.pp_photo)
+        self.pp_draft.watch(
+            self.pp_vars["nazwa"], self.pp_vars["sr_ilosc"],
+            self.pp_vars["norma_strat"], self.pp_raw_choice,
+        )
+        self.pp_lb.bind("<<ListboxSelect>>", self.pp_draft.refresh, add="+")
         self._new_polprodukt()
+
+    def _snapshot_semiproduct(self):
+        return (
+            *(self.pp_vars[key].get().strip() for key in ("nazwa", "sr_ilosc", "norma_strat")),
+            self.pp_raw_choice.get().strip(),
+            tuple(self.pp_lb.get(index) for index in self.pp_lb.curselection()),
+        )
 
     def _new_polprodukt(self) -> None:
         if not hasattr(self, "pp_vars"):
@@ -1000,6 +1014,7 @@ class MagazynBOM(ttk.Frame):
         self.pp_raw_choice.set("")
         self.pp_lb.selection_clear(0, tk.END)
         self._update_pp_quantity_label()
+        self.pp_draft.mark_clean()
 
     def _update_pp_quantity_label(self, rec: dict | None = None) -> None:
         if not hasattr(self, "pp_qty_label"):
@@ -1039,7 +1054,7 @@ class MagazynBOM(ttk.Frame):
             return
         code = str(self.tree_pp.item(sel[0], "values")[-1])
         rec = self.model.polprodukty.get(code, {})
-        self.pp_photo.load_record(rec, code)
+        self.pp_photo.load_record(rec)
         raw = rec.get("surowiec") if isinstance(rec.get("surowiec"), dict) else {}
         self.pp_vars["kod"].set(code)
         self.pp_vars["nazwa"].set(rec.get("nazwa", ""))
@@ -1055,6 +1070,7 @@ class MagazynBOM(ttk.Frame):
         for idx, op in enumerate(self.pp_ops):
             if op in selected:
                 self.pp_lb.selection_set(idx)
+        self.pp_draft.mark_clean(code)
 
     def _save_polprodukt(self) -> None:
         self._refresh_raw_selector()
@@ -1161,7 +1177,7 @@ class MagazynBOM(ttk.Frame):
     def _build_produkty(self, parent) -> None:
         bar = ttk.Frame(parent)
         bar.pack(fill="x", padx=6, pady=4)
-        ttk.Button(bar, text="Nowy", command=lambda: self._start_catalog_card(self.pr_photo, self._new_produkt)).pack(side="left")
+        ttk.Button(bar, text="Nowy", command=lambda: self._start_catalog_card(self.pr_draft, self._new_produkt)).pack(side="left")
         save_button = ttk.Button(bar, text="Zapisz produkt", command=self._save_produkt)
         save_button.pack(side="right", padx=4)
         ttk.Button(bar, text="Usuń", command=self._delete_produkt).pack(side="right", padx=4)
@@ -1193,7 +1209,7 @@ class MagazynBOM(ttk.Frame):
         self.tree_pr.pack(fill="both", expand=True, padx=6, pady=4)
         self.tree_pr.bind(
             "<<TreeviewSelect>>", lambda event: self._select_catalog_card(
-                self.tree_pr, self.pr_photo, 0, self._on_pr_select, event,
+                self.tree_pr, self.pr_draft, 0, self._on_pr_select, event,
             ),
         )
 
@@ -1207,8 +1223,10 @@ class MagazynBOM(ttk.Frame):
         ttk.Entry(form, textvariable=self.pr_vars["nazwa"]).grid(row=1, column=1, sticky="ew", padx=4, pady=2)
         self._help(form, 1, HELP["product_name"])
 
-        self.pr_photo = CatalogPhoto(form, self.model.data_dir, save_button=save_button)
+        self.pr_photo = CatalogPhoto(form, self.model.data_dir)
         self.pr_photo.grid(row=2, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
+        self.pr_draft = CatalogDraft(save_button, self._snapshot_product, self.pr_photo)
+        self.pr_draft.watch(*self.pr_vars.values())
         bom_box = ttk.LabelFrame(form, text="Półprodukty w produkcie", padding=6)
         bom_box.grid(row=3, column=0, columnspan=3, sticky="ew", padx=4, pady=(8, 2))
         self.pr_semi_choice = tk.StringVar()
@@ -1243,6 +1261,12 @@ class MagazynBOM(ttk.Frame):
         form.columnconfigure(1, weight=1)
         self._refresh_semi_selector()
 
+    def _snapshot_product(self):
+        return (
+            tuple((key, var.get().strip()) for key, var in self.pr_vars.items()),
+            tuple((row["kod"], row["ilosc_na_sztuke"]) for row in self._product_bom_rows),
+        )
+
     def _new_produkt(self) -> None:
         if not hasattr(self, "pr_vars"):
             return
@@ -1255,6 +1279,7 @@ class MagazynBOM(ttk.Frame):
         self.pr_semi_choice.set("")
         self.pr_semi_qty.set("1")
         self._refresh_semi_selector()
+        self.pr_draft.mark_clean()
 
     def _add_bom_row(self) -> None:
         code = self._semi_display_to_id.get(self.pr_semi_choice.get().strip())
@@ -1293,6 +1318,7 @@ class MagazynBOM(ttk.Frame):
             name = rec.get("nazwa") or code
             measure = self._semi_measure_for_display(rec)
             self.pr_bom_tree.insert("", "end", values=(name, measure, _fmt_num(row.get("ilosc_na_sztuke", 1)), code))
+        self.pr_draft.refresh()
 
     def _on_pr_select(self, _event=None) -> None:
         sel = self.tree_pr.selection()
@@ -1300,13 +1326,14 @@ class MagazynBOM(ttk.Frame):
             return
         symbol = str(self.tree_pr.item(sel[0], "values")[0])
         rec = self.model.produkty.get(symbol, {})
-        self.pr_photo.load_record(rec, symbol)
+        self.pr_photo.load_record(rec)
         self.pr_vars["symbol"].set(symbol)
         self.pr_vars["nazwa"].set(rec.get("nazwa", ""))
         self._product_bom_rows = _product_bom(rec)
         self._render_bom_rows()
         self.pr_semi_choice.set("")
         self._refresh_semi_selector()
+        self.pr_draft.mark_clean(symbol)
 
     def _save_produkt(self) -> None:
         symbol = self.pr_vars["symbol"].get().strip()
