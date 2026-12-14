@@ -148,7 +148,7 @@ def test_cut_pieces_and_plans_are_separate_for_each_part(monkeypatch):
         assert "Potrzeba sztang</th>" not in card
         assert card.count("Sztangi: 25 × 6000 mm") == 4
         for i in range(1, 5):
-            part = re.search(fr"data-part='{i}'>(.*?)(?:data-part='|<h2>Surowiec)", card, re.S)[1]
+            part = re.search(fr"data-part='{i}'>(.*?)(?:data-part='|</body>)", card, re.S)[1]
             assert f"Partia {i}/4 · 125 szt. wyrobu" in part
             assert "<td><b>125 szt.</b></td>" in part
             assert "<td><b>500 szt.</b></td>" not in part
@@ -181,3 +181,23 @@ def test_cut_split_surfaces_missing_bar_lengths_and_blocks_stale_plan(monkeypatc
     assert "Sztangi:" not in stale
     not_split = dict(order, partie=[])
     assert "Surowiec do pobrania i cięcia" in _work_order_html(not_split)
+
+
+def test_screenshot_case_has_planned_90_and_410_on_separate_sheets(monkeypatch):
+    from planista_order_parts import part_quantities, saved_parts
+
+    monkeypatch.setattr(ZL, "_raw_definitions", lambda: {})
+    order = _linear_order([90, 410], 500)
+    parts = saved_parts(order)
+    assert parts == [90, 410]
+    assert part_quantities(order, 500, parts) == [90, 410]
+    assert saved_parts(dict(order, ilosc=501)) == []
+    card = combined_work_orders_html([dict(order, id="DEMO-072")])
+    assert ".part-sheet { break-before:page; page-break-before:always; }" in card
+    assert card.count("class='part-cut part-sheet'") == 2
+    assert card.count("Zlecenie DEMO-072</b>") == 2
+    assert "PARTIA 1 / 2</b><span>90 szt. wyrobu" in card
+    assert "PARTIA 2 / 2</b><span>410 szt. wyrobu" in card
+    first = card.split("data-part='1'>", 1)[1].split("data-part='2'>", 1)[0]
+    assert "<td><b>90 szt.</b></td>" in first and "<td><b>410 szt.</b></td>" not in first
+    assert "<td><b>410 szt.</b></td>" in card.split("data-part='2'>", 1)[1]

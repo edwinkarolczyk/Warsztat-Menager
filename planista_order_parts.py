@@ -97,6 +97,19 @@ def _allocate_pieces(amount, weights):
     return results
 
 
+def saved_parts(order):
+    """Podział widoczny w wielu miejscach, wyłącznie po zapisaniu."""
+    try:
+        return validate_parts(order.get("ilosc"), order.get("partie") or [])
+    except ValueError:
+        return []
+
+
+def part_quantities(order, amount, parts):
+    """Te same ilości planu dla podglądu operacji i karty A4."""
+    return _allocate_pieces(_nonnegative(amount), _part_weights(order, parts))
+
+
 def cutting_parts(order, raw_summary, parts):
     """Podziel istniejący plan odcinków; nie przeliczaj BOM, zapasów ani wykonania."""
     from decimal import ROUND_CEILING

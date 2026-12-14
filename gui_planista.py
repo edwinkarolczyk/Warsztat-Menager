@@ -561,13 +561,22 @@ def _part_cutting_html(order, raw_summary, parts):
             {"plan_polprodukty": part["semis"], "rzaz_mm": saw},
             part["raw"], part_label=f"Partia {number}/{len(parts)}",
         )
+        label = f"PARTIA {number} / {len(parts)}"
+        identity = html.escape(str(order.get("id") or "—"))
+        inner = html.escape(str(order.get("zlec_wew") or "—"))
+        product = html.escape(str(order.get("produkt") or "—"))
+        term = html.escape(_display_date(order.get("termin")) or "—")
         sections.append(
-            f"<section class='part-cut' data-part='{number}'><h3>{heading}</h3>"
-            f"{content}{diagrams}</section>"
+            f"<section class='part-cut part-sheet' data-part='{number}'>"
+            f"<header class='part-sheet-banner'><b>{label}</b><span>{qty} szt. wyrobu</span></header>"
+            f"<p class='part-sheet-id'><b>Zlecenie {identity}</b> · Wew. {inner} · "
+            f"Produkt {product} · Termin {term}</p>"
+            f"<h3>{heading}</h3>{content}{diagrams}</section>"
         )
     return (
         "<h2>Cięcie według partii</h2>"
-        "<p class='small'>Podział zapisanego planu, nie ewidencja wykonania partii. "
+        "<p class='small'>Każda partia zaczyna się na nowej stronie. "
+        "To podział zapisanego planu, nie ewidencja wykonania partii. "
         "Jeśli cięcie już trwało, sprawdź zgłoszone wykonanie. "
         "Rozkrój liczony osobno: bez użycia resztek z innych partii. "
         "Rezerwacja surowca pozostaje wspólna dla zlecenia.</p>"
@@ -772,7 +781,12 @@ th {{ background:#eee; }}
 .semi-thumb {{ display:block; width:15mm; height:15mm; flex:0 0 15mm; object-fit:contain; margin:0; border:0.25mm solid #bbb; }}
 .qty-major {{ display:block; font-size:18pt; line-height:1; }}
 h3 {{ font-size:10pt; margin:3mm 0 1mm; break-after:avoid; }}
-.part-cut {{ break-inside:avoid; }}
+/* Separacja dotyczy także podglądu w przeglądarce. */
+.part-sheet {{ break-before:page; page-break-before:always; }}
+.part-sheet-banner {{ border:2px solid #111; display:flex; justify-content:space-between;
+    align-items:center; padding:3mm 4mm; font-size:16pt; break-after:avoid; }}
+.part-sheet-banner b {{ font-size:22pt; }}
+.part-sheet-id {{ margin:2mm 0 3mm; font-size:10pt; break-after:avoid; }}
 .part-cut-table {{ margin-bottom:2mm; }}
 .part-title {{ padding:1mm 0; break-after:avoid; font-size:9pt; }}
 .part-grid {{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1mm; margin-bottom:2mm; }}
@@ -831,10 +845,11 @@ thead {{ display:table-header-group; }}
 <table class='semi-table'><colgroup><col style='width:32%'><col style='width:18%'><col style='width:31%'><col style='width:19%'></colgroup><thead><tr><th>Półprodukt · {html.escape(str(order.get('id') or ''))}</th><th>Ilości</th><th>Surowiec / długość cięcia</th><th>Operacje</th></tr></thead>
 <tbody>{''.join(rows) or '<tr><td colspan="4">Brak półproduktów</td></tr>'}</tbody></table>
 <div class='operations-note'>Po wykonaniu wszystkich operacji oznacz zlecenie jako wykonane w WM.</div>
-{cutting_diagrams_block if has_parts else raw_total_block}
-{raw_total_block if has_parts else cutting_diagrams_block}
+{raw_total_block}
+{cutting_diagrams_block if not has_parts else ""}
 {shortage_block}
 {notes_html}
+{cutting_diagrams_block if has_parts else ""}
 <p class='small'>Warsztat Menager — karta robocza A4. Kopia została zapisana w aktywnym ROOT WM.</p>
 <script>window.addEventListener('load',()=>setTimeout(()=>window.print(),250));</script>
 </body></html>"""

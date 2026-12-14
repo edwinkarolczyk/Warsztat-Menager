@@ -46,6 +46,8 @@ jobs:
       - name: Compile whole repository
         run: |
           python -m compileall -q .
+      - name: Verify the order editor with saved production parts
+        run: xvfb-run -a pytest -q tests/test_planista_parts_ui.py
       - name: Run tool disposition bidirectional sync regressions
         run: pytest -q tests/test_tool_disposition_sync.py
       - name: Run disposition source-link and Planista source-of-truth regressions

@@ -61,6 +61,8 @@ def _duration(delta):
 
 
 def collect_reminders(orders, registry, options, *, now=None):
+    from planista_order_parts import saved_parts
+
     now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     alerts = []
     for order in orders:
@@ -118,7 +120,14 @@ def collect_reminders(orders, registry, options, *, now=None):
             continue
         priority = (0 if deadline is not None and deadline <= now else 1,
                     deadline or datetime.max.replace(tzinfo=timezone.utc), oid)
-        alerts.append((priority, {"id": oid, "text": f"{prefix}: {label}{due_text}"}))
+        parts = saved_parts(order)
+        part_text = ""
+        if parts:
+            amounts = " + ".join(str(qty) for qty in parts[:4])
+            if len(parts) > 4:
+                amounts += " + …"
+            part_text = f" · partie ({len(parts)}): {amounts} szt."
+        alerts.append((priority, {"id": oid, "text": f"{prefix}: {label}{due_text}{part_text}"}))
     return [row for _, row in sorted(alerts, key=lambda item: item[0])]
 
 

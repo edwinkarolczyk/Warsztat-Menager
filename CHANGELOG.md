@@ -1,5 +1,9 @@
 # Changelog
 
+## WM 1.1.2
+- Edytor zlecenia: zakładka Partie, lista w Realizacji oraz podgląd planu operacji dla wybranej partii.
+- Karta A4: osobna strona początkowa i nagłówek dla każdej partii, z numerem zlecenia i ilością.
+
 ## WM 1.1.1
 - Karta A4 z podziałem zlecenia pokazuje osobno listę odcinków i rozkrój sztang każdej partii. Rezerwacje materiałowe pozostają wspólne.
 
