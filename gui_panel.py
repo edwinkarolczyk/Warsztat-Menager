@@ -1268,6 +1268,9 @@ def uruchom_panel(root, login, rola):
             and module_active(key, manifest=manifest, cfg=CONFIG_MANAGER)
         }
 
+    setattr(root, "_wm_dysp_source_allowed",
+            lambda key: key in {"maszyny", "narzedzia"} and key in _wm_search_allowed_modules())
+
     setattr(root, "_wm_planista_reminders_allowed",
             lambda: "planowanie" in _wm_search_allowed_modules())
 

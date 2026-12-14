@@ -629,5 +629,7 @@ def ensure_due_machine_cycle_dyspozycje(
         if auto_key and auto_key in _existing_auto_keys(load_dyspozycje()):
             continue
         item = make_dyspozycja(**spec)
-        created.append(add_dyspozycja(item))
+        stored = add_dyspozycja(item)
+        if stored.get("id") == item["id"]:
+            created.append(stored)
     return created

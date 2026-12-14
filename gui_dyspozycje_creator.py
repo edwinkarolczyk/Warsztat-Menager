@@ -27,6 +27,7 @@ from pathlib import Path
 from tkinter import messagebox, ttk
 from typing import Any
 
+from dyspozycje_exact_source import entry_choices, load_exact_entries, source_link
 from dyspozycje_sources import (
     load_magazyn_choices,
     load_machine_choices,
@@ -686,6 +687,18 @@ def open_dyspozycje_creator(
     )
     cb_object.grid(row=3, column=1, sticky="ew", pady=4)
 
+    # Drugi wybór przy Maszynie/Narzędziu nie zastępuje obiektu ani jego zdjęcia.
+    link_none = "Bez wskazywania wpisu"
+    link_frame = ttk.Frame(frame)
+    link_frame.grid(row=3, column=2, sticky="w", padx=(10, 0), pady=4)
+    ttk.Label(link_frame, text="Konkretny wpis:").pack(side="left")
+    var_link = tk.StringVar(value=link_none)
+    cb_link = ttk.Combobox(link_frame, textvariable=var_link, state="readonly", width=33)
+    cb_link.pack(side="left", padx=(6, 0))
+    link_frame.grid_remove()
+    link_options = {}
+    saved_link = source_link(ctx) if edit_mode else None
+
     var_exec_qty = tk.StringVar(value=str(((ctx.get('meta') or {}).get('ilosc_do_wykonania') if isinstance(ctx.get('meta'), dict) else '') or '1'))
     exec_qty_frame = ttk.Frame(frame)
     exec_qty_frame.grid(row=3, column=2, sticky="w", padx=(10, 0), pady=4)
@@ -1115,6 +1128,34 @@ def open_dyspozycje_creator(
             except Exception:
                 pass
 
+    def _refresh_specific_entries(_event=None):
+        link_options.clear()
+        typ = var_type.get()
+        if typ not in {"maszyna", "narzedzie"}:
+            link_frame.grid_remove()
+            var_link.set(link_none)
+            return
+        link_frame.grid()
+        if saved_link is not None:
+            label = str(saved_link.get("label") or saved_link["id"])
+            cb_link.configure(values=(label,), state="disabled")
+            var_link.set(label)
+            cb_object.configure(state="disabled")
+            ent_object_search.configure(state="disabled")
+            return
+        object_id = options_map.get(var_object_display.get(), "")
+        allows = getattr(root, "_wm_dysp_source_allowed", None)
+        module = "maszyny" if typ == "maszyna" else "narzedzia"
+        if object_id and (not callable(allows) or allows(module)):
+            try:
+                link_options.update(entry_choices(load_exact_entries(typ, object_id)))
+            except (OSError, ValueError, RuntimeError):
+                cb_link.configure(values=(link_none,), state="disabled")
+                var_link.set("Nie udało się odczytać wpisów")
+                return
+        cb_link.configure(values=(link_none, *link_options), state="readonly" if link_options else "disabled")
+        var_link.set(link_none if link_options else "Brak aktywnych wpisów")
+
     def _refresh_object_choices(*_args) -> None:
         nonlocal options_map, all_labels
         general = var_type.get() == "zlecenie_ogolne"
@@ -1133,6 +1174,11 @@ def open_dyspozycje_creator(
                     options.append((saved_id, label))
         else:
             source_key, label_text, options = _options_for_type(var_type.get())
+            if saved_link and ctx.get("obiekt_id"):
+                linked_id = str(ctx["obiekt_id"])
+                saved_label = str((ctx.get("meta") or {}).get("object_label") or linked_id)
+                if not any(str(key) == linked_id for key, _label in options):
+                    options = [*options, (linked_id, saved_label)]
         source_module["value"] = source_key
         var_object_label.set(label_text)
         options_map = {label: object_id for object_id, label in options}
@@ -1168,6 +1214,7 @@ def open_dyspozycje_creator(
                 var_exec_qty.set(str(selected_ctx.get('ilosc_domyslna') or 1))
         else:
             exec_qty_frame.grid_remove()
+        _refresh_specific_entries()
         _refresh_object_panel()
 
     def _refresh_general_qty(_event=None):
@@ -1195,6 +1242,7 @@ def open_dyspozycje_creator(
     def _filter_objects(*_args) -> None:
         if source_module["value"] not in {"narzedzia", "maszyny", "zlecenia"} and var_type.get() != "zlecenie_ogolne":
             return
+        previous = var_object_display.get()
         query = var_object_search.get().strip().lower()
         if not query:
             filtered = list(all_labels)
@@ -1212,6 +1260,8 @@ def open_dyspozycje_creator(
         else:
             var_object_display.set("")
         _refresh_general_qty()
+        if previous != var_object_display.get():
+            _refresh_specific_entries()
         _refresh_object_panel()
 
     def _mark_exec_qty(*_args):
@@ -1223,6 +1273,7 @@ def open_dyspozycje_creator(
     var_object_search.trace_add("write", _filter_objects)
     cb_object.bind("<<ComboboxSelected>>", _refresh_object_panel)
     cb_object.bind("<<ComboboxSelected>>", _refresh_general_qty, add="+")
+    cb_object.bind("<<ComboboxSelected>>", _refresh_specific_entries, add="+")
     _refresh_object_panel()
 
     btns = ttk.Frame(win, padding=(12, 0, 12, 12))
@@ -1324,6 +1375,25 @@ def open_dyspozycje_creator(
 
         meta_payload = dict(ctx.get("meta") or {}) if isinstance(ctx.get("meta"), dict) else {}
         meta_payload["object_label"] = selected_label
+        entry = link_options.get(var_link.get())
+        if entry is not None:
+            try:
+                entry = next((
+                    current for current in load_exact_entries(var_type.get(), object_id)
+                    if current.kind == entry.kind and current.id == entry.id
+                ), None)
+            except (OSError, ValueError, RuntimeError):
+                entry = None
+            if entry is None:
+                messagebox.showwarning(
+                    "Dyspozycje", "Ten wpis nie jest już aktywny. Wybierz inny wpis.", parent=win,
+                )
+                _refresh_specific_entries()
+                return
+            if entry.cycle_meta:
+                meta_payload.update(entry.cycle_meta)
+                meta_payload["object_label"] = selected_label
+            meta_payload["source_entry"] = entry.metadata()
         exec_level = ""
         if general:
             from dyspozycje_pracownicze import general_task_meta
@@ -1362,11 +1432,11 @@ def open_dyspozycje_creator(
                 title = f"Wykonaj półprodukt {meta_payload.get('polprodukt_code') or ''}".strip()
         if general:
             title = txt_desc.get("1.0", "end").strip().splitlines()[0][:160]
-        title = title or selected_label or var_type.get().strip()
+        title = title or (entry.title if entry else "") or selected_label or var_type.get().strip()
         payload = {
             "typ_dyspozycji": var_type.get().strip(),
             "tytul": title,
-            "opis": txt_desc.get("1.0", "end").strip(),
+            "opis": txt_desc.get("1.0", "end").strip() or (entry.details if entry else ""),
             "autor": _actor_login(),
             "przypisane_do": assigned,
             "dla_wszystkich": for_all,
@@ -1388,7 +1458,23 @@ def open_dyspozycje_creator(
                 return
         else:
             item = make_dyspozycja(**payload)
-            add_dyspozycja(item)
+            stored = add_dyspozycja(item)
+            if isinstance(stored, dict) and stored.get("id") != item["id"]:
+                dysp_id = stored["id"]
+                if messagebox.askyesno(
+                    "Istniejąca dyspozycja",
+                    f"Ten wpis ma już dyspozycję {dysp_id}. Nie dodano drugiej.\n"
+                    "Przejść do istniejącej?",
+                    default=messagebox.YES, parent=win,
+                ):
+                    win.destroy()
+                    opener = getattr(root, "_wm_open_module", None)
+                    if not callable(opener) or not opener("zlecenia", dysp_id, exact=True):
+                        messagebox.showinfo(
+                            "Dyspozycje", f"Nie można otworzyć dyspozycji {dysp_id} na tej liście.",
+                            parent=root,
+                        )
+                return
 
         _event_updated()
         messagebox.showinfo(

@@ -65,6 +65,7 @@ from dyspozycje_store import (
     set_dyspozycja_status,
     update_dyspozycja,
 )
+from dyspozycje_exact_source import resolve_entry, show_exact_entry, source_link
 from dyspozycje_sources import load_machine_choices, load_tool_choices
 from maszyny_dyspozycje import (
     ensure_due_machine_cycle_dyspozycje,
@@ -538,6 +539,10 @@ def _is_linked_source_disposition(item: dict[str, Any]) -> bool:
     # Planista/Maszyny/Narzędzia mają własny workflow stanu i blokują drugi
     # edytor w Dyspozycjach. Magazyn dostaje nawigację i dane live, ale ręczne
     # dyspozycje magazynowe zachowują dotychczasowe akcje statusu.
+    link = source_link(item)
+    if link is not None and link["kind"] != "machine_cycle":
+        # Ręczne polecenie ma własny obieg; zmiana jego stanu nie zamyka awarii ani zadania źródłowego.
+        return False
     return bool(
         _source_type(item) in {"planista", "maszyna", "narzedzie"}
         and _source_object_id(item)
@@ -1570,19 +1575,28 @@ class ZleceniaView(ttk.Frame):
             "narzedzie": "narzedzia",
             "magazyn": "magazyn",
         }.get(kind, "")
+        root = self.winfo_toplevel()
         try:
-            root = self.winfo_toplevel()
             opener = getattr(root, "_wm_open_module", None)
             if not callable(opener):
                 raise RuntimeError("Główny panel WM nie udostępnia nawigacji modułów.")
             if not opener(module_key, object_id):
                 raise RuntimeError("Nie udało się przełączyć na moduł źródłowy.")
+            if source_link(mapped) is not None:
+                entry = resolve_entry(mapped)
+                if entry is None:
+                    messagebox.showinfo(
+                        "Dyspozycje", "Powiązany wpis nie jest już dostępny w kartotece.",
+                        parent=root,
+                    )
+                else:
+                    show_exact_entry(root, mapped, entry)
         except Exception as exc:
             logger.exception("[DYSP][SOURCE] Nie udało się przełączyć do źródła: %s", exc)
             messagebox.showerror(
                 "Dyspozycje",
                 f"Nie udało się przejść do powiązanego obiektu:\n{exc}",
-                parent=self,
+                parent=root,
             )
 
     def _update_status_actions(self) -> None:
@@ -1634,7 +1648,8 @@ class ZleceniaView(ttk.Frame):
                 "magazyn": "Otwórz w Magazynie",
             }
             try:
-                open_button.configure(text=labels.get(kind, "Otwórz obiekt"))
+                caption = "Otwórz powiązany wpis" if navigable and source_link(mapped) else labels.get(kind, "Otwórz obiekt")
+                open_button.configure(text=caption)
                 open_button.state(["!disabled"] if navigable else ["disabled"])
             except Exception:
                 pass

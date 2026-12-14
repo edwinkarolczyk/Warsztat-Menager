@@ -32,3 +32,5 @@ jobs:
         run: xvfb-run -a pytest -q tests/test_login_summary_runtime.py tests/test_wm_exe_updates.py
       - name: Run product and semiproduct photo card checks under Xvfb
         run: xvfb-run -a pytest -q tests/test_product_media_runtime.py tests/test_catalog_photo_tk.py
+      - name: Run exact Disposition source and duplicate checks under Xvfb
+        run: xvfb-run -a pytest -q tests/test_dyspozycje_exact_source.py tests/test_dyspozycje_store_write_guard.py

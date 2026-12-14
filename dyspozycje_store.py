@@ -374,8 +374,15 @@ def save_dyspozycje(items: list[dict[str, Any]]) -> Path:
 def add_dyspozycja(item: dict[str, Any]) -> dict[str, Any]:
     path = get_dyspozycje_path()
     record = normalize_dyspozycja(item)
+    from dyspozycje_exact_source import source_key
+
     with file_write_lock(path, label="Dyspozycji"):
         items = _load_dyspozycje_from_path(path)
+        key = source_key(record)
+        if key is not None:
+            existing = next((row for row in items if source_key(row) == key), None)
+            if existing is not None:
+                return deepcopy(existing)
         items.append(record)
         _save_dyspozycje_unlocked(path, items)
     return deepcopy(record)

@@ -1,3 +1,4 @@
+# 7.1: WM 1.4.0 - dyspozycje do zadań narzędzi, przeglądów i awarii.
 # 7.0: WM 1.3.2 - żółty Zapisz i ochrona wszystkich zmian w kartach Planisty.
 # 6.9: WM 1.3.1 - ochrona zmian zdjęcia i bez dublowania Maszyny/Narzędzia w kreatorze.
 # 6.8: WM 1.3.0 - wspólne zarządzanie zdjęciem w kartach produktów i półproduktów.
@@ -54,7 +55,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.3.2"
+__version__ = "1.4.0"
 
 
 def get_version() -> str:
