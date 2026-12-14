@@ -196,7 +196,7 @@ def _work_order_qr_data_uri(order) -> str:
 
 
 
-def _cutting_diagrams_html(order, raw_summary, *, with_heading=True):
+def _cutting_diagrams_html(order, raw_summary, *, part_label=""):
     """Rysunki rozkroju do karty A5, bez zmian stanu magazynu i obliczeń BOM."""
     cuts_by_raw = {}
     try:
@@ -344,9 +344,10 @@ def _cutting_diagrams_html(order, raw_summary, *, with_heading=True):
             )
         sections.append(
             "<section class='cut-material'>"
-            f"<div class='cut-material-head'><b>SUROWIEC: "
+            f"<div class='cut-material-head'><b>"
+            f"{html.escape(part_label + ' · ') if part_label else ''}SUROWIEC: "
             f"{html.escape(str(info.get('nazwa') or code))}</b>"
-            f"<span>Pobrać: {required_bars} sztang × "
+            f"<span>Sztangi: {required_bars} × "
             f"{html.escape(_fmt_qty(bar_length))} mm</span></div>"
             f"{''.join(patterns_html)}"
             + "".join("<p class='cut-legend'>" + note + "</p>" for note in notes)
@@ -355,7 +356,7 @@ def _cutting_diagrams_html(order, raw_summary, *, with_heading=True):
     if not sections:
         return ""
     diagrams = "".join(sections)
-    if not with_heading:
+    if part_label:
         return diagrams
     return (
         "<h2>Plan cięcia sztang</h2>" + diagrams
@@ -558,7 +559,7 @@ def _part_cutting_html(order, raw_summary, parts):
         )
         diagrams = _cutting_diagrams_html(
             {"plan_polprodukty": part["semis"], "rzaz_mm": saw},
-            part["raw"], with_heading=False,
+            part["raw"], part_label=f"Partia {number}/{len(parts)}",
         )
         sections.append(
             f"<section class='part-cut' data-part='{number}'><h3>{heading}</h3>"
@@ -771,6 +772,7 @@ th {{ background:#eee; }}
 .semi-thumb {{ display:block; width:15mm; height:15mm; flex:0 0 15mm; object-fit:contain; margin:0; border:0.25mm solid #bbb; }}
 .qty-major {{ display:block; font-size:18pt; line-height:1; }}
 h3 {{ font-size:10pt; margin:3mm 0 1mm; break-after:avoid; }}
+.part-cut {{ break-inside:avoid; }}
 .part-cut-table {{ margin-bottom:2mm; }}
 .part-title {{ padding:1mm 0; break-after:avoid; font-size:9pt; }}
 .part-grid {{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1mm; margin-bottom:2mm; }}

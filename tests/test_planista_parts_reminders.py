@@ -146,7 +146,7 @@ def test_cut_pieces_and_plans_are_separate_for_each_part(monkeypatch):
         assert "Surowiec — podsumowanie zlecenia" in card
         assert "Plan cięcia sztang</h2>" not in card
         assert "Potrzeba sztang</th>" not in card
-        assert card.count("Pobrać: 25 sztang × 6000 mm") == 4
+        assert card.count("Sztangi: 25 × 6000 mm") == 4
         for i in range(1, 5):
             part = re.search(fr"data-part='{i}'>(.*?)(?:data-part='|<h2>Surowiec)", card, re.S)[1]
             assert f"Partia {i}/4 · 125 szt. wyrobu" in part
@@ -178,6 +178,6 @@ def test_cut_split_surfaces_missing_bar_lengths_and_blocks_stale_plan(monkeypatc
     stale = _work_order_html(dict(order, ilosc=26))
     assert "Plan cięcia wstrzymany do korekty partii." in stale
     assert "data-part=" not in stale
-    assert "Pobrać:" not in stale
+    assert "Sztangi:" not in stale
     not_split = dict(order, partie=[])
     assert "Surowiec do pobrania i cięcia" in _work_order_html(not_split)

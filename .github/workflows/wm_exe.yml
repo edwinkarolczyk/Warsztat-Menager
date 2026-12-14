@@ -32,6 +32,11 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-exe.txt
 
+      - name: Verify Planista print layout and WM version contract
+        run: |
+          python -m pip install pytest
+          python -m pytest -q tests/test_planista_parts_reminders.py tests/test_app_version_footer.py tests/test_planista_work_order_print.py
+
       - name: Prepare Windows icon and version metadata
         run: python tools/generate_windows_version_info.py
 
