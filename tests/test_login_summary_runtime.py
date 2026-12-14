@@ -114,7 +114,10 @@ def test_summary_clicks_specific_row_and_only_reads_clicked_pm(monkeypatch):
         buttons = {w.cget("text"): w for w in all_widgets(root) if isinstance(w, tk.Button)}
         first = next(w for caption, w in buttons.items() if "0052" in caption)
         second = next(w for caption, w in buttons.items() if "0072" in caption)
-        assert first.cget("background") != second.cget("background")
+        assert first.cget("background") == second.cget("background")
+        assert first.cget("foreground") != second.cget("foreground")
+        assert first.cget("activebackground") == first.cget("background")
+        assert second.cget("highlightbackground") == second.cget("background")
         message = next(w for caption, w in buttons.items() if "Powitanie" in caption)
         message.invoke()
         assert calls == [("Edwin", "p1")]
@@ -123,3 +126,106 @@ def test_summary_clicks_specific_row_and_only_reads_clicked_pm(monkeypatch):
         assert not first.winfo_exists()
     finally:
         root.destroy()
+
+
+def test_login_summary_automatic_review_click_uses_actual_dispatch_list(monkeypatch):
+    import tkinter as tk
+
+    import pytest
+    import gui_zlecenia as ui
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(str(exc))
+    root.active_login = "Edwin"
+    row = {
+        "id": "D-66", "status": "nowa", "tytul": "Przegląd cykliczny", "dla_wszystkich": True,
+        "meta": {"auto_source": "maszyny"},
+    }
+    employee = {"id": "D-67", "status": "nowa", "tytul": "Ręczne polecenie", "dla_wszystkich": True}
+    monkeypatch.setattr(ui, "_load_orders_rows", lambda: [row, employee])
+    monkeypatch.setattr(ui, "ensure_due_machine_cycle_dyspozycje", lambda **_: None)
+    monkeypatch.setattr(LSR, "build_login_summary", lambda _: _linked_snapshot() | {"active_dysp": [row]})
+    panels = []
+    messages = []
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda *args, **kw: messages.append(args))
+
+    def open_wm(module, oid, *, exact):
+        assert module == "zlecenia" and exact
+        panel = ui.panel_zlecenia(root)
+        panels.append(panel)
+        assert panel._task_group_var.get() == "employee"
+        assert not panel.tree.exists(oid)
+        return panel.focus_object(oid)
+
+    def tree(widget):
+        yield widget
+        for child in widget.winfo_children():
+            yield from tree(child)
+
+    root._wm_open_module = open_wm
+    try:
+        assert LSR.show_login_summary(root, "Edwin")
+        root.update_idletasks()
+        link = next(w for w in tree(root)
+                    if isinstance(w, tk.Button) and "Przegląd cykliczny" in w.cget("text"))
+        link.invoke()
+        assert messages == []
+        assert not link.winfo_exists()
+        assert panels[0]._task_group_var.get() == "automatic"
+        assert panels[0].tree.selection() == ("D-66",)
+        assert not panels[0].tree.exists("D-67")
+    finally:
+        root.destroy()
+
+
+def test_dispatch_link_does_not_open_another_workers_entry(monkeypatch):
+    from types import SimpleNamespace
+    import gui_zlecenia as ui
+
+    monkeypatch.setattr(ui, "_load_orders_rows", lambda: [
+        {"id": "D-66", "przypisane_do": "inny", "status": "nowa", "dla_wszystkich": False}
+    ])
+    view = SimpleNamespace(_order_ids={}, _login_user="Edwin", _can_view_all=False)
+    assert ui.ZleceniaView.focus_object(view, "D-66") is False
+    assert ui.ZleceniaView.focus_object(view, "nie-ma") is False
+
+
+def test_planista_link_reveals_exact_order_hidden_by_filters(monkeypatch):
+    from types import SimpleNamespace
+    import gui_planista_panel as ui
+
+    target = {"id": "0072", "ilosc": 50, "wykonano": 50, "status": "zakończone"}
+    other = {"id": "0073", "ilosc": 50, "status": "nowe"}
+    monkeypatch.setattr(ui.ZL, "list_zlecenia", lambda: [target, other])
+
+    class Var:
+        def __init__(self, value):
+            self.value = value
+        def get(self):
+            return self.value
+        def set(self, value):
+            self.value = value
+
+    selections = []
+    shown = set()
+    panel = SimpleNamespace(
+        _orders={"0072": target},  # an item can be loaded but hidden by the print filter
+        _order_filter_var=Var("Aktywne"), _print_filter_var=Var("Do wydrukowania"),
+        _order_search_var=Var(""), orders_tab="orders",
+        nb=SimpleNamespace(select=lambda _: None),
+        tree=SimpleNamespace(exists=lambda oid: oid in shown,
+                             selection_set=selections.append,
+                             focus=lambda _: None, see=lambda _: None, focus_set=lambda: None),
+        _refresh_approval_button=lambda: None,
+    )
+
+    def refresh():
+        assert panel._print_filter_var.get() == "Wszystkie"
+        assert panel._order_filter_var.get() == "Zakończone"
+        shown.add("0072")
+    panel.refresh = refresh
+    assert ui.PlanistaPanel.focus_object(panel, "0072")
+    assert selections == ["0072"]
+    assert ui.PlanistaPanel.focus_object(panel, "brak") is False

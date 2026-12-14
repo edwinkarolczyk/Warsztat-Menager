@@ -218,6 +218,9 @@ def _active_user_dysp(login: str) -> tuple[list[dict[str, Any]], list[dict[str, 
     for raw in rows or []:
         if not isinstance(raw, dict):
             continue
+        meta = raw.get("meta") if isinstance(raw.get("meta"), dict) else {}
+        if meta.get("ukryta") or meta.get("hidden"):
+            continue
         status = str(raw.get("status") or "").strip().casefold()
         if status not in {"nowa", "w_toku"}:
             continue
@@ -497,14 +500,17 @@ def show_login_summary(root, login: str) -> bool:
     background = color("bg", "#181a1d")
     r, g, b = win.winfo_rgb(background)
     dark = (0.2126 * r + 0.7152 * g + 0.0722 * b) < 32768
-    palette = {
-        "urgent": ("#4d2328", "#ffd2d4") if dark else ("#ffe1e3", "#791923"),
-        "warning": ("#453519", "#ffe4a8") if dark else ("#fff0c8", "#604500"),
-        "dispatch": ("#213950", "#d0e9ff") if dark else ("#e0f0ff", "#16416c"),
-        "tool": ("#1e3d32", "#c5f6db") if dark else ("#def5e6", "#155838"),
-        "message": ("#3b2c51", "#eedcff") if dark else ("#eee4ff", "#48236c"),
-        "history": ("#30333a", "#ebedf3") if dark else ("#edf0f5", "#323b49"),
+    # Status is encoded by text colour only. Keep the rest of the row in
+    # the current theme, including the keyboard focus and the pressed state.
+    colors = {
+        "urgent": "#ff9ca2" if dark else "#9a1926",
+        "warning": "#ffda79" if dark else "#795300",
+        "dispatch": "#a7d5ff" if dark else "#16518a",
+        "tool": "#94e4b7" if dark else "#17653e",
+        "message": "#dcbaff" if dark else "#60348b",
+        "history": "#e1e4e9" if dark else "#3f454e",
     }
+    focus_color = "#9ca4af" if dark else "#646d78"
     scroll_area = ttk.Frame(outer, style="WM.TFrame")
     scroll_area.pack(fill="both", expand=True)
     canvas = tk.Canvas(scroll_area, background=background, borderwidth=0,
@@ -602,13 +608,13 @@ def show_login_summary(root, login: str) -> bool:
         heading.pack(fill="x", pady=(7, 4))
         bind_wheel(heading)
         for entry in entries:
-            bg, fg = palette[entry["severity"]]
-            options = dict(text=entry["text"], background=bg, foreground=fg,
+            fg = colors[entry["severity"]]
+            options = dict(text=entry["text"], background=background, foreground=fg,
                            anchor="w", justify="left", padx=12, pady=7, wraplength=700)
             if entry.get("target"):
                 row = tk.Button(
-                    card_list, **options, activebackground=fg, activeforeground=bg,
-                    highlightthickness=2, highlightbackground=bg, highlightcolor=fg,
+                    card_list, **options, activebackground=background, activeforeground=fg,
+                    highlightthickness=1, highlightbackground=background, highlightcolor=focus_color,
                     relief="flat", borderwidth=0, cursor="hand2", takefocus=True,
                     command=lambda item=entry: open_entry(item),
                 )

@@ -2075,11 +2075,25 @@ class ZleceniaView(ttk.Frame):
             messagebox.showinfo("Synchronizacja z Planistą", summary, parent=self)
 
     def focus_object(self, disposition_id: str) -> bool:
-        """Pokaż wskazaną dyspozycję w jej liście, bez akcji wykonania."""
+        """Pokaż dokładną dyspozycję w jej grupie, nie zmieniając uprawnień."""
         wanted = str(disposition_id or "").strip()
         if not wanted:
             return False
-        if wanted not in self._order_ids:
+        if wanted not in self._order_ids or not self.tree.exists(wanted):
+            record = next((
+                item for item in _load_orders_rows()
+                if str(item.get("id") or item.get("nr") or item.get("kod") or item.get("numer") or "") == wanted
+            ), None)
+            if record is None:
+                return False
+            assigned = str(record.get("przypisane_do") or "").strip().casefold()
+            login = str(self._login_user or "").strip().casefold()
+            for_all = record.get("dla_wszystkich") is True
+            if not (self._can_view_all or for_all or (login and assigned == login)):
+                return False
+            self._task_group_var.set("automatic" if _is_automatic_disposition(record) else "employee")
+            self._status_filter_var.set("Zamknięte" if _dysp_is_closed(record) else "Aktywne")
+            self._scope_filter_var.set("Wszystkie" if self._can_view_all else "Moje + Dla wszystkich")
             self._refresh(force=True)
         if wanted not in self._order_ids or not self.tree.exists(wanted):
             return False

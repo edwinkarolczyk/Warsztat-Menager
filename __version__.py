@@ -1,3 +1,4 @@
+# 6.6: WM 1.2.2 - działające skróty z podsumowania i kolorowy tekst na neutralnym tle.
 # 6.5: WM 1.2.1 - zachowanie postępu partii po przeliczeniu oraz QR partii.
 # 6.4: WM 1.2.0 - odhaczanie operacji osobno dla każdej partii.
 # version: 6.3
@@ -49,7 +50,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.2.1"
+__version__ = "1.2.2"
 
 
 def get_version() -> str:

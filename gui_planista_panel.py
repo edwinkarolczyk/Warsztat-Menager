@@ -848,9 +848,23 @@ class PlanistaPanel(ttk.Frame):
         wanted = str(order_id or "").strip()
         if not wanted:
             return False
-        if wanted not in self._orders:
-            self.refresh()
-        if wanted not in self._orders:
+        if wanted not in self._orders or not self.tree.exists(wanted):
+            order = next((row for row in ZL.list_zlecenia()
+                          if isinstance(row, dict) and str(row.get("id") or "") == wanted), None)
+            if order is None:
+                return False
+            self._order_filter_var.set(
+                "Archiwum" if order.get("archiwum") else
+                "Zakończone" if _planista_order_visible(order, "Zakończone") else
+                "Aktywne" if _planista_order_visible(order, "Aktywne") else "Wszystkie"
+            )
+            if hasattr(self, "_print_filter_var"):
+                self._print_filter_var.set("Wszystkie")
+            if self._order_search_var.get():
+                self._order_search_var.set("")  # its Tk trace refreshes the list
+            else:
+                self.refresh()
+        if wanted not in self._orders or not self.tree.exists(wanted):
             return False
         try:
             self.nb.select(self.orders_tab)
