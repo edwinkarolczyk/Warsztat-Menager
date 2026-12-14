@@ -45,10 +45,10 @@ def test_footer_cache_and_rebuild(monkeypatch):
     expected = first.text
     from services.wmm_release import WMM_DOWNLOAD_URL, WMM_RECOMMENDED_VERSION
 
-    assert WMM_RECOMMENDED_VERSION == "0.5.39"
+    assert WMM_RECOMMENDED_VERSION == "0.5.40"
     assert WMM_DOWNLOAD_URL.endswith(f"/v{WMM_RECOMMENDED_VERSION}/WMM.apk")
     assert expected == (
-        "Warsztat Menager vtest | Zalecane WMM v0.5.39 | Zgodność API WMM v0.5.33"
+        "Warsztat Menager vtest | Zalecane WMM v0.5.40 | Zgodność API WMM v0.5.33"
     )
     update(root)
     assert root.scans == 1

@@ -886,7 +886,8 @@ def _wmm_revision(row: dict[str, Any]) -> str:
     fields = (
         "status", "status_label", "status_current", "historia", "uwagi",
         "photos", "przeglady", "next_review",
-        "ilosc", "wykonano", "plan_polprodukty",
+        "ilosc", "wykonano", "pozostalo", "plan_polprodukty", "partie",
+        "postep_operacji_partii",
         "polprodukty_z_magazynu_baza", "wykonano_polprodukty",
         "postep_operacji_polproduktow", "sledzenie_polproduktow",
         "sledzenie_operacji_polproduktow",

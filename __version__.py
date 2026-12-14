@@ -1,3 +1,4 @@
+# 6.4: WM 1.2.0 - odhaczanie operacji osobno dla każdej partii.
 # version: 6.3
 # 6.3: WM 1.1.7 - zalecane WMM i zgodność API pokazane osobno.
 # 6.2: WM 1.1.6 - plan partii i zdjęcie produktu w szczegółach WMM.
@@ -47,7 +48,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.1.7"
+__version__ = "1.2.0"
 
 
 def get_version() -> str:

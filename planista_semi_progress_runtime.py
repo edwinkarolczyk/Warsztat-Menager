@@ -350,6 +350,8 @@ def _report_polprodukt_operation_unlocked(zlec_id, code, operation, wykonano, kt
 
     path = ZL._order_path(zlec_id)
     order = ZL._read_json(path)
+    if str(code) in (order.get("postep_operacji_partii") or {}):
+        raise ValueError("Ten półprodukt jest rozliczany partiami. Odhacz operację w partii w WMM.")
     targets = _full_semi_targets(order)
     code = str(code)
     operations = [str(item) for item in (targets.get(code) or {}).get("czynnosci") or []]

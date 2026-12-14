@@ -261,3 +261,87 @@ def test_wmm_order_exposes_split_plan_and_bounded_product_picture(monkeypatch, t
     assert len(data) <= 65536
     with Image.open(BytesIO(data)) as decoded:
         assert decoded.format == "JPEG" and decoded.size == (320, 160)
+
+
+def test_wmm_batch_post_is_scoped_idempotent_and_updates_aggregate(monkeypatch, tmp_path):
+    import json
+    from urllib.parse import quote
+    from services import wmm_api_impl as impl
+
+    data = tmp_path / "data"
+    (data / "zlecenia").mkdir(parents=True)
+    monkeypatch.setattr(ZL, "_data_dir", lambda: data)
+    monkeypatch.setattr(ZL, "material_bar_summary", lambda _: {})
+    order = {"id": "0073", "ilosc": 24, "pozostalo": 24, "partie": [10, 14],
+             "status": "nowe", "plan_polprodukty": {"P1": {
+                 "potrzeba": 96, "do_wykonania": 96,
+                 "czynnosci": ["Cięcie", "Wiercenie"],
+             }}}
+    path = data / "zlecenia" / "0073.json"
+    ZL._write_json(path, order)
+    def read():
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    calls = {}
+    def run_idempotent(request_id, url, perform, fingerprint):
+        key = (request_id, url, fingerprint)
+        if key in calls:
+            return True, calls[key]
+        item = calls[key] = perform()
+        return False, item
+    monkeypatch.setattr(impl, "_run_idempotent", run_idempotent)
+    responses = []
+    def post(part, op, request_id, revision=None):
+        scope = f"/parts/{part}" if part else ""
+        handler = type("Request", (), {})()
+        handler.path = f"/api/v1/planista/orders/0073{scope}/semiproducts/P1/operations/{quote(op)}"
+        handler._read_json = lambda: {"completed": True, "base_revision": revision or impl._wmm_revision(read())}
+        handler._require_pairing_key = lambda: True
+        handler._author = lambda: "Edwin"
+        handler._request_id = lambda: request_id
+        handler._send = lambda code, body: responses.append((code, body))
+        impl._WmmHandler.do_POST(handler)
+        return responses[-1]
+
+    assert post(None, "Cięcie", "whole")[0] == 400
+    assert post(2, "Wiercenie", "bad-order")[0] == 400
+    assert post(3, "Cięcie", "bad-part")[0] == 400
+    revision = impl._wmm_revision(read())
+    assert revision != impl._wmm_revision(dict(read(), partie=[11, 13]))
+    status, payload = post(1, "Cięcie", "cut-1", revision)
+    assert status == 200
+    parts = payload["item"]["wmm_partie"]
+    ops1, ops2 = [p["polprodukty"]["P1"]["operacje"] for p in parts]
+    assert ops1[0]["wykonana"] and ops1[0]["wykonano"] == 40
+    assert not ops2[0]["wykonana"] and ops2[0]["do_wykonania"] == 56
+    assert post(1, "Cięcie", "cut-1", revision)[1]["replayed"]
+    assert post(2, "Cięcie", "stale", revision)[0] == 409
+    assert post(1, "Cięcie", "already-checked")[0] == 200
+    assert len(read()["historia"]) == 1
+    assert read()["postep_operacji_polproduktow"]["P1"]["Cięcie"] == 40
+    assert not read()["wykonano_polprodukty"]
+    assert post(1, "Wiercenie", "drill-1")[0] == 200
+    assert read()["wykonano_polprodukty"]["P1"] == 40
+    assert post(2, "Cięcie", "cut-2")[0] == 200
+    assert post(2, "Wiercenie", "drill-2")[0] == 200
+    assert read()["wykonano_polprodukty"]["P1"] == 96
+    assert read()["status"] == "w przygotowaniu"
+    assert read().get("wykonano", 0) == 0
+
+
+def test_wmm_does_not_guess_which_batch_had_legacy_partial_work(monkeypatch):
+    order = {"id": "0073", "ilosc": 24, "pozostalo": 24, "partie": [10, 14],
+             "plan_polprodukty": {"P1": {"potrzeba": 96, "do_wykonania": 96,
+                                             "czynnosci": ["Cięcie", "Wiercenie"]}},
+             "postep_operacji_polproduktow": {"P1": {"Cięcie": 40}}}
+    monkeypatch.setattr(ZL, "material_bar_summary", lambda _: {})
+    result = API._planista_mobile_order(order)
+    for part in result["wmm_partie"]:
+        record = part["polprodukty"]["P1"]
+        assert "wcześniejszy postęp" in record["blokada_operacji"]
+        assert "operacje" not in record
+    order["postep_operacji_polproduktow"]["P1"]["Cięcie"] = 96
+    confident = API._planista_mobile_order(order)
+    for part in confident["wmm_partie"]:
+        cut, drill = part["polprodukty"]["P1"]["operacje"]
+        assert cut["wykonana"]
+        assert drill["dostepna"]

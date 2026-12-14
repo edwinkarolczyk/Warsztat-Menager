@@ -334,6 +334,8 @@ def update_zlecenie(
 
         parts = validate_parts(order.get("ilosc") if ilosc is None else ilosc, partie)
         if parts != (order.get("partie") or []):
+            if order.get("postep_operacji_partii"):
+                raise ValueError("Nie można zmienić podziału po odhaczeniu operacji w partiach.")
             if parts:
                 order["partie"] = parts
             else:
@@ -345,6 +347,8 @@ def update_zlecenie(
         if new_qty < 0:
             raise ValueError("Ilość nie może być ujemna.")
         if new_qty != old_qty:
+            if order.get("postep_operacji_partii"):
+                raise ValueError("Nie można zmienić ilości po odhaczeniu operacji w partiach.")
             # Migawka musi korzystać ze STAREJ ilości i starego planu.
             pending_snapshot = _pending_materials(order)
             order["ilosc"] = new_qty
