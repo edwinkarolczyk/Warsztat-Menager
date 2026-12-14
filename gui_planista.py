@@ -196,7 +196,7 @@ def _work_order_qr_data_uri(order) -> str:
 
 
 
-def _cutting_diagrams_html(order, raw_summary):
+def _cutting_diagrams_html(order, raw_summary, *, with_heading=True):
     """Rysunki rozkroju do karty A5, bez zmian stanu magazynu i obliczeń BOM."""
     cuts_by_raw = {}
     try:
@@ -354,11 +354,13 @@ def _cutting_diagrams_html(order, raw_summary):
         )
     if not sections:
         return ""
+    diagrams = "".join(sections)
+    if not with_heading:
+        return diagrams
     return (
-        "<h2>Plan cięcia sztang</h2>"
-        + "".join(sections)
-        + "<p class='cut-legend'>Niebieski: detale; zielona kreska: rzaz; "
-        "pomarańczowy: pozostała resztka. Resztka nie oznacza automatycznie złomu "
+        "<h2>Plan cięcia sztang</h2>" + diagrams
+        + "<p class='cut-legend'>Jasne pola: detale; kreski: rzaz; "
+        "ciemne pole: resztka. Resztka nie oznacza automatycznie złomu "
         "ani przyjęcia do Magazynu.</p>"
     )
 
@@ -523,11 +525,68 @@ def _sorted_work_order_items(order, raw_summary):
     return sorted(items, key=sort_key)
 
 
-def _work_order_html(order):
-    from planista_order_parts import parts_html
+def _part_cutting_html(order, raw_summary, parts):
+    from planista_order_parts import cutting_parts
 
+    sections = []
+    saw = order.get("rzaz_mm", 2)
+    for part in cutting_parts(order, raw_summary, parts):
+        number, qty = part["number"], part["quantity"]
+        scope = part["scope"]
+        heading = f"Partia {number}/{len(parts)} · {qty} szt. wyrobu"
+        if scope != qty:
+            heading += f" · w aktualnym planie: {_fmt_qty(scope)} szt."
+        rows = []
+        for code, semi in part["semis"].items():
+            raw = semi["surowiec"]
+            info = part["raw"][raw["kod"]]
+            error = info.get("blad_ciecia")
+            rows.append(
+                "<tr>"
+                f"<td>{html.escape(str(info['nazwa']))} · {html.escape(raw['kod'])}</td>"
+                f"<td>{html.escape(str(semi['nazwa']))} · {html.escape(str(code))}</td>"
+                f"<td>{_fmt_qty(raw['ilosc_na_szt'])} mm</td>"
+                f"<td><b>{semi['do_wykonania']} szt.</b></td></tr>"
+            )
+            if error:
+                rows.append(f"<tr><td colspan='4'>{html.escape(error)}</td></tr>")
+        content = (
+            "<table class='part-cut-table'><thead><tr><th>Surowiec</th><th>Detal</th>"
+            "<th>Długość detalu</th><th>Do cięcia</th></tr></thead>"
+            f"<tbody>{''.join(rows)}</tbody></table>"
+            if rows else "<p class='small'>Brak odcinków w zapisanym planie tej partii.</p>"
+        )
+        diagrams = _cutting_diagrams_html(
+            {"plan_polprodukty": part["semis"], "rzaz_mm": saw},
+            part["raw"], with_heading=False,
+        )
+        sections.append(
+            f"<section class='part-cut' data-part='{number}'><h3>{heading}</h3>"
+            f"{content}{diagrams}</section>"
+        )
+    return (
+        "<h2>Cięcie według partii</h2>"
+        "<p class='small'>Podział zapisanego planu, nie ewidencja wykonania partii. "
+        "Jeśli cięcie już trwało, sprawdź zgłoszone wykonanie. "
+        "Rozkrój liczony osobno: bez użycia resztek z innych partii. "
+        "Rezerwacja surowca pozostaje wspólna dla zlecenia.</p>"
+        + "".join(sections)
+    )
+
+
+def _work_order_html(order):
+    from planista_order_parts import parts_html, validate_parts
+
+    parts = []
+    has_parts = bool(order.get("partie"))
+    if has_parts:
+        try:
+            parts = validate_parts(order.get("ilosc"), order["partie"])
+        except ValueError:
+            pass
     try:
-        raw_summary = ZL.material_bar_summary(order)
+        raw_summary = (ZL.material_bar_summary(order, pack_bars=False)
+                       if has_parts else ZL.material_bar_summary(order))
     except Exception:
         raw_summary = {
             str(code): dict(rec)
@@ -623,20 +682,28 @@ def _work_order_html(order):
             f"<td><b>{html.escape(str(rec.get('nazwa') or code))}</b><br><span class='small'>{html.escape(str(code))}</span></td>"
             f"<td><b>{html.escape(_fmt_linear(rec.get('ilosc', 0), unit))}</b></td>"
             f"<td>{html.escape(_fmt_linear(bar_length, 'mm')) if bar_length > 0 else '—'}</td>"
-            f"<td><b>{bars_text}</b></td>"
-            f"<td>{html.escape(_fmt_linear(reserved, unit))}</td>"
+            + ("" if has_parts else f"<td><b>{bars_text}</b></td>")
+            + f"<td>{html.escape(_fmt_linear(reserved, unit))}</td>"
             "</tr>"
         )
     raw_total_block = ""
     if raw_total_rows:
+        heading = "Surowiec — podsumowanie zlecenia" if has_parts else "Surowiec do pobrania i cięcia"
+        bars_header = "" if has_parts else "<th>Potrzeba sztang</th>"
         raw_total_block = (
-            "<h2>Surowiec do pobrania i cięcia</h2>"
-            "<table><thead><tr><th>Surowiec</th><th>Razem</th><th>Standardowa sztanga</th><th>Potrzeba sztang</th><th>Zarezerwowano z magazynu</th></tr></thead>"
+            f"<h2>{heading}</h2>"
+            "<table><thead><tr><th>Surowiec</th><th>Razem</th>"
+            f"<th>Standardowa sztanga</th>{bars_header}<th>Zarezerwowano z magazynu</th></tr></thead>"
             f"<tbody>{''.join(raw_total_rows)}</tbody></table>"
             "<p class='small stock-note'><b>Zarezerwowano z magazynu</b> = ilość surowca już zablokowana w Magazynie dla tego zlecenia.</p>"
         )
 
-    cutting_diagrams_block = _cutting_diagrams_html(order, raw_summary)
+    if parts:
+        cutting_diagrams_block = _part_cutting_html(order, raw_summary, parts)
+    elif has_parts:
+        cutting_diagrams_block = "<div class='bom-warning'>Plan cięcia wstrzymany do korekty partii.</div>"
+    else:
+        cutting_diagrams_block = _cutting_diagrams_html(order, raw_summary)
 
     shortage_rows = []
     for rec in order.get("braki") or []:
@@ -703,6 +770,8 @@ th {{ background:#eee; }}
 .semi-cell > div:last-child {{ min-width:0; }}
 .semi-thumb {{ display:block; width:15mm; height:15mm; flex:0 0 15mm; object-fit:contain; margin:0; border:0.25mm solid #bbb; }}
 .qty-major {{ display:block; font-size:18pt; line-height:1; }}
+h3 {{ font-size:10pt; margin:3mm 0 1mm; break-after:avoid; }}
+.part-cut-table {{ margin-bottom:2mm; }}
 .part-title {{ padding:1mm 0; break-after:avoid; font-size:9pt; }}
 .part-grid {{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1mm; margin-bottom:2mm; }}
 .part-card {{ display:flex; align-items:center; gap:1mm; border:1px solid #777; padding:1mm; break-inside:avoid; font-size:8pt; }}
@@ -760,8 +829,8 @@ thead {{ display:table-header-group; }}
 <table class='semi-table'><colgroup><col style='width:32%'><col style='width:18%'><col style='width:31%'><col style='width:19%'></colgroup><thead><tr><th>Półprodukt · {html.escape(str(order.get('id') or ''))}</th><th>Ilości</th><th>Surowiec / długość cięcia</th><th>Operacje</th></tr></thead>
 <tbody>{''.join(rows) or '<tr><td colspan="4">Brak półproduktów</td></tr>'}</tbody></table>
 <div class='operations-note'>Po wykonaniu wszystkich operacji oznacz zlecenie jako wykonane w WM.</div>
-{raw_total_block}
-{cutting_diagrams_block}
+{cutting_diagrams_block if has_parts else raw_total_block}
+{raw_total_block if has_parts else cutting_diagrams_block}
 {shortage_block}
 {notes_html}
 <p class='small'>Warsztat Menager — karta robocza A4. Kopia została zapisana w aktywnym ROOT WM.</p>

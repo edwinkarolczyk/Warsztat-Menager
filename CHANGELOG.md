@@ -1,5 +1,8 @@
 # Changelog
 
+## WM 1.1.1
+- Karta A4 z podziałem zlecenia pokazuje osobno listę odcinków i rozkrój sztang każdej partii. Rezerwacje materiałowe pozostają wspólne.
+
 ## WM 1.1.0
 - Planista: równy lub ręczny podział zlecenia na partie, bez duplikatów zleceń i rezerwacji.
 - Karta A4 pokazuje ilość każdej partii i miejsce na odhaczenie na papierze.

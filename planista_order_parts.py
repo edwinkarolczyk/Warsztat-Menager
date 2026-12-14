@@ -56,3 +56,105 @@ def parts_html(order):
     )
     return (f"<div class='part-title'><b>PARTIE PRODUKCYJNE: {len(values)}"
             f" · RAZEM {sum(values)} szt.</b></div><div class='part-grid'>{cards}</div>")
+
+
+def _nonnegative(value):
+    """Czytaj zapisane ilości bez zamiany błędnych liczb na polecenie cięcia."""
+    try:
+        number = Decimal(str(value))
+    except InvalidOperation:
+        return Decimal(0)
+    return number if number.is_finite() and number > 0 else Decimal(0)
+
+
+def _part_weights(order, parts):
+    """Zapisany plan po przeliczeniu może obejmować tylko końcówkę zlecenia."""
+    total = sum(parts)
+    scope = min(Decimal(total), _nonnegative(order.get("pozostalo", total)))
+    used = total - scope
+    weights = []
+    end = 0
+    for part in parts:
+        start, end = end, end + part
+        weights.append(max(Decimal(0), end - max(used, start)))
+    return weights
+
+
+def _allocate_pieces(amount, weights):
+    """Zaokrąglij liczbę odcinków raz, potem rozdziel bez gubienia sztuk."""
+    from decimal import ROUND_CEILING
+    from fractions import Fraction
+
+    count = int(amount.to_integral_value(rounding=ROUND_CEILING))
+    total = sum(weights)
+    if not total or count <= 0:
+        return [0] * len(weights)
+    quotas = [Fraction(weight) * count / Fraction(total) for weight in weights]
+    results = [int(quota) for quota in quotas]
+    order = sorted(range(len(weights)), key=lambda index: (-(quotas[index] - results[index]), index))
+    for index in order[:count - sum(results)]:
+        results[index] += 1
+    return results
+
+
+def cutting_parts(order, raw_summary, parts):
+    """Podziel istniejący plan odcinków; nie przeliczaj BOM, zapasów ani wykonania."""
+    from decimal import ROUND_CEILING
+
+    units = {"mm", "milimetr", "milimetry", "milimetrów"}
+    weights = _part_weights(order, parts)
+    result = [
+        {"number": index, "quantity": qty, "scope": weight, "semis": {}, "raw": {}}
+        for index, (qty, weight) in enumerate(zip(parts, weights), 1)
+    ]
+    saw = _nonnegative(order.get("rzaz_mm", 2))
+    allocated_mm = {}
+    for code, semi in (order.get("plan_polprodukty") or {}).items():
+        if not isinstance(semi, dict) or not isinstance(semi.get("surowiec"), dict):
+            continue
+        raw = semi["surowiec"]
+        raw_code = str(raw.get("kod") or raw.get("id") or "").strip()
+        info = raw_summary.get(raw_code, {})
+        unit = str(info.get("jednostka") or raw.get("jednostka") or "").strip().lower()
+        length = _nonnegative(raw.get("ilosc_na_szt"))
+        amount = _nonnegative(semi.get("do_wykonania", semi.get("ilosc", 0)))
+        if not raw_code or unit not in units or not length or not amount:
+            continue
+        for part, count in zip(result, _allocate_pieces(amount, weights)):
+            if count <= 0:
+                continue
+            part["semis"][code] = {
+                "nazwa": semi.get("nazwa") or code,
+                "do_wykonania": count,
+                "surowiec": {**raw, "kod": raw_code, "jednostka": "mm"},
+            }
+            data = part["raw"].setdefault(raw_code, {
+                "nazwa": info.get("nazwa") or raw.get("nazwa") or raw_code,
+                "jednostka": "mm",
+                "dlugosc_sztangi_mm": _nonnegative(info.get("dlugosc_sztangi_mm")),
+                "net_mm": Decimal(0),
+                "longest_mm": Decimal(0),
+            })
+            need = count * (length + saw)
+            data["net_mm"] += need
+            data["longest_mm"] = max(data["longest_mm"], length + saw)
+            allocated_mm[raw_code] = allocated_mm.get(raw_code, Decimal(0)) + need
+
+    for part in result:
+        for code, rec in part["raw"].items():
+            # Norma strat należy do zlecenia. Rozdziel ją według długości
+            # fizycznych cięć, ale nigdy poniżej wymaganej długości odcinków.
+            size = rec["dlugosc_sztangi_mm"]
+            net = rec["net_mm"]
+            total = allocated_mm[code]
+            reserve = max(Decimal(0), _nonnegative(raw_summary.get(code, {}).get("ilosc")) - total)
+            rec["ilosc"] = net + reserve * net / total
+            if not size:
+                rec["blad_ciecia"] = "Brak standardowej długości sztangi."
+            elif rec["longest_mm"] > size:
+                rec["blad_ciecia"] = "Odcinek z rzazem nie mieści się w standardowej sztandze."
+            else:
+                rec["sztangi_potrzebne"] = int((rec["ilosc"] / size).to_integral_value(
+                    rounding=ROUND_CEILING,
+                ))
+    return result

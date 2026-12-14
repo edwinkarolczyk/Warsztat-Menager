@@ -48,6 +48,8 @@ def order_print_fingerprint(order: dict) -> str:
     # Bez podziału zachowujemy odcisk dotychczasowych wydruków.
     if order.get("partie"):
         view["partie"] = order["partie"]
+        view["zakres_planu_partii"] = order.get("pozostalo")
+        view["wydruk_partii_format"] = 2
     payload = json.dumps(view, ensure_ascii=False, sort_keys=True, default=str)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 

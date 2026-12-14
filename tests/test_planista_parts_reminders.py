@@ -103,3 +103,81 @@ def test_login_alerts_distinguish_new_stale_and_sent():
 
 def test_version_read_through_panel_matches_package():
     assert gui_panel._get_app_version() == gui_panel.APP_VERSION == get_version()
+
+
+def _linear_order(parts, amount, *, material_length=6000, scope=None):
+    order = {
+        "id": "LOT-1",
+        "produkt": "Produkt testowy",
+        "ilosc": sum(parts),
+        "partie": parts,
+        "rzaz_mm": 2,
+        "plan_polprodukty": {
+            "P01": {
+                "nazwa": "Profil docinany",
+                "do_wykonania": amount,
+                "surowiec": {"kod": "SR1", "jednostka": "mm", "ilosc_na_szt": 1000},
+            },
+        },
+        "zapotrzebowanie_surowce": {
+            "SR1": {
+                "nazwa": "Profil",
+                "jednostka": "mm",
+                "ilosc": 1002 * amount,
+                "dlugosc_sztangi_mm": material_length,
+            },
+        },
+    }
+    if scope is not None:
+        order["pozostalo"] = scope
+    return order
+
+
+def test_cut_pieces_and_plans_are_separate_for_each_part(monkeypatch):
+    import re
+    from planista_order_parts import cutting_parts
+
+    monkeypatch.setattr(ZL, "_raw_definitions", lambda: {})
+    order = _linear_order([125] * 4, 500)
+    raw = ZL.material_bar_summary(order, pack_bars=False)
+    assert [p["semis"]["P01"]["do_wykonania"] for p in cutting_parts(order, raw, order["partie"])] == [125] * 4
+    for card in (_work_order_html(order), combined_work_orders_html([order])):
+        assert "Cięcie według partii" in card
+        assert "Surowiec — podsumowanie zlecenia" in card
+        assert "Plan cięcia sztang</h2>" not in card
+        assert "Potrzeba sztang</th>" not in card
+        assert card.count("Pobrać: 25 sztang × 6000 mm") == 4
+        for i in range(1, 5):
+            part = re.search(fr"data-part='{i}'>(.*?)(?:data-part='|<h2>Surowiec)", card, re.S)[1]
+            assert f"Partia {i}/4 · 125 szt. wyrobu" in part
+            assert "<td><b>125 szt.</b></td>" in part
+            assert "<td><b>500 szt.</b></td>" not in part
+    assert order["plan_polprodukty"]["P01"]["do_wykonania"] == 500
+
+
+def test_cut_split_preserves_counts_with_stock_rounding_and_remaining_plan(monkeypatch):
+    from planista_order_parts import cutting_parts
+
+    monkeypatch.setattr(ZL, "_raw_definitions", lambda: {})
+    order = _linear_order([7, 11, 7], 13.25, scope=16)
+    raw = ZL.material_bar_summary(order, pack_bars=False)
+    rows = cutting_parts(order, raw, order["partie"])
+    assert [r["scope"] for r in rows] == [0, 9, 7]
+    assert [r["semis"].get("P01", {}).get("do_wykonania", 0) for r in rows] == [0, 8, 6]
+    assert "w aktualnym planie: 9 szt." in _work_order_html(order)
+    no_material = dict(order, plan_polprodukty={})
+    assert "Brak odcinków w zapisanym planie tej partii." in _work_order_html(no_material)
+
+
+def test_cut_split_surfaces_missing_bar_lengths_and_blocks_stale_plan(monkeypatch):
+    monkeypatch.setattr(ZL, "_raw_definitions", lambda: {})
+    order = _linear_order([5] * 5, 25, material_length=0)
+    card = _work_order_html(order)
+    assert card.count("<td><b>5 szt.</b></td>") == 5
+    assert "Brak standardowej długości sztangi" in card
+    stale = _work_order_html(dict(order, ilosc=26))
+    assert "Plan cięcia wstrzymany do korekty partii." in stale
+    assert "data-part=" not in stale
+    assert "Pobrać:" not in stale
+    not_split = dict(order, partie=[])
+    assert "Surowiec do pobrania i cięcia" in _work_order_html(not_split)

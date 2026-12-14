@@ -1,4 +1,5 @@
-# version: 5.6
+# version: 5.7
+# 5.7: WM 1.1.1 - osobna lista i rozkrój cięcia dla każdej partii.
 # 5.6: WM 1.1.0 - partie zleceń, PDF i przypomnienia Planisty.
 # 5.5: WM 1.0.40 - zgłaszanie wykonania operacji w osobnym oknie po dwukliku.
 # 5.3: WM 1.0.38 - kompaktowy układ zakładki Półprodukty: mniejsze fonty, wiersze i odstępy.
@@ -40,7 +41,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 
 
 def get_version() -> str:

@@ -196,12 +196,12 @@ def _bars_for_cuts(cut_lengths_mm, bar_length_mm: float, total_need_mm: float):
     }
 
 
-def _attach_bar_plan(plan_pp: dict, raw_total: dict, cut_mm: float) -> dict:
+def _attach_bar_plan(plan_pp: dict, raw_total: dict, cut_mm: float, *, pack_bars=True) -> dict:
     """Uzupełnia surowce liniowe o długość sztangi i realną liczbę sztang do pobrania."""
     definitions = _raw_definitions()
     cuts_by_raw: dict[str, list[float]] = {}
 
-    for pp_code, rec in (plan_pp or {}).items():
+    for pp_code, rec in ((plan_pp or {}).items() if pack_bars else ()):
         if not isinstance(rec, dict):
             continue
         sr = rec.get("surowiec") if isinstance(rec.get("surowiec"), dict) else {}
@@ -245,14 +245,15 @@ def _attach_bar_plan(plan_pp: dict, raw_total: dict, cut_mm: float) -> dict:
         rec["jednostka"] = definition.get("jednostka") or rec.get("jednostka") or ""
         rec["dlugosc_sztangi_mm"] = bar_length
         if str(rec.get("jednostka") or "").strip().lower() in {"mm", "milimetr", "milimetry", "milimetrów"}:
-            plan = _bars_for_cuts(cuts_by_raw.get(str(raw_code), []), bar_length, rec.get("ilosc", 0))
-            rec.update(plan)
+            if pack_bars:
+                plan = _bars_for_cuts(cuts_by_raw.get(str(raw_code), []), bar_length, rec.get("ilosc", 0))
+                rec.update(plan)
             rec["rzaz_mm"] = max(0.0, float(cut_mm or 0))
         enriched[str(raw_code)] = rec
     return enriched
 
 
-def material_bar_summary(order: dict) -> dict:
+def material_bar_summary(order: dict, *, pack_bars=True) -> dict:
     """Zwraca aktualny plan sztang także dla starszych zleceń zapisanych bez tych pól."""
     raw = {
         str(code): dict(rec)
@@ -263,6 +264,7 @@ def material_bar_summary(order: dict) -> dict:
         order.get("plan_polprodukty") or {},
         raw,
         float(order.get("rzaz_mm", DEFAULT_CUT_MM) or 0),
+        pack_bars=pack_bars,
     )
 
 
