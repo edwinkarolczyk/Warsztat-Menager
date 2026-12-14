@@ -7,14 +7,16 @@ logger = logging.getLogger(__name__)
 
 
 def _update_footer(root) -> None:
-    """Dopisz zgodność WMM do istniejącej stopki WM."""
+    """Pokaż wersję zalecaną osobno od zgodności API, nie odczyt z telefonu."""
     try:
         from __version__ import __version__ as wm_version
         from services.wmm_api import WMM_COMPAT_VERSION
+        from services.wmm_release import WMM_RECOMMENDED_VERSION
 
         wanted = (
             f"Warsztat Menager v{wm_version} | "
-            f"Kompatybilne z WMM v{WMM_COMPAT_VERSION}"
+            f"Zalecane WMM v{WMM_RECOMMENDED_VERSION} | "
+            f"Zgodność API WMM v{WMM_COMPAT_VERSION}"
         )
         cached = getattr(root, "_wmm_footer_widgets", ())
         if cached:

@@ -34,7 +34,7 @@ def test_footer_cache_and_rebuild(monkeypatch):
     monkeypatch.setitem(sys.modules, '__version__',
                         SimpleNamespace(__version__='test'))
     monkeypatch.setitem(sys.modules, 'services.wmm_api',
-                        SimpleNamespace(WMM_COMPAT_VERSION='test'))
+                        SimpleNamespace(WMM_COMPAT_VERSION="0.5.33"))
     namespace = {}
     exec(compile(ast.Module(body=[function], type_ignores=[]),
                  str(source), 'exec'), namespace)
@@ -43,7 +43,13 @@ def test_footer_cache_and_rebuild(monkeypatch):
     root = Widget(children=[first])
     update(root)
     expected = first.text
-    assert 'Kompatybilne z WMM' in expected
+    from services.wmm_release import WMM_DOWNLOAD_URL, WMM_RECOMMENDED_VERSION
+
+    assert WMM_RECOMMENDED_VERSION == "0.5.39"
+    assert WMM_DOWNLOAD_URL.endswith(f"/v{WMM_RECOMMENDED_VERSION}/WMM.apk")
+    assert expected == (
+        "Warsztat Menager vtest | Zalecane WMM v0.5.39 | Zgodność API WMM v0.5.33"
+    )
     update(root)
     assert root.scans == 1
     assert first.scans == 1

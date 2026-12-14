@@ -1,5 +1,8 @@
 # Changelog
 
+## WM 1.1.7
+- Stopka odróżnia zalecane wydanie WMM od zgodności API, a link i QR wskazują to samo zalecane APK.
+
 ## WM 1.1.6
 - WMM dostaje plan półproduktów na partię i małe zdjęcie produktu w szczegółach zlecenia. Postęp nadal zapisuje się łącznie.
 

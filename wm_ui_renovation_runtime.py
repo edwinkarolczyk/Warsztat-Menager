@@ -615,8 +615,10 @@ def _find_feedback_button(root):
 
 
 def _add_wmm_download_qr(body, parent_window) -> None:
-    """Pokazuje QR do pobrania aktualnego WMM w komunikacie startowym."""
-    url = "https://github.com/edwinkarolczyk/Cidex-Mobile/releases/download/v0.5.34/WMM.apk"
+    """Pokazuje QR do pobrania zalecanego WMM w komunikacie startowym."""
+    from services.wmm_release import WMM_DOWNLOAD_URL, WMM_RECOMMENDED_VERSION
+
+    url = WMM_DOWNLOAD_URL
     box = ttk.LabelFrame(body, text="WMM — aktualizacja telefonu", padding=10)
     box.pack(fill="x", pady=(14, 0))
 
@@ -624,7 +626,7 @@ def _add_wmm_download_qr(body, parent_window) -> None:
     left.pack(side="left", fill="x", expand=True)
     ttk.Label(
         left,
-        text="Zeskanuj kod QR telefonem, aby pobrać aktualny WMM.",
+        text=f"Zeskanuj kod QR telefonem, aby pobrać zalecane WMM {WMM_RECOMMENDED_VERSION}.",
         justify="left",
         wraplength=360,
     ).pack(anchor="w")

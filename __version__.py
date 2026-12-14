@@ -1,4 +1,5 @@
-# version: 6.2
+# version: 6.3
+# 6.3: WM 1.1.7 - zalecane WMM i zgodność API pokazane osobno.
 # 6.2: WM 1.1.6 - plan partii i zdjęcie produktu w szczegółach WMM.
 # 6.1: WM 1.1.5 - zdjęcie produktu obok nazwy w edycji zlecenia.
 # 6.0: WM 1.1.4 - kolorowe podsumowanie i odnośniki do konkretnych pozycji.
@@ -46,7 +47,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.1.6"
+__version__ = "1.1.7"
 
 
 def get_version() -> str:
