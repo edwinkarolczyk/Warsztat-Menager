@@ -274,7 +274,9 @@ def test_wm_saves_metadata_while_invalid_plan_is_still_on_screen(case, monkeypat
                         and any(w.tab(tab, "text") == "Dane podstawowe" for tab in w.tabs()))
         tab = root.nametowidget(next(tab for tab in notebook.tabs()
                                      if notebook.tab(tab, "text") == "Dane podstawowe"))
-        quantity, = [w for w in tab.grid_slaves(row=4, column=1) if isinstance(w, ttk.Entry)]
+        plan_tab = root.nametowidget(next(tab for tab in notebook.tabs()
+                                          if notebook.tab(tab, "text") == "Plan i partie"))
+        quantity, = [w for w in plan_tab.grid_slaves(row=0, column=1) if isinstance(w, ttk.Entry)]
         term, = [w for w in tab.grid_slaves(row=5, column=1) if isinstance(w, tk.Entry)]
         note, = [w for w in tab.grid_slaves(row=7, column=1) if isinstance(w, ttk.Entry)]
         quantity.delete(0, "end")
@@ -290,6 +292,10 @@ def test_wm_saves_metadata_while_invalid_plan_is_still_on_screen(case, monkeypat
         assert saved["partie"] == existing["partie"]
         assert quantity.get() == "błędna ilość"
         assert saved["postep_operacji_partii"] == existing["postep_operacji_partii"]
+        plan_button = next(w for w in plan_tab.winfo_children() if isinstance(w, ttk.Button)
+                           and w.cget("text") == "Zapisz plan i partie")
+        assert "CatalogDirty" in plan_button.cget("style")
+        assert "CatalogDirty" not in button.cget("style")
     finally:
         root.destroy()
 
@@ -420,5 +426,70 @@ def test_wm_adds_default_one_from_semiproduct_screen(case, monkeypatch):
         steps = next(w for w in nodes if isinstance(w, ttk.Treeview) and "operacja" in w["columns"])
         cut = next(iid for iid in steps.get_children() if steps.item(iid, "values")[0] == "Cięcie")
         assert str(steps.item(cut, "values")[2]) == "1"
+    finally:
+        root.destroy()
+
+
+def test_editor_defaults_to_current_party_and_uses_same_scope_for_both_tables(case, monkeypatch):
+    import tkinter as tk
+    from tkinter import ttk
+
+    import gui_planowanie  # noqa: F401
+    from gui_planista_panel import PlanistaPanel
+
+    path, _ = case
+    done_first(path)
+    _single(path, 2, "P1", "Cięcie")
+    before = path.read_bytes()
+    monkeypatch.setattr(PlanistaPanel, "_selected", lambda self: ZL._read_json(path))
+    monkeypatch.setattr(PlanistaPanel, "refresh", lambda self: None)
+    monkeypatch.setattr(PlanistaPanel, "_update_clock", lambda self: None)
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(str(exc))
+
+    def widgets(widget):
+        yield widget
+        for child in widget.winfo_children():
+            yield from widgets(child)
+
+    try:
+        panel = PlanistaPanel(root, login="Edwin", rola="brygadzista")
+        panel.pack(fill="both", expand=True)
+        panel.edit_order()
+        root.update()
+        window = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+        nodes = list(widgets(window))
+        notebook = next(w for w in nodes if isinstance(w, ttk.Notebook)
+                        and any(w.tab(tab, "text") == "Półprodukty" for tab in w.tabs()))
+        assert notebook.tab(notebook.select(), "text") == "Półprodukty"
+        chooser = next(w for w in nodes if isinstance(w, ttk.Combobox)
+                       and "Całe zlecenie" in w.cget("values"))
+        assert chooser.current() == 2
+        upper = next(w for w in nodes if isinstance(w, ttk.Treeview) and "nazwa" in w["columns"])
+        assert upper.cget("displaycolumns") == ("nazwa", "do_wyk", "wykonano", "pozostalo")
+        assert upper.column("#3", "id") == "wykonano"
+        assert upper.set("P1", "do_wyk") == "14"
+        assert upper.set("P1", "wykonano") == "0"
+        steps = next(w for w in nodes if isinstance(w, ttk.Treeview) and "operacja" in w["columns"])
+        assert steps.set("0", "wykonano") == "1"
+        chooser.current(0)
+        chooser.event_generate("<<ComboboxSelected>>")
+        root.update()
+        assert upper.set("P1", "do_wyk") == "24"
+        assert upper.set("P1", "wykonano") == "10"
+        assert steps.set("0", "wykonano") == "11"
+        chooser.current(1)
+        chooser.event_generate("<<ComboboxSelected>>")
+        root.update()
+        assert upper.set("P1", "do_wyk") == "10"
+        assert upper.set("P1", "wykonano") == "10"
+        more = next(w for w in nodes if isinstance(w, ttk.Menubutton) and w.cget("text") == "Więcej")
+        menu = root.nametowidget(str(more.cget("menu")))
+        assert menu.entrycget(0, "label") == "Przelicz wg BOM…"
+        assert menu.entrycget(2, "label") == "Usuń zlecenie…"
+        assert path.read_bytes() == before
     finally:
         root.destroy()

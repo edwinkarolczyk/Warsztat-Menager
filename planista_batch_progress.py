@@ -154,9 +154,9 @@ def batch_progress_rows(order, *, parts=None):
     return result
 
 
-def first_incomplete_part(order, *, parts=None):
+def first_incomplete_part(order, *, parts=None, rows=None):
     """Zakres tylko dla odhaczanych operacji, nie dla osobnego odbioru produktu."""
-    rows = batch_progress_rows(order, parts=parts)
+    rows = batch_progress_rows(order, parts=parts) if rows is None else rows
     if not rows:
         return None
     for number, semis in sorted(rows.items()):

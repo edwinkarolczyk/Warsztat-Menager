@@ -241,11 +241,11 @@ def _install_order_editor() -> None:
         parts_tab = ttk.Frame(notebook, padding=16)
         parts_tab.columnconfigure(1, weight=1)
         requirements_tab = ttk.Frame(notebook, padding=16)
-        notebook.add(basic_tab, text="Dane podstawowe")
-        notebook.add(realization_tab, text="Realizacja")
         notebook.add(semis_tab, text="Półprodukty")
-        notebook.add(parts_tab, text="Partie")
-        notebook.add(requirements_tab, text="Zapotrzebowanie")
+        notebook.add(realization_tab, text="Gotowy produkt")
+        notebook.add(basic_tab, text="Dane podstawowe")
+        notebook.add(parts_tab, text="Plan i partie")
+        notebook.add(requirements_tab, text="Materiały")
 
         qty = tk.StringVar()
         term = tk.StringVar()
@@ -262,9 +262,9 @@ def _install_order_editor() -> None:
         summary = ttk.Frame(header)
         summary.pack(fill="x", pady=(10, 0))
         for index, (caption, variable) in enumerate((
-            ("PLAN PRODUKTU", ordered_var),
-            ("WYKONANO", done_total_var),
-            ("POZOSTAŁO", remaining_var),
+            ("PLAN PRODUKTU • SZT.", ordered_var),
+            ("GOTOWE PRODUKTY • SZT.", done_total_var),
+            ("POZOSTAŁO • SZT.", remaining_var),
         )):
             cell = ttk.Frame(summary, padding=(12, 8))
             cell.grid(row=0, column=index, sticky="ew", padx=(0, 8))
@@ -355,16 +355,6 @@ def _install_order_editor() -> None:
         ttk.Label(basic_tab, text="Zlecenie wewnętrzne").grid(row=3, column=0, sticky="w", pady=4)
         ttk.Entry(basic_tab, textvariable=internal).grid(row=3, column=1, sticky="ew", pady=4)
 
-        ttk.Label(basic_tab, text="Ilość").grid(row=4, column=0, sticky="w", pady=4)
-        ttk.Entry(basic_tab, textvariable=qty).grid(row=4, column=1, sticky="ew", pady=4)
-        add_help_button(
-            basic_tab,
-            "Zmiana ilości przelicza pozostałą część zlecenia, BOM i rezerwacje. Już rozliczone wykonanie nie jest cofane.",
-            row=4,
-            column=2,
-            padx=(6, 0),
-        )
-
         ttk.Label(basic_tab, text="Termin").grid(row=5, column=0, sticky="w", pady=4)
         tk.Entry(
             basic_tab,
@@ -380,40 +370,50 @@ def _install_order_editor() -> None:
             command=lambda: GPP._open_date_calendar(dlg, term),
         ).grid(row=5, column=2, sticky="w", padx=(6, 0))
 
-        ttk.Label(basic_tab, text="Rzaz [mm]").grid(row=6, column=0, sticky="w", pady=4)
-        ttk.Entry(basic_tab, textvariable=cut).grid(row=6, column=1, sticky="ew", pady=4)
-        add_help_button(
-            basic_tab,
-            "Rzaz wpływa na zapotrzebowanie materiałowe półproduktów liniowych. Zapis przeliczy plan i rezerwacje.",
-            row=6,
-            column=2,
-            padx=(6, 0),
-        )
-
         ttk.Label(basic_tab, text="Uwagi").grid(row=7, column=0, sticky="w", pady=4)
         ttk.Entry(basic_tab, textvariable=notes).grid(row=7, column=1, sticky="ew", pady=4)
 
         ttk.Label(basic_tab, text="Status").grid(row=8, column=0, sticky="w", pady=4)
         ttk.Label(basic_tab, textvariable=status_var).grid(row=8, column=1, sticky="w", pady=4)
 
-        ttk.Checkbutton(
-            basic_tab,
-            text="Zezwól na nadprodukcję (Magazyn po potwierdzeniu)",
-            variable=allow_overproduction,
-        ).grid(row=9, column=0, columnspan=2, sticky="w", pady=(8, 4))
+        ttk.Label(parts_tab, text="Ilość").grid(row=0, column=0, sticky="w", pady=4)
+        ttk.Entry(parts_tab, textvariable=qty).grid(row=0, column=1, sticky="ew", pady=4)
         add_help_button(
-            basic_tab,
-            "Pozwala zgłosić dodatkowe półprodukty. O ich przekazaniu do Magazynu decydujesz osobno.",
-            row=9,
+            parts_tab,
+            "Zmiana ilości przelicza pozostałą część zlecenia, BOM i rezerwacje. Już rozliczone wykonanie nie jest cofane.",
+            row=0,
             column=2,
             padx=(6, 0),
         )
 
-        part_values, part_count = parts_fields(parts_tab, 0, qty)
+        ttk.Label(parts_tab, text="Rzaz [mm]").grid(row=1, column=0, sticky="w", pady=4)
+        ttk.Entry(parts_tab, textvariable=cut).grid(row=1, column=1, sticky="ew", pady=4)
+        add_help_button(
+            parts_tab,
+            "Rzaz wpływa na zapotrzebowanie materiałowe półproduktów liniowych. Zapis przeliczy plan i rezerwacje.",
+            row=1,
+            column=2,
+            padx=(6, 0),
+        )
+
+        ttk.Checkbutton(
+            parts_tab,
+            text="Zezwól na nadprodukcję (Magazyn po potwierdzeniu)",
+            variable=allow_overproduction,
+        ).grid(row=2, column=0, columnspan=2, sticky="w", pady=(8, 4))
+        add_help_button(
+            parts_tab,
+            "Pozwala zgłosić dodatkowe półprodukty. O ich przekazaniu do Magazynu decydujesz osobno.",
+            row=2,
+            column=2,
+            padx=(6, 0),
+        )
+
+        part_values, part_count = parts_fields(parts_tab, 3, qty)
         part_edit_hint = tk.StringVar()
         ttk.Label(parts_tab, textvariable=part_edit_hint, wraplength=800,
-                  justify="left").grid(row=1, column=0, columnspan=3, sticky="w", pady=6)
-        ttk.Button(basic_tab, text="Otwórz partie produkcyjne →",
+                  justify="left").grid(row=4, column=0, columnspan=3, sticky="w", pady=6)
+        ttk.Button(basic_tab, text="Przejdź do planu i partii →",
                    command=lambda: notebook.select(parts_tab)).grid(
             row=10, column=1, sticky="w", pady=(5, 0),
         )
@@ -503,52 +503,49 @@ def _install_order_editor() -> None:
         compact_style.configure("WMCompact.TButton", font=("Arial", 8), padding=(5, 2))
         compact_style.configure("WMCompact.TEntry", padding=2)
         compact_style.configure("WMCompact.TCombobox", padding=2)
+        compact_style.configure("WM.ProgressAction.TButton", font=("Segoe UI", 10, "bold"),
+                                padding=(14, 6), background="#176440", foreground="#ffffff")
+        compact_style.map(
+            "WM.ProgressAction.TButton",
+            background=[("disabled", "#2a2d33"), ("active", "#20754e")],
+            foreground=[("disabled", "#8a9099"), ("!disabled", "#ffffff")],
+        )
+
+        part_switch = ttk.Frame(semis_tab)
+        part_switch.pack(fill="x", pady=(1, 7))
+        ttk.Label(part_switch, text="Zakres pracy:").pack(side="left", padx=(0, 6))
+        part_mode = ttk.Combobox(part_switch, state="readonly", width=27)
+        part_mode.pack(side="left", padx=(0, 10))
+        part_hint = ttk.Label(part_switch, wraplength=500, justify="left")
+        part_hint.pack(side="left", fill="x", expand=True)
 
         semi_cols = ("nazwa", "potrzeba", "magazyn", "do_wyk", "wykonano", "pozostalo", "id")
-        ttk.Label(
-            semis_tab, text="1. Wybierz półprodukt",
-            font=("Arial", 9, "bold"),
-        ).pack(anchor="w", pady=(0, 2))
-        ttk.Label(
-            semis_tab,
-            text="Wybierz wiersz, aby zobaczyć operację do wykonania. "
-                 "Plan półproduktu możesz zmienić osobno poniżej.",
-            wraplength=880, justify="left",
-        ).pack(anchor="w", pady=(0, 4))
+        semi_title = ttk.Label(semis_tab, text="Półprodukty", font=("Arial", 10, "bold"))
+        semi_title.pack(anchor="w", pady=(0, 3))
+        semi_frame = ttk.Frame(semis_tab)
+        semi_frame.pack(fill="x")
         semi_tree = ttk.Treeview(
-            semis_tab, columns=semi_cols, show="headings", height=5,
-            style="WMCompact.Treeview",
+            semi_frame, columns=semi_cols, displaycolumns=("nazwa", "do_wyk", "wykonano", "pozostalo"),
+            show="headings", height=5, style="WMCompact.Treeview", selectmode="browse",
         )
-        semi_labels = {
-            "nazwa": "Półprodukt",
-            "potrzeba": "Do zlecenia",
-            "magazyn": "Z magazynu",
-            "do_wyk": "Do wykonania",
-            "wykonano": "Wykonano",
-            "pozostalo": "Pozostało",
-            "id": "ID",
-        }
-        semi_widths = {
-            "nazwa": 240,
-            "potrzeba": 100,
-            "magazyn": 100,
-            "do_wyk": 110,
-            "wykonano": 100,
-            "pozostalo": 100,
-            "id": 90,
-        }
-        for col in semi_cols:
-            semi_tree.heading(col, text=semi_labels[col])
-            semi_tree.column(col, width=semi_widths[col], anchor="w")
-        semi_tree.pack(fill="x", expand=False)
-        part_switch = ttk.Frame(semis_tab)
-        ttk.Label(part_switch, text="Plan operacji:").pack(side="left", padx=(0, 6))
-        part_mode = ttk.Combobox(part_switch, state="readonly", width=24)
-        part_mode.pack(side="left")
+        for col, label, width in (
+            ("nazwa", "Półprodukt", 340), ("do_wyk", "Do wykonania", 105),
+            ("wykonano", "Wykonano", 105), ("pozostalo", "Zostało", 105),
+        ):
+            semi_tree.heading(col, text=label)
+            semi_tree.column(col, width=width, minwidth=75, stretch=col == "nazwa",
+                             anchor="w" if col == "nazwa" else "center")
+        semi_scroll = ttk.Scrollbar(semi_frame, orient="vertical", command=semi_tree.yview)
+        semi_tree.configure(yscrollcommand=semi_scroll.set)
+        semi_scroll.pack(side="right", fill="y")
+        semi_tree.pack(side="left", fill="x", expand=True)
         operation_caption = ttk.Label(semis_tab)
         operation_caption.pack(anchor="w", pady=(4, 1))
+        operation_note = ttk.Label(semis_tab, wraplength=820, justify="left")
+        operation_frame = ttk.Frame(semis_tab)
+        operation_frame.pack(fill="x", pady=(0, 3))
         operation_progress_tree = ttk.Treeview(
-            semis_tab, columns=("operacja", "plan", "wykonano", "pozostalo"),
+            operation_frame, columns=("operacja", "plan", "wykonano", "pozostalo"),
             show="headings", height=1, style="WMCompact.Treeview",
         )
         for col, label, width, anchor in (
@@ -559,11 +556,14 @@ def _install_order_editor() -> None:
         ):
             operation_progress_tree.heading(col, text=label)
             operation_progress_tree.column(col, width=width, anchor=anchor)
-        operation_progress_tree.pack(fill="x", pady=(0, 3))
+        operation_scroll = ttk.Scrollbar(operation_frame, orient="vertical", command=operation_progress_tree.yview)
+        operation_progress_tree.configure(yscrollcommand=operation_scroll.set)
+        operation_scroll.pack(side="right", fill="y")
+        operation_progress_tree.pack(side="left", fill="x", expand=True)
         operation_actions = ttk.Frame(semis_tab)
-        operation_actions.pack(anchor="w", pady=(2, 4))
+        operation_actions.pack(fill="x", pady=(2, 4))
         unit_button = ttk.Button(
-            operation_actions, text="Dopisz sztuki…", style="WMCompact.TButton",
+            operation_actions, text="Dopisz sztuki…", style="WM.ProgressAction.TButton",
             command=lambda: open_unit_progress(),
         )
         unit_button.pack(side="left", padx=(0, 6))
@@ -571,19 +571,17 @@ def _install_order_editor() -> None:
             operation_actions, text="Cofnij wykonanie operacji…", style="WMCompact.TButton",
             command=lambda: undo_selected_operation(), state="disabled",
         )
-        undo_button.pack(side="left")
+        undo_button.pack(side="right")
+        ttk.Label(operation_actions, text="lub dwuklik w „Wykonano”").pack(side="left", padx=(0, 12))
         operation_progress_tree.bind("<<TreeviewSelect>>", lambda _event: update_undo_button())
         semi_tree.bind("<Double-1>", lambda event: open_semi_completed_cell(event))
-        selected_semi_var = tk.StringVar(value="Wybierz półprodukt z listy powyżej.")
-        step_var = tk.StringVar(value="")
-
+        scope_cache = {}
         semi_edit = ttk.Frame(semis_tab)
         semi_target = tk.StringVar()
         semi_done = tk.StringVar()
-        operation_name = tk.StringVar()
-        ttk.Label(semi_edit, text="Plan półproduktu:").pack(side="left")
+        ttk.Label(semi_edit, text="Plan półproduktu (całe zlecenie):").pack(side="left")
         ttk.Entry(semi_edit, textvariable=semi_target, width=10).pack(side="left", padx=(6, 14))
-        ttk.Label(semi_edit, text="Ręczne wykonanie:").pack(side="left")
+        ttk.Label(semi_edit, text="Wykonano łącznie:").pack(side="left")
         ttk.Entry(semi_edit, textvariable=semi_done, width=10).pack(side="left", padx=(6, 6))
 
         # Postęp operacji zgłaszany bezpośrednio w tabeli.
@@ -678,6 +676,7 @@ def _install_order_editor() -> None:
             for key, var in fields.items():
                 form_base[key] = var.get()
                 disk_base[key] = order.get(key)
+            refresh_save_states()
 
         def edited(fields):
             return {key: var.get() for key, var in fields.items() if form_base.get(key) != var.get()}
@@ -696,12 +695,10 @@ def _install_order_editor() -> None:
             title_var.set(f"Edycja zlecenia {order.get('id')}")
             visible_parts = saved_parts(order)
             part_caption = f"   |   Partie: {len(visible_parts)}" if visible_parts else ""
-            subtitle_var.set(
-                f"Produkt: {order.get('produkt', '')}   |   Status: {order.get('status', '')}   |   "
-                f"Wersja BOM: {order.get('version') or '—'}{part_caption}"
-            )
-            order_id_label.configure(text=str(order.get("id") or ""))
             refresh_product_photo(order)
+            product_name = str(preview_state["record"].get("nazwa") or order.get("produkt") or "—")
+            subtitle_var.set(f"{product_name}   |   {order.get('status', '')}{part_caption}")
+            order_id_label.configure(text=str(order.get("id") or ""))
             version_label.configure(text=str(order.get("version") or "—"))
             status_var.set(str(order.get("status") or ""))
 
@@ -722,8 +719,9 @@ def _install_order_editor() -> None:
             from planista_batch_progress import protected_part_prefix
             prefix = protected_part_prefix(order)
             part_edit_hint.set(
-                f"Partie 1–{prefix} mają wykonanie lub odhaczenia. Zachowaj ich kolejność i ilości. "
-                "Kolejne partie możesz zmienić, o ile plan rozpoczętych partii pozostanie taki sam."
+                ("Partia 1 jest rozpoczęta. Zachowaj jej ilość. " if prefix == 1 else
+                 f"Partie 1–{prefix} są rozpoczęte. Zachowaj ich kolejność i ilości. ")
+                + "Kolejne partie możesz zmienić, o ile plan rozpoczętych partii pozostanie taki sam."
                 if prefix else "Możesz zmienić podział na partie. To nie zmienia zgłoszonego wykonania."
             )
 
@@ -731,28 +729,33 @@ def _install_order_editor() -> None:
             done_total_var.set(_fmt(done_value))
             remaining_var.set(_fmt(max(0.0, qty_value - done_value)))
             done_input.set(_fmt(done_value))
+            from planista_batch_progress import batch_progress_rows, first_incomplete_part
+            from planista_order_parts import order_parts_for_mobile
+
             parts = visible_parts
             part_list.delete(*part_list.get_children())
             for index, value in enumerate(parts, 1):
                 part_list.insert("", "end", values=(f"Partia {index}/{len(parts)}", value))
+            previous_scope = part_mode.current()
+            detail_parts = order_parts_for_mobile(order)
+            progress = batch_progress_rows(order, parts=detail_parts)
+            first = first_incomplete_part(order, parts=detail_parts, rows=progress)
+            scope_cache.update(parts=detail_parts, progress=progress, first=first, semis=list(semi_rows(order)))
             if parts:
                 realization_parts.grid()
-                part_state_label.configure(text="Plan partii. Wykonanie zgłaszasz łącznie dla zlecenia.")
+                part_state_label.configure(text="Tutaj potwierdzasz gotowe produkty, nie operacje półproduktów.")
                 options = ("Całe zlecenie", *(
                     f"Partia {index}/{len(parts)} · {value} szt."
                     for index, value in enumerate(parts, 1)
                 ))
-                remembered = part_mode.get()
-                part_mode.configure(values=options)
-                part_mode.current(options.index(remembered) if remembered in options else 0)
-                part_switch.pack(before=operation_caption, anchor="w", pady=(4, 0))
+                part_mode.configure(values=options, state="readonly")
+                part_mode.current(previous_scope if 0 <= previous_scope < len(options) else (first or len(parts)))
             else:
                 realization_parts.grid_remove()
                 part_state_label.configure(text=("Partie wymagają korekty." if order.get("partie")
                                                  else "Brak zapisanego podziału na partie."))
-                part_mode.configure(values=("Całe zlecenie",))
+                part_mode.configure(values=("Całe zlecenie",), state="disabled")
                 part_mode.current(0)
-                part_switch.pack_forget()
 
             proposal = proposed_product_completion(order)
             if proposal["available"]:
@@ -764,40 +767,7 @@ def _install_order_editor() -> None:
             else:
                 proposal_var.set(proposal["reason"])
 
-            old_selection = semi_tree.selection()
-            preferred_code = old_selection[0] if old_selection else ""
-            semi_tree.delete(*semi_tree.get_children())
-            visible_semis = list(semi_rows(order))
-            current_codes = {row["kod"] for row in visible_semis}
-            for code in (order.get("postep_operacji_partii") or {}):
-                if code not in current_codes:
-                    visible_semis.append({
-                        "kod": code, "nazwa": f"{code} · zapisany postęp partii",
-                        "potrzeba": 0, "z_magazynu": 0, "do_wykonania": 0,
-                        "wykonano": (order.get("wykonano_polprodukty") or {}).get(code, 0), "pozostalo": 0,
-                    })
-            for row in visible_semis:
-                semi_tree.insert(
-                    "",
-                    "end",
-                    iid=row["kod"],
-                    values=(
-                        row["nazwa"],
-                        _fmt(row["potrzeba"]),
-                        _fmt(row["z_magazynu"]),
-                        _fmt(row["do_wykonania"]),
-                        _fmt(row["wykonano"]),
-                        _fmt(row["pozostalo"]),
-                        row["kod"],
-                    ),
-                )
-            available_codes = semi_tree.get_children()
-            if available_codes:
-                picked = preferred_code if preferred_code in available_codes else available_codes[0]
-                semi_tree.selection_set(picked)
-                semi_tree.focus(picked)
-                semi_tree.see(picked)
-            on_semi_select()
+            refresh_semiproduct_table()
 
             req_text.configure(state="normal")
             req_text.delete("1.0", "end")
@@ -884,7 +854,7 @@ def _install_order_editor() -> None:
                     messagebox.showerror("Rozliczenie materiału", str(exc), parent=dlg)
                     return
                 refresh_main_selection()
-                refresh_editor(reset_inputs=True)
+                refresh_editor(reset_inputs=False)
 
         def save_done():
             nonlocal order
@@ -932,7 +902,7 @@ def _install_order_editor() -> None:
                 messagebox.showerror("Rozliczenie", str(exc), parent=dlg)
                 return
             refresh_main_selection()
-            refresh_editor(reset_inputs=True)
+            refresh_editor(reset_inputs=False)
             offer_optional_settlement()
 
         ttk.Button(realization_tab, text="Potwierdź wykonanie produktu", command=save_done).grid(
@@ -951,7 +921,7 @@ def _install_order_editor() -> None:
                         "Nie ma nowego wykonania do rozliczenia.",
                         parent=dlg,
                     )
-                    refresh_editor(reset_inputs=True)
+                    refresh_editor(reset_inputs=False)
                     return
                 if not messagebox.askyesno(
                     "Rozliczenie materiału",
@@ -965,7 +935,7 @@ def _install_order_editor() -> None:
                 messagebox.showerror("Rozliczenie materiału", str(exc), parent=dlg)
                 return
             refresh_main_selection()
-            refresh_editor(reset_inputs=True)
+            refresh_editor(reset_inputs=False)
 
         ttk.Button(realization_tab, text="Rozlicz materiał", command=settle_material).grid(
             row=5, column=3, sticky="w", padx=(10, 0), pady=(8, 0)
@@ -978,16 +948,74 @@ def _install_order_editor() -> None:
             padx=(4, 0),
         )
 
+        def refresh_semiproduct_table(_event=None):
+            from planista_batch_progress import batch_order_message
+            from planista_operation_undo import is_closed
+
+            parts = scope_cache.get("parts", [])
+            number = part_mode.current()
+            part = parts[number - 1] if 1 <= number <= len(parts) else None
+            first = scope_cache.get("first")
+            block = batch_order_message(first, number)
+            if is_closed(order):
+                heading = "Zlecenie zamknięte · tylko podgląd"
+            elif part is None:
+                heading = "Podsumowanie wszystkich partii" if parts else "Postęp całego zlecenia"
+            elif block:
+                heading = f"Tylko podgląd. Najpierw ukończ partię {first}."
+            elif first is None or number < first:
+                heading = "Operacje tej partii ukończone."
+            else:
+                heading = "Bieżąca partia · możesz dopisywać sztuki."
+            part_hint.configure(text=heading)
+            semi_title.configure(text=f"Półprodukty · partia {number}/{len(parts)}" if part else "Półprodukty · całe zlecenie")
+            old_selection = semi_tree.selection()
+            preferred = old_selection[0] if old_selection else ""
+            for item in semi_tree.get_children():
+                semi_tree.delete(item)
+            rows = {row["kod"]: row for row in scope_cache.get("semis", [])}
+            for code in (order.get("postep_operacji_partii") or {}):
+                rows.setdefault(code, {"kod": code, "nazwa": "Zapisany półprodukt",
+                                       "potrzeba": 0, "z_magazynu": 0, "do_wykonania": 0,
+                                       "wykonano": (order.get("wykonano_polprodukty") or {}).get(code, 0)})
+            steps_by_semi = scope_cache.get("progress", {}).get(number, {})
+            for code, row in rows.items():
+                target, done = row["do_wykonania"], row["wykonano"]
+                need, stock = row["potrzeba"], row["z_magazynu"]
+                if part is not None:
+                    plan_row = part["polprodukty"].get(code, {})
+                    progress = steps_by_semi.get(code, {})
+                    steps = progress.get("operacje", [])
+                    if steps:
+                        target = steps[-1]["do_wykonania"]
+                        done = steps[-1]["wykonano"]
+                    elif progress.get("blokada_operacji"):
+                        target, done = plan_row.get("do_wykonania", 0), None
+                    else:
+                        target, done = plan_row.get("do_wykonania", 0), 0
+                    need, stock = plan_row.get("potrzeba", 0), plan_row.get("z_magazynu", 0)
+                    if not progress and not need and not target:
+                        continue
+                remaining = "—" if done is None else _fmt(max(0, target - done))
+                semi_tree.insert("", "end", iid=code, values=(
+                    f"{row['nazwa']} [{code}]", _fmt(need), _fmt(stock),
+                    _fmt(target), "—" if done is None else _fmt(done), remaining, code,
+                ))
+            available_codes = semi_tree.get_children()
+            if available_codes:
+                picked = preferred if preferred in available_codes else available_codes[0]
+                semi_tree.selection_set(picked)
+                semi_tree.focus(picked)
+                semi_tree.see(picked)
+            on_semi_select()
+
         def refresh_operation_rows(code):
             index = part_mode.current() - 1
             parts = saved_parts(order)
             by_part = 0 <= index < len(parts)
-            operation_caption.configure(text=(
-                f"Operacje: Partia {index + 1}/{len(parts)} · dwuklik w „Wykonano” dopisuje sztuki."
-                if by_part else
-                "Postęp łączny. Postęp partii koryguj w tej partii; tu możesz cofnąć wpis bez przypisania." if parts else
-                "Operacje technologiczne (całe zlecenie) — dwuklik w kolumnie „Wykonano”."
-            ))
+            chosen = semi_tree.item(code, "values")[0] if code and semi_tree.exists(code) else ""
+            operation_caption.configure(text=f"Operacje: {chosen}" if chosen else "Wybierz półprodukt")
+            operation_note.pack_forget()
             operation_progress_tree.delete(*operation_progress_tree.get_children())
             undo_button.configure(state="disabled")
             if not code:
@@ -998,21 +1026,20 @@ def _install_order_editor() -> None:
 
             target = targets.get(code) or {}
             operations = operation_steps(order, code, target, allow_manual=bool(target) and not parts)
-            operation_progress_tree.configure(height=max(1, len(operations)))
+            operation_progress_tree.configure(height=max(1, min(5, len(operations))))
             progress = (order.get("postep_operacji_polproduktow") or {}).get(code) or {}
             legacy_done = float((order.get("wykonano_polprodukty") or {}).get(code, 0) or 0)
             row = next((item for item in semi_rows(order) if item["kod"] == code), None)
             planned = float((row or {}).get("do_wykonania", 0) or 0)
             if by_part:
-                from planista_batch_progress import batch_progress_rows
-
-                data = batch_progress_rows(order)[index + 1].get(code, {})
+                data = scope_cache.get("progress", {}).get(index + 1, {}).get(code, {})
                 problem = data.get("blokada_operacji")
                 if problem:
-                    operation_caption.configure(text=f"Partia {index + 1}/{len(parts)}: {problem}")
+                    operation_note.configure(text=problem)
+                    operation_note.pack(before=operation_frame, anchor="w", pady=(0, 3))
                 from planista_operation_undo import recorded_batch_operations
                 rows = data.get("operacje") or recorded_batch_operations(order, code, index + 1)
-                operation_progress_tree.configure(height=max(1, len(rows)))
+                operation_progress_tree.configure(height=max(1, min(5, len(rows))))
                 for row_i, operation in enumerate(rows):
                     done_value = operation["wykonano"]
                     goal = operation["do_wykonania"]
@@ -1082,7 +1109,10 @@ def _install_order_editor() -> None:
             refresh_editor(reset_inputs=False)
 
         def open_semi_completed_cell(event):
-            if semi_tree.identify_region(event.x, event.y) != "cell" or semi_tree.identify_column(event.x) != "#5":
+            if semi_tree.identify_region(event.x, event.y) != "cell":
+                return None
+            column = semi_tree.identify_column(event.x)
+            if not column or semi_tree.column(column, "id") != "wykonano":
                 return None
             code = semi_tree.identify_row(event.y)
             if not code:
@@ -1278,7 +1308,7 @@ def _install_order_editor() -> None:
                     return "break"
                 cancel_report()
                 refresh_main_selection()
-                refresh_editor(reset_inputs=True)
+                refresh_editor(reset_inputs=False)
                 return "break"
 
             ttk.Button(actions, text="Anuluj", command=cancel_report).pack(side="right")
@@ -1308,13 +1338,7 @@ def _install_order_editor() -> None:
             if row:
                 semi_target.set(_fmt(row["potrzeba"]))
                 semi_done.set(_fmt(row["wykonano"]))
-            import planista_semi_progress_runtime as PS
-            targets = PS._full_semi_targets(order)
-            operations = [
-                str(x) for x in (targets.get(code) or {}).get("czynnosci") or []
-            ]
             refresh_operation_rows(code)
-            operation_name.set(operations[0] if operations else "")
             update_semi_controls()
 
         def save_semi_target():
@@ -1340,7 +1364,7 @@ def _install_order_editor() -> None:
                 messagebox.showerror("Półprodukty", str(exc), parent=dlg)
                 return
             refresh_main_selection()
-            refresh_editor(reset_inputs=True)
+            refresh_editor(reset_inputs=False)
 
         def save_semi_done():
             nonlocal order
@@ -1379,7 +1403,7 @@ def _install_order_editor() -> None:
                 messagebox.showerror("Postęp półproduktów", str(exc), parent=dlg)
                 return
             refresh_main_selection()
-            refresh_editor(reset_inputs=True)
+            refresh_editor(reset_inputs=False)
 
         def transfer_pending_semi():
             nonlocal order
@@ -1407,10 +1431,10 @@ def _install_order_editor() -> None:
                 messagebox.showerror("Przekazanie nadwyżki", str(exc), parent=dlg)
                 return
             refresh_main_selection()
-            refresh_editor(reset_inputs=True)
+            refresh_editor(reset_inputs=False)
 
         semi_tree.bind("<<TreeviewSelect>>", on_semi_select)
-        part_mode.bind("<<ComboboxSelected>>", on_semi_select)
+        part_mode.bind("<<ComboboxSelected>>", refresh_semiproduct_table)
         ttk.Button(semi_edit, text="Zapisz plan", command=save_semi_target).pack(side="left", padx=(6, 4))
         add_help_button(
             semi_edit,
@@ -1442,34 +1466,24 @@ def _install_order_editor() -> None:
                 str(value) for value in (targets.get(code) or {}).get("czynnosci") or []
             ]
             pending = PS.pending_semi_surplus(order, code) if code else 0
-            if code:
-                row = next((item for item in semi_rows(order) if item["kod"] == code), None)
-                if row:
-                    selected_semi_var.set(
-                        f"{row['nazwa']} [{code}]  •  "
-                        f"{_fmt(row['wykonano'])} / {_fmt(row['do_wykonania'])} szt."
-                    )
-                step_var.set(
-                    "Dwuklik w kolumnie „Wykonano” pozwala wpisać łączną ilość dla operacji."
-                    if operations else "Brak zdefiniowanych operacji technologicznych."
-                )
-            else:
-                selected_semi_var.set("Wybierz półprodukt z listy powyżej.")
-                step_var.set("")
+            from planista_batch_progress import batch_order_message
+            from planista_operation_undo import is_closed
 
+            number = part_mode.current()
+            blocked = batch_order_message(scope_cache.get("first"), number)
+            unit_button.configure(state="normal" if code and not blocked and not is_closed(order) else "disabled")
             if pending > 1e-9:
                 surplus_button.pack(side="left", padx=(6, 4))
             else:
                 surplus_button.pack_forget()
-            if advanced_open.get() or (bool(code) and not operations):
-                semi_edit.pack(fill="x", pady=(8, 0), before=advanced_toggle)
+            manual_save_button.configure(state="disabled" if operations or saved_parts(order) else "normal")
+            if advanced_open.get():
+                semi_edit.pack(fill="x", pady=(6, 0), after=advanced_toggle)
             else:
                 semi_edit.pack_forget()
             advanced_toggle.configure(
                 text=(
-                    "Ukryj korektę planu i zapis ręczny ▴"
-                    if advanced_open.get()
-                    else "Korekta planu / zapis ręczny ▾"
+                    "Ukryj korekty ▴" if advanced_open.get() else "Korekty półproduktu ▾"
                 )
             )
 
@@ -1479,25 +1493,11 @@ def _install_order_editor() -> None:
 
         advanced_toggle.configure(command=toggle_advanced)
 
-        ttk.Separator(semis_tab).pack(fill="x", pady=(5, 3))
-        ttk.Label(
-            semis_tab, text="3. Gotowy produkt",
-            font=("Arial", 9, "bold"),
-        ).pack(anchor="w")
-        ttk.Label(
-            semis_tab, textvariable=proposal_var,
-            wraplength=880, justify="left",
-        ).pack(anchor="w", pady=(4, 6))
-        ttk.Button(
-            semis_tab, text="Przejdź do potwierdzenia produktu →",
-            command=lambda: notebook.select(realization_tab),
-        ).pack(anchor="w")
-        ttk.Label(
-            semis_tab,
-            text="WM wylicza kompletne zestawy, ale wykonanie produktu "
-                 "potwierdzasz osobno w zakładce Realizacja.",
-            wraplength=880, justify="left",
-        ).pack(anchor="w", pady=(2, 0))
+        production_link = ttk.Frame(semis_tab)
+        production_link.pack(fill="x", pady=(7, 0))
+        ttk.Label(production_link, textvariable=proposal_var).pack(side="left")
+        ttk.Button(production_link, text="Gotowy produkt →",
+                   command=lambda: notebook.select(realization_tab)).pack(side="right")
 
         # Nadaj mniejsze fonty i odstępy wszystkim kontrolkom ttk tej zakładki.
         def apply_compact_style(widget):
@@ -1505,7 +1505,7 @@ def _install_order_editor() -> None:
                 widget.configure(style="WMCompact.Treeview")
             elif isinstance(widget, ttk.Label):
                 widget.configure(style="WMCompact.TLabel")
-            elif isinstance(widget, ttk.Button):
+            elif isinstance(widget, ttk.Button) and widget is not unit_button:
                 widget.configure(style="WMCompact.TButton")
             elif isinstance(widget, ttk.Entry):
                 widget.configure(style="WMCompact.TEntry")
@@ -1557,7 +1557,7 @@ def _install_order_editor() -> None:
                 messagebox.showerror("Przelicz według BOM", str(exc), parent=dlg)
                 return
             refresh_main_selection()
-            refresh_editor(reset_inputs=True)
+            refresh_editor(reset_inputs=False)
 
         def print_current():
             try:
@@ -1579,26 +1579,57 @@ def _install_order_editor() -> None:
                 self.tree.focus(oid)
             self.print_work_order()
 
-        ttk.Button(footer, text="Usuń zlecenie", command=delete_order).pack(side="left")
-        add_help_button(
-            footer,
-            "Usuwa zlecenie po potwierdzeniu. WM zwalnia jego rezerwacje i usuwa powiązane dyspozycje.",
-            command_only=False,
-        ).pack(side="left", padx=(4, 0))
-        ttk.Button(footer, text="Zamknij", command=dlg.destroy).pack(side="right")
-        ttk.Button(footer, text="Drukuj", command=print_current).pack(side="right", padx=(0, 6))
-        ttk.Button(footer, text="Przelicz wg BOM", command=replan_current_bom).pack(side="right", padx=(0, 6))
-        ttk.Button(footer, text="Zapisz dane zlecenia", command=save_basic).pack(side="right", padx=(0, 6))
-        ttk.Button(basic_tab, text="Zapisz plan i partie", command=save_plan).grid(
-            row=11, column=1, sticky="w", pady=(8, 0),
-        )
-        ttk.Label(basic_tab, text="Dane zlecenia: termin, numer i uwagi. Plan: ilość, rzaz, partie i nadprodukcja.",
-                  wraplength=650).grid(row=12, column=0, columnspan=3, sticky="w", pady=(6, 0))
-        ttk.Button(parts_tab, text="Zapisz plan i partie", command=save_plan).grid(
-            row=4, column=0, columnspan=3, sticky="w", pady=(8, 0),
-        )
+        def close_editor():
+            if (edited(meta_fields) or edited(plan_fields)) and not messagebox.askyesno(
+                "Niezapisane zmiany",
+                "Odrzucić niezapisane zmiany danych lub planu zlecenia?",
+                default=messagebox.NO, parent=dlg,
+            ):
+                return
+            dlg.destroy()
 
+        more = ttk.Menubutton(footer, text="Więcej")
+        more_menu = tk.Menu(more, tearoff=False)
+        more_menu.add_command(label="Przelicz wg BOM…", command=replan_current_bom)
+        more_menu.add_separator()
+        more_menu.add_command(label="Usuń zlecenie…", command=delete_order)
+        more.configure(menu=more_menu)
+        more.pack(side="left")
+        ttk.Button(footer, text="Zamknij", command=close_editor).pack(side="right")
+        ttk.Button(footer, text="Drukuj", command=print_current).pack(side="right", padx=(0, 6))
+        dlg.protocol("WM_DELETE_WINDOW", close_editor)
+        data_save_button = ttk.Button(basic_tab, text="Zapisz dane zlecenia", command=save_basic)
+        data_save_button.grid(row=11, column=1, sticky="w", pady=(8, 0))
+        plan_save_button = ttk.Button(parts_tab, text="Zapisz plan i partie", command=save_plan)
+        plan_save_button.grid(row=5, column=0, columnspan=3, sticky="w", pady=(8, 0))
+
+        from planista_catalog_draft import DIRTY_STYLE, configure_dirty_style
+        dirty_style = ttk.Style(dlg)
+
+        def refresh_save_states(*_args):
+            configure_dirty_style(dirty_style)
+            data_save_button.configure(style=DIRTY_STYLE if edited(meta_fields) else "")
+            plan_save_button.configure(style=DIRTY_STYLE if edited(plan_fields) else "")
+
+        # Zakładki trzymają własne szkice; zapis tylko jednej strony nie gasi drugiego przycisku.
         refresh_editor(reset_inputs=True)
+        if dlg.winfo_exists():
+            if not scope_cache.get("semis") and not order.get("postep_operacji_partii"):
+                notebook.select(basic_tab)
+            traces = [(var, var.trace_add("write", refresh_save_states))
+                      for var in (*meta_fields.values(), *plan_fields.values())]
+
+            def cleanup_save_traces(event):
+                if event.widget is dlg:
+                    for var, key in traces:
+                        try:
+                            var.trace_remove("write", key)
+                        except tk.TclError:
+                            pass
+
+            dlg.bind("<Destroy>", cleanup_save_traces, add="+")
+            refresh_save_states()
+
 
     def build_orders(self, parent):
         old_build(self, parent)

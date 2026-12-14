@@ -1,3 +1,4 @@
+# 7.5: WM 1.8.0 - czytelniejsza edycja zlecenia i osobny widok każdej partii.
 # 7.4: WM 1.7.0 - jednostkowy zapis sztuk w operacjach półproduktów.
 # 7.3: WM 1.6.0 - oddzielny zapis danych i bezpieczna edycja dalszych partii.
 # 7.2: WM 1.5.0 - kolejność partii w WMM i korekta operacji w WM.
@@ -58,7 +59,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.7.0"
+__version__ = "1.8.0"
 
 
 def get_version() -> str:

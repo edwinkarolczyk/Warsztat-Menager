@@ -6,6 +6,19 @@ DIRTY_YELLOW = "#ffeb00"
 DIRTY_FOREGROUND = "#111111"
 
 
+def configure_dirty_style(style):
+    if style.lookup(DIRTY_STYLE, "background") == DIRTY_YELLOW:
+        return
+    style.configure(
+        DIRTY_STYLE, background=DIRTY_YELLOW, foreground=DIRTY_FOREGROUND,
+        bordercolor="#8c6900", focuscolor=DIRTY_FOREGROUND,
+    )
+    style.map(
+        DIRTY_STYLE, background=[("pressed", "#e7c600"), ("active", "#fff350")],
+        foreground=[("!disabled", DIRTY_FOREGROUND)],
+    )
+
+
 class CatalogDraft:
     """Porównuje aktualny formularz z ostatnim wczytanym lub pustym stanem."""
 
@@ -46,17 +59,7 @@ class CatalogDraft:
 
     def refresh(self, *_args):
         if self.pending:
-            if self.style.lookup(DIRTY_STYLE, "background") != DIRTY_YELLOW:
-                self.style.configure(
-                    DIRTY_STYLE,
-                    background=DIRTY_YELLOW, foreground=DIRTY_FOREGROUND,
-                    bordercolor="#8c6900", focuscolor=DIRTY_FOREGROUND,
-                )
-                self.style.map(
-                    DIRTY_STYLE,
-                    background=[("pressed", "#e7c600"), ("active", "#fff350")],
-                    foreground=[("!disabled", DIRTY_FOREGROUND)],
-                )
+            configure_dirty_style(self.style)
             self.button.configure(style=DIRTY_STYLE, text=f"{self.caption} • niezapisane zmiany")
         else:
             self.button.configure(style=self.normal_style, text=self.caption)
