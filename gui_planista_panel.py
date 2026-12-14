@@ -552,10 +552,22 @@ class PlanistaPanel(ttk.Frame):
         if label in self._CATALOG_TABS:
             self._load_catalog(label)
 
+    def confirm_leave_catalog(self):
+        for host in self._catalog_hosts.values():
+            for child in host.winfo_children():
+                confirm = getattr(child, "confirm_leave_catalog", None)
+                if callable(confirm) and not confirm():
+                    self.nb.select(host)
+                    return False
+        return True
+
     def _load_catalog(self, label):
         """Ładuje świeżą kartotekę z aktywnego WM data root przy każdym wejściu w zakładkę."""
         host = self._catalog_hosts[label]
         for child in host.winfo_children():
+            pending = getattr(child, "has_pending_catalog_photo", None)
+            if callable(pending) and pending():
+                return
             child.destroy()
         try:
             import gui_magazyn_bom as GMB

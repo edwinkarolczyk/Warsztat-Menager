@@ -661,8 +661,13 @@ def open_dyspozycje_creator(
     scope_frame = ttk.Frame(frame)
     scope_frame.grid(row=1, column=2, sticky="w", padx=(10, 0))
     ttk.Label(scope_frame, text="Dotyczy:").pack(side="left")
-    var_general_scope = tk.StringVar(value=str((ctx.get("meta") or {}).get("zakres_ogolny") or GENERAL_SCOPES[0]))
-    cb_general_scope = ttk.Combobox(scope_frame, textvariable=var_general_scope, values=GENERAL_SCOPES, state="readonly", width=28)
+    saved_scope = str((ctx.get("meta") or {}).get("zakres_ogolny") or "")
+    offered_scopes = tuple(scope for scope in GENERAL_SCOPES if scope not in {"Maszyna", "Narzędzie"})
+    # Starsze polecenie można edytować z dotychczasowym powiązaniem.
+    if edit_mode and saved_scope in {"Maszyna", "Narzędzie"}:
+        offered_scopes += (saved_scope,)
+    var_general_scope = tk.StringVar(value=saved_scope if saved_scope in offered_scopes else offered_scopes[0])
+    cb_general_scope = ttk.Combobox(scope_frame, textvariable=var_general_scope, values=offered_scopes, state="readonly", width=28)
     cb_general_scope.pack(side="left", padx=5)
     scope_frame.grid_remove()
     general_contexts = {}

@@ -39,6 +39,15 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
             )
         else:
             model.add_or_update_produkt({"symbol": identity, "nazwa": "Wózek", "BOM": [], "version": "2.0"})
+        other = "POL-002" if semi else "PR-002"
+        if semi:
+            model.add_or_update_polprodukt(
+                {"kod": other, "nazwa": "Inna karta", "surowiec": {
+                    "kod": "SUR-001", "jednostka": "mm", "ilosc_na_szt": 20,
+                }}
+            )
+        else:
+            model.add_or_update_produkt({"symbol": other, "nazwa": "Inna karta", "BOM": []})
         folder = "polprodukty" if semi else "produkty"
         record_path = data / folder / f"{identity}.json"
         read_record = lambda: json.loads(record_path.read_text(encoding="utf-8"))
@@ -65,8 +74,18 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
                     if isinstance(w, ttk.Button) and w.cget("text") == ("Zapisz" if semi else "Zapisz produkt"))
         new = next(w for w in bar.winfo_children() if isinstance(w, ttk.Button) and w.cget("text") == "Nowy")
 
-        def select():
-            row, = tree.get_children()
+        answers = []
+        prompts = []
+
+        def confirm(*args, **kwargs):
+            prompts.append((args, kwargs))
+            return answers.pop(0)
+
+        monkeypatch.setattr(media_ui.messagebox, "askyesno", confirm)
+
+        def select(card=identity):
+            column = -1 if semi else 0
+            row = next(row for row in tree.get_children() if tree.item(row, "values")[column] == card)
             tree.selection_set(row)
             root.update()
 
@@ -78,6 +97,24 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
         select()
         photo.choose.invoke()
         assert photo.status.cget("text") == "Nowe zdjęcie · zapisz kartę"
+        assert "zmiana zdjęcia" in save.cget("text")
+        answers.append(False)
+        select(other)
+        assert photo.identity == identity and photo.pending
+        assert prompts[-1][1]["default"] == "no"
+
+        # Zmiana zakładki nie tworzy od nowa formularza ze szkicem.
+        planista.nb.select(planista.orders_tab)
+        root.update()
+        planista.nb.select(host)
+        root.update()
+        assert host.winfo_children() == [editor]
+        assert photo.pending
+
+        # Wspólny hook nawigacji pozwala wrócić i zapisać kartę.
+        answers.append(False)
+        assert not planista.confirm_leave_catalog()
+        assert photo.pending and not answers
         assert not read_record().get("zdjecie")
         assert list(data.glob("*_media/**/*.*")) == []
         photo.preview.invoke()
@@ -85,6 +122,7 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
         viewer.destroy()
         save.invoke()
         assert not errors
+        assert "zmiana zdjęcia" not in save.cget("text")
 
         first = read_record()
         original = data / first["zdjecie"]
@@ -102,6 +140,10 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
         photo.undo.invoke()
         assert photo.source is None and not photo.removed
         photo.choose.invoke()
+        answers.append(False)
+        new.invoke()
+        assert photo.pending
+        answers.append(True)
         new.invoke()
         assert photo.source is None
         assert read_record()["zdjecie"] == first["zdjecie"]
@@ -115,6 +157,7 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
             broken.setattr(catalog, "_save_catalog_record", fail_write)
             save.invoke()
         assert "zapis zablokowany" in errors.pop()
+        assert "zmiana zdjęcia" in save.cget("text")
         assert read_record()["zdjecie"] == first["zdjecie"]
         assert len(list(data.glob("*_media/**/*.*"))) == 2
         save.invoke()  # ponowienie pozostaje możliwe

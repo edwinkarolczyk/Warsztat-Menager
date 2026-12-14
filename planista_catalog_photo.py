@@ -1,7 +1,7 @@
 """Wspólny panel zdjęcia dla karty produktu i półproduktu."""
 from pathlib import Path
 import tkinter as tk
-from tkinter import filedialog, ttk
+from tkinter import filedialog, messagebox, ttk
 
 from PIL import ImageTk
 
@@ -18,10 +18,12 @@ _KEYS = ("zdjecie", "zdjecie_miniatura")
 
 
 class CatalogPhoto(ttk.Frame):
-    def __init__(self, parent, data_dir, *, semi=False):
+    def __init__(self, parent, data_dir, *, save_button, semi=False):
         super().__init__(parent)
         self.data_dir = data_dir
         self.semi = semi
+        self.save_button = save_button
+        self.save_caption = str(save_button.cget("text"))
         self.preview = ttk.Button(self, text="Podgląd", command=self.open_preview)
         self.preview.pack(side="left", padx=(0, 6))
         self.choose = ttk.Button(self, command=self.choose_file)
@@ -34,7 +36,21 @@ class CatalogPhoto(ttk.Frame):
         self.status.pack(side="left", fill="x", expand=True)
         self.load_record({})
 
-    def load_record(self, record):
+    @property
+    def pending(self):
+        return self.source is not None or self.removed
+
+    def confirm_discard(self):
+        return not self.pending or messagebox.askyesno(
+            "Niezapisane zdjęcie",
+            "Zmiana zdjęcia nie jest zapisana. Odrzucić ją?\n"
+            "Wybierz Nie, żeby wrócić i zapisać kartę.",
+            default=messagebox.NO,
+            parent=self,
+        )
+
+    def load_record(self, record, identity=""):
+        self.identity = identity
         self.saved = {key: str(record.get(key) or "") for key in _KEYS}
         self.reset()
 
@@ -83,7 +99,10 @@ class CatalogPhoto(ttk.Frame):
         self.preview.configure(image=self.picture or "", state="normal" if self.picture else "disabled")
         self.choose.configure(text="Zmień zdjęcie…" if attached else "Dodaj zdjęcie…")
         self.detach.configure(state="normal" if attached else "disabled")
-        self.undo.configure(state="normal" if self.source is not None or self.removed else "disabled")
+        self.undo.configure(state="normal" if self.pending else "disabled")
+        self.save_button.configure(
+            text=f"{self.save_caption} • zmiana zdjęcia" if self.pending else self.save_caption,
+        )
         if self.removed:
             status = "Odpięcie po zapisaniu karty"
         elif self.source is not None:

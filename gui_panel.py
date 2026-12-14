@@ -1137,15 +1137,22 @@ def uruchom_panel(root, login, rola):
 
     # nawigacja
     def wyczysc_content():
+        for child in content.winfo_children():
+            confirm = getattr(child, "confirm_leave_catalog", None)
+            if callable(confirm) and not confirm():
+                return False
         clear_frame(content)
+        return True
 
     def otworz_panel(funkcja, nazwa, *, object_id: str = ""):
+        if not wyczysc_content():
+            return None
         flow = None
         panel_result = None
         if funkcja is panel_narzedzia:
             flow = PerfFlow("TOOLS_OPEN")
             flow.mark("clicked")
-        wyczysc_content(); log_akcja(f"Kliknięto: {nazwa}")
+        log_akcja(f"Kliknięto: {nazwa}")
         current_action_var.set(f"Aktualnie: {nazwa}")
         try:
             if flow:
