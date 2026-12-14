@@ -14,7 +14,7 @@ def case(tmp_path, monkeypatch):
     path = tmp_path / "0042.json"
     monkeypatch.setattr(ZL, "_order_path", lambda _id: path)
     monkeypatch.setattr(bom, "compute_bom_for_prd", lambda *a, **k: {})
-    order = {"id": "0042", "ilosc": 24, "pozostalo": 24, "partie": [10, 14], "status": "nowe",
+    order = {"id": "0042", "produkt": "TEST", "ilosc": 24, "pozostalo": 24, "partie": [10, 14], "status": "nowe",
              "plan_polprodukty": {
                  "P1": {"potrzeba": 24, "do_wykonania": 24, "czynnosci": ["Cięcie", "Wiercenie", "Spawanie"]},
                  "P2": {"potrzeba": 24, "do_wykonania": 24, "czynnosci": ["Cięcie"]},
@@ -170,5 +170,125 @@ def test_wm_button_corrects_checked_row_only_after_confirmation(case, monkeypatc
         result = ZL._read_json(path)
         assert result["postep_operacji_partii"]["P1"]["checks"] == {"1": ["Cięcie"], "2": ["Cięcie"]}
         assert "Spawanie" in prompts[-1][1]
+    finally:
+        root.destroy()
+
+
+def test_safe_suffix_can_be_resized_without_touching_started_prefix(case, monkeypatch):
+    import zlecenia_progress as ZP
+
+    path, _ = case
+    existing = done_first(path)
+    monkeypatch.setattr(ZL, "_sync_execution_disposition", lambda *a, **k: None)
+    monkeypatch.setattr(ZP, "_sync_material_dispositions", lambda *a, **k: None)
+    shuffled = ZP.update_zlecenie("0042", partie=[10, 7, 7], kto="Edwin")
+    assert shuffled["partie"] == [10, 7, 7]
+    assert shuffled["postep_operacji_partii"]["P1"]["plan"][1] == [10, 7, 7]
+    assert shuffled["postep_operacji_partii"]["P1"]["checks"] == existing["postep_operacji_partii"]["P1"]["checks"]
+    assert shuffled["wykonano_polprodukty"] == existing["wykonano_polprodukty"]
+    with pytest.raises(ValueError, match="rozpoczętych partii"):
+        ZP.update_zlecenie("0042", partie=[11, 6, 7])
+    assert ZL._read_json(path) == shuffled
+
+    monkeypatch.setattr(ZL, "_release_reservations", lambda *a, **k: None)
+    monkeypatch.setattr(ZL, "_reserve_semis", lambda *a, **k: {})
+    monkeypatch.setattr(ZL, "reserve_materials", lambda *a, **k: ({}, {}))
+    monkeypatch.setattr(ZL, "check_materials", lambda *a, **k: {})
+    monkeypatch.setattr(ZL, "build_production_plan", lambda _, count, **kw: ({
+        code: {**part, "potrzeba": count, "do_wykonania": count}
+        for code, part in existing["plan_polprodukty"].items()
+    }, {}))
+    # Symulujemy oryginalny BOM rozszerzany o liczbę wyrobów, a nie stary plan reszty.
+    monkeypatch.setattr(bom, "compute_bom_for_prd", lambda _, count, **kw: {
+        code: {"ilosc": count, "czynnosci": part["czynnosci"]}
+        for code, part in existing["plan_polprodukty"].items()
+    })
+    ZP.report_wykonano("0042", 10, kto="Edwin")
+    saved = ZP.update_zlecenie("0042", ilosc=30, partie=[10, 10, 10], kto="Edwin")
+    assert saved["ilosc"] == 30
+    assert saved["wykonano"] == 10
+    assert saved["pozostalo"] == 20
+    assert saved["postep_operacji_partii"]["P1"]["plan"][1] == [10, 10, 10]
+    assert first_incomplete_part(saved) == 2
+    tick(path, 2, "P1", "Cięcie")
+
+
+def test_metadata_does_not_validate_or_replan_damaged_part_layout(case, monkeypatch):
+    import zlecenia_progress as ZP
+
+    path, _ = case
+    order = done_first(path)
+    order["partie"] = [10, 13]  # Stary błąd zapisanego podziału nie blokuje notatki.
+    order["nadprodukcja_polproduktow_zaksiegowana"] = {"P1": 2}
+    ZL._write_json(path, order)
+    monkeypatch.setattr(ZL, "_sync_execution_disposition", lambda *a, **k: None)
+    monkeypatch.setattr(ZP, "_sync_material_dispositions", lambda *a, **k: None)
+    monkeypatch.setattr(ZP, "_replan_remaining", lambda *a, **k: pytest.fail("Nie przeliczaj planu"))
+    saved = ZP.update_zlecenie("0042", termin="2027-01-03", zlec_wew="D-17", uwagi="Kontrola",
+                              allow_overproduction=False, expected_fields={"uwagi": None})
+    assert saved["partie"] == [10, 13]
+    assert saved["uwagi"] == "Kontrola"
+    assert saved["termin"] == "2027-01-03"
+    assert saved["postep_operacji_partii"] == order["postep_operacji_partii"]
+    with pytest.raises(ValueError, match="Inny użytkownik"):
+        ZP.update_zlecenie("0042", uwagi="Stara notatka", expected_fields={"uwagi": None})
+    assert ZL._read_json(path)["uwagi"] == "Kontrola"
+
+
+def test_wm_saves_metadata_while_invalid_plan_is_still_on_screen(case, monkeypatch):
+    import tkinter as tk
+    from tkinter import ttk
+
+    import gui_planowanie  # noqa: F401
+    from gui_planista_panel import PlanistaPanel
+    import planista_editor_runtime as editor
+    import zlecenia_progress as ZP
+
+    path, _ = case
+    existing = done_first(path)
+    monkeypatch.setattr(PlanistaPanel, "_selected", lambda self: ZL._read_json(path))
+    monkeypatch.setattr(PlanistaPanel, "refresh", lambda self: None)
+    monkeypatch.setattr(PlanistaPanel, "_update_clock", lambda self: None)
+    monkeypatch.setattr(ZL, "_sync_execution_disposition", lambda *a, **k: None)
+    monkeypatch.setattr(ZP, "_sync_material_dispositions", lambda *a, **k: None)
+    monkeypatch.setattr(editor.messagebox, "showerror", lambda *a, **k: pytest.fail(str(a)))
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(str(exc))
+
+    def widgets(widget):
+        yield widget
+        for child in widget.winfo_children():
+            yield from widgets(child)
+
+    try:
+        panel = PlanistaPanel(root, login="Edwin", rola="brygadzista")
+        panel.pack(fill="both", expand=True)
+        panel.edit_order()
+        root.update()
+        window = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+        nodes = list(widgets(window))
+        notebook = next(w for w in nodes if isinstance(w, ttk.Notebook)
+                        and any(w.tab(tab, "text") == "Dane podstawowe" for tab in w.tabs()))
+        tab = root.nametowidget(next(tab for tab in notebook.tabs()
+                                     if notebook.tab(tab, "text") == "Dane podstawowe"))
+        quantity, = [w for w in tab.grid_slaves(row=4, column=1) if isinstance(w, ttk.Entry)]
+        term, = [w for w in tab.grid_slaves(row=5, column=1) if isinstance(w, tk.Entry)]
+        note, = [w for w in tab.grid_slaves(row=7, column=1) if isinstance(w, ttk.Entry)]
+        quantity.delete(0, "end")
+        quantity.insert(0, "błędna ilość")
+        term.delete(0, "end")
+        term.insert(0, "15-01-2027")
+        note.insert(0, "Zmieniony termin")
+        button = next(w for w in nodes if isinstance(w, ttk.Button) and w.cget("text") == "Zapisz dane zlecenia")
+        button.invoke()
+        saved = ZL._read_json(path)
+        assert saved["uwagi"] == "Zmieniony termin"
+        assert saved["termin"] == "2027-01-15"
+        assert saved["partie"] == existing["partie"]
+        assert quantity.get() == "błędna ilość"
+        assert saved["postep_operacji_partii"] == existing["postep_operacji_partii"]
     finally:
         root.destroy()

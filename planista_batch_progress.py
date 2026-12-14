@@ -161,3 +161,61 @@ def guard_replan_result(previous_plan, order):
             problem = "Zmieniono surowiec lub wymiar pozycji już rozliczanej partiami."
         if problem:
             raise ValueError(f"{code}: {problem} Przeliczenia nie zapisano.")
+
+
+def protected_part_prefix(order):
+    """Numery partii wykorzystanych w produkcji lub z choć jednym odhaczeniem."""
+    from planista_order_parts import saved_parts
+
+    records = order.get("postep_operacji_partii") or {}
+    if not records:
+        # Starszy łączny zapis produktu nie wskazuje fizycznej partii.
+        return 0
+    sizes = saved_parts(order)
+    used = max(_f(order.get("wykonano")), _f(order.get("materialy_rozliczono_do")))
+    locked = 0
+    for number, size in enumerate(sizes, 1):
+        if used <= _EPS:
+            break
+        locked = number
+        used -= size
+    for record in records.values():
+        for number, checked in record["checks"].items():
+            if checked:
+                locked = max(locked, int(number))
+    return locked
+
+
+def protect_changed_part_layout(previous, candidate):
+    """Pozwala edytować tylko dalszy, nieużyty fragment planu partii."""
+    from planista_order_parts import part_quantities, saved_parts
+    import planista_semi_progress_runtime as PS
+
+    old_sizes = saved_parts(previous)
+    new_sizes = saved_parts(candidate)
+    locked = protected_part_prefix(previous)
+    ledger = previous.get("postep_operacji_partii") or {}
+    if locked and (len(old_sizes) < locked or len(new_sizes) < locked or
+                   new_sizes[:locked] != old_sizes[:locked]):
+        raise ValueError(f"Zachowaj ilości i kolejność rozpoczętych partii 1–{locked}. "
+                         "Możesz zmienić tylko kolejne partie.")
+    if not ledger:
+        return
+
+    targets = PS._full_semi_targets(candidate)
+    baseline = PS._preview_stock_baseline(previous, targets)
+    rebuilt = {}
+    for code, record in ledger.items():
+        sizes, quantities, operations = record["plan"]
+        current = targets.get(code) or {}
+        steps = [str(op).strip() for op in current.get("czynnosci") or [] if str(op).strip()]
+        if sizes != old_sizes or len(quantities) != len(old_sizes) or operations != steps:
+            raise ValueError(f"{code}: zapisany postęp nie zgadza się z technologią. "
+                             "Skoryguj odhaczenia przed zmianą planu.")
+        total = max(0.0, _f(current.get("potrzeba")) - _f(baseline.get(code)))
+        counts = part_quantities({**candidate, "pozostalo": candidate["ilosc"]}, total, new_sizes)
+        if abs(sum(counts) - total) > _EPS or counts[:locked] != quantities[:locked]:
+            raise ValueError(f"{code}: nowy podział zmieniłby liczbę półproduktów w partiach 1–{locked}. "
+                             "Zapisany postęp i magazyn pozostały bez zmian.")
+        rebuilt[code] = {"plan": [new_sizes, counts, operations], "checks": record["checks"]}
+    candidate["postep_operacji_partii"] = rebuilt

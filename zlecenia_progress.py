@@ -326,10 +326,16 @@ def update_zlecenie(
     allow_overproduction=None,
     przelicz_bom=False,
     partie=None,
+    expected_fields=None,
     kto="system",
 ):
+    from math import isfinite
+
     p = ZL._order_path(zlec_id)
     order = ZL._read_json(p)
+    if expected_fields and any(order.get(key) != value for key, value in expected_fields.items()):
+        raise ValueError("Inny użytkownik zapisał zmianę w edytowanych polach. Otwórz ponownie edycję i porównaj dane.")
+    previous_layout = dict(order)
     old_qty = _f(order.get("ilosc"))
     changed, replan = [], False
     pending_snapshot = None
@@ -339,8 +345,6 @@ def update_zlecenie(
 
         parts = validate_parts(order.get("ilosc") if ilosc is None else ilosc, partie)
         if parts != (order.get("partie") or []):
-            if order.get("postep_operacji_partii"):
-                raise ValueError("Nie można zmienić podziału po odhaczeniu operacji w partiach.")
             if parts:
                 order["partie"] = parts
             else:
@@ -349,22 +353,19 @@ def update_zlecenie(
 
     if ilosc is not None:
         new_qty = float(ilosc)
-        if new_qty < 0:
-            raise ValueError("Ilość nie może być ujemna.")
+        if not isfinite(new_qty) or new_qty < 0:
+            raise ValueError("Ilość musi być skończona i nieujemna.")
         if new_qty != old_qty:
-            if order.get("postep_operacji_partii"):
-                raise ValueError("Nie można zmienić ilości po odhaczeniu operacji w partiach.")
             # Migawka musi korzystać ze STAREJ ilości i starego planu.
             pending_snapshot = _pending_materials(order)
             order["ilosc"] = new_qty
             replan = True
             changed.append(f"ilosc -> {new_qty:g}")
-            _credit_new_surplus(order, old_qty, new_qty, kto)
 
     if rzaz_mm is not None:
         cut = float(rzaz_mm)
-        if cut < 0:
-            raise ValueError("Rzaz nie może być ujemny.")
+        if not isfinite(cut) or cut < 0:
+            raise ValueError("Rzaz musi być skończony i nieujemny.")
         if cut != _f(order.get("rzaz_mm", ZL.DEFAULT_CUT_MM)):
             if order.get("postep_operacji_partii"):
                 raise ValueError("Nie można zmienić rzazu po odhaczeniu operacji w partiach.")
@@ -374,8 +375,8 @@ def update_zlecenie(
 
     if korekty_polproduktow is not None:
         vals = {str(k): float(v) for k, v in korekty_polproduktow.items()}
-        if any(v < 0 for v in vals.values()):
-            raise ValueError("Ilość półproduktu nie może być ujemna.")
+        if any(not isfinite(v) or v < 0 for v in vals.values()):
+            raise ValueError("Ilość półproduktu musi być skończona i nieujemna.")
         if order.get("postep_operacji_partii"):
             import planista_semi_progress_runtime as PS
 
@@ -403,7 +404,7 @@ def update_zlecenie(
 
     if allow_overproduction is not None:
         enabled = bool(allow_overproduction)
-        if not enabled and (
+        if enabled != bool(order.get("zezwol_nadprodukcja")) and not enabled and (
             _f(order.get("wykonano")) > _f(order.get("ilosc")) + 1e-9
             or _f(order.get("nadprodukcja_wyrobu_zaksiegowana")) > 1e-9
             or any(
@@ -441,6 +442,20 @@ def update_zlecenie(
         replan = True
         changed.append("przeliczenie wg aktualnego BOM")
 
+    qty_changed = _f(order.get("ilosc")) != old_qty
+    layout_changed = qty_changed or (order.get("partie") or []) != (previous_layout.get("partie") or [])
+    if (replan or layout_changed) and str(previous_layout.get("status") or "").strip().casefold() in {
+        "zakończone", "zakończony", "anulowane", "zamknięte",
+    }:
+        raise ValueError("Możesz zmienić dane opisowe, ale nie plan zamkniętego lub anulowanego zlecenia.")
+    if layout_changed:
+        from planista_batch_progress import protect_changed_part_layout, guard_replan_result
+
+        protect_changed_part_layout(previous_layout, order)
+        if not replan:
+            guard_replan_result(previous_layout.get("plan_polprodukty") or {}, order)
+    if qty_changed:
+        _credit_new_surplus(order, old_qty, _f(order.get("ilosc")), kto)
     if replan:
         _replan_remaining(order, kto, pending_snapshot=pending_snapshot)
     if changed:

@@ -369,8 +369,7 @@ def _install_order_editor() -> None:
         tk.Entry(
             basic_tab,
             textvariable=term,
-            state="readonly",
-            readonlybackground="#2e7d32",
+            background="#2e7d32",
             fg="white",
             justify="center",
         ).grid(row=5, column=1, sticky="ew", pady=4)
@@ -411,9 +410,9 @@ def _install_order_editor() -> None:
         )
 
         part_values, part_count = parts_fields(parts_tab, 0, qty)
-        ttk.Label(parts_tab, text="Po zmianie wybierz «Zapisz dane zlecenia». "
-                  "Partie dzielą plan, nie łączne wykonanie ani rezerwacje.",
-                  wraplength=800).grid(row=1, column=0, columnspan=3, sticky="w", pady=6)
+        part_edit_hint = tk.StringVar()
+        ttk.Label(parts_tab, textvariable=part_edit_hint, wraplength=800,
+                  justify="left").grid(row=1, column=0, columnspan=3, sticky="w", pady=6)
         ttk.Button(basic_tab, text="Otwórz partie produkcyjne →",
                    command=lambda: notebook.select(parts_tab)).grid(
             row=10, column=1, sticky="w", pady=(5, 0),
@@ -661,7 +660,21 @@ def _install_order_editor() -> None:
                 self.tree.focus(oid)
                 self.tree.see(oid)
 
-        def refresh_editor(*, reset_inputs=False):
+        meta_fields = {"termin": term, "zlec_wew": internal, "uwagi": notes}
+        plan_fields = {"ilosc": qty, "partie": part_values, "rzaz_mm": cut,
+                       "zezwol_nadprodukcja": allow_overproduction}
+        form_base = {}
+        disk_base = {}
+
+        def reset_fields(fields):
+            for key, var in fields.items():
+                form_base[key] = var.get()
+                disk_base[key] = order.get(key)
+
+        def edited(fields):
+            return {key: var.get() for key, var in fields.items() if form_base.get(key) != var.get()}
+
+        def refresh_editor(*, reset_inputs=False, reset_group=None):
             nonlocal order
             try:
                 order = load_order()
@@ -684,16 +697,27 @@ def _install_order_editor() -> None:
             version_label.configure(text=str(order.get("version") or "—"))
             status_var.set(str(order.get("status") or ""))
 
-            if reset_inputs:
+            if reset_inputs or reset_group == "metadata":
+                term.set(GPP._display_date(order.get("termin")) or date.today().strftime("%d-%m-%y"))
+                internal.set(str(order.get("zlec_wew") or ""))
+                notes.set(str(order.get("uwagi") or ""))
+                reset_fields(meta_fields)
+            if reset_inputs or reset_group == "plan":
                 qty.set(_fmt(qty_value))
                 parts = order.get("partie") or []
                 part_values.set("; ".join(str(part) for part in parts))
                 part_count.set(str(len(parts) or 2))
-                term.set(GPP._display_date(order.get("termin")) or date.today().strftime("%d-%m-%y"))
                 cut.set(_fmt(order.get("rzaz_mm", ZL.DEFAULT_CUT_MM)))
-                internal.set(str(order.get("zlec_wew") or ""))
-                notes.set(str(order.get("uwagi") or ""))
                 allow_overproduction.set(bool(order.get("zezwol_nadprodukcja")))
+                reset_fields(plan_fields)
+
+            from planista_batch_progress import protected_part_prefix
+            prefix = protected_part_prefix(order)
+            part_edit_hint.set(
+                f"Partie 1–{prefix} mają wykonanie lub odhaczenia. Zachowaj ich kolejność i ilości. "
+                "Kolejne partie możesz zmienić, o ile plan rozpoczętych partii pozostanie taki sam."
+                if prefix else "Możesz zmienić podział na partie. To nie zmienia zgłoszonego wykonania."
+            )
 
             ordered_var.set(_fmt(qty_value))
             done_total_var.set(_fmt(done_value))
@@ -774,27 +798,59 @@ def _install_order_editor() -> None:
 
         def save_basic():
             nonlocal order
+            fields = edited(meta_fields)
+            if not fields:
+                messagebox.showinfo("Dane zlecenia", "Nie zmieniono terminu, numeru wewnętrznego ani uwag.", parent=dlg)
+                return True
             try:
-                qty_value = float(qty.get().replace(",", "."))
-                cut_value = float(cut.get().replace(",", "."))
-                if qty_value < 0 or cut_value < 0:
-                    raise ValueError("Ilość i rzaz nie mogą być ujemne.")
+                payload = {key: value.strip() for key, value in fields.items()}
+                if "termin" in payload:
+                    payload["termin"] = GPP._iso_date(payload["termin"])
                 order = ZP.update_zlecenie(
-                    order["id"],
-                    ilosc=qty_value,
-                    termin=GPP._iso_date(term.get()),
-                    rzaz_mm=cut_value,
-                    zlec_wew=internal.get().strip(),
-                    uwagi=notes.get().strip(),
-                    allow_overproduction=bool(allow_overproduction.get()),
-                    partie=parse_parts(qty_value, part_values.get()),
+                    order["id"], **payload, expected_fields={key: disk_base[key] for key in fields},
                     kto=self.login or "system",
                 )
             except Exception as exc:
-                messagebox.showerror("Edytuj zlecenie", str(exc), parent=dlg)
+                messagebox.showerror("Dane zlecenia", str(exc), parent=dlg)
                 return False
             refresh_main_selection()
-            refresh_editor(reset_inputs=True)
+            refresh_editor(reset_group="metadata")
+            return True
+
+        def save_plan():
+            nonlocal order
+            fields = edited(plan_fields)
+            if not fields:
+                return True
+            try:
+                from math import isfinite
+
+                payload = {}
+                guarded = dict.fromkeys(fields)
+                if "ilosc" in fields or "partie" in fields:
+                    qty_value = float(qty.get().replace(",", "."))
+                    if not isfinite(qty_value) or qty_value < 0:
+                        raise ValueError("Ilość musi być skończona i nieujemna.")
+                    payload["partie"] = parse_parts(qty_value, part_values.get())
+                    guarded.update({"ilosc": None, "partie": None})
+                    if "ilosc" in fields:
+                        payload["ilosc"] = qty_value
+                if "rzaz_mm" in fields:
+                    cut_value = float(cut.get().replace(",", "."))
+                    if not isfinite(cut_value) or cut_value < 0:
+                        raise ValueError("Rzaz musi być skończony i nieujemny.")
+                    payload["rzaz_mm"] = cut_value
+                if "zezwol_nadprodukcja" in fields:
+                    payload["allow_overproduction"] = bool(fields["zezwol_nadprodukcja"])
+                order = ZP.update_zlecenie(
+                    order["id"], **payload, expected_fields={key: disk_base[key] for key in guarded},
+                    kto=self.login or "system",
+                )
+            except Exception as exc:
+                messagebox.showerror("Plan i partie", str(exc), parent=dlg)
+                return False
+            refresh_main_selection()
+            refresh_editor(reset_group="plan")
             return True
 
         def offer_optional_settlement():
@@ -1380,9 +1436,9 @@ def _install_order_editor() -> None:
             if parts != (fresh.get("partie") or []):
                 if not messagebox.askyesno(
                     "Zapisz podział na partie",
-                    "Podział na ekranie jest inny niż zapisany. Zapisać dane zlecenia i drukować?",
+                    "Podział na ekranie jest inny niż zapisany. Zapisać plan i partie, a potem drukować?",
                     parent=dlg,
-                ) or not save_basic():
+                ) or not save_plan():
                     return
             oid = str(order.get("id") or "")
             if oid and self.tree.exists(oid):
@@ -1400,6 +1456,14 @@ def _install_order_editor() -> None:
         ttk.Button(footer, text="Drukuj", command=print_current).pack(side="right", padx=(0, 6))
         ttk.Button(footer, text="Przelicz wg BOM", command=replan_current_bom).pack(side="right", padx=(0, 6))
         ttk.Button(footer, text="Zapisz dane zlecenia", command=save_basic).pack(side="right", padx=(0, 6))
+        ttk.Button(basic_tab, text="Zapisz plan i partie", command=save_plan).grid(
+            row=11, column=1, sticky="w", pady=(8, 0),
+        )
+        ttk.Label(basic_tab, text="Dane zlecenia: termin, numer i uwagi. Plan: ilość, rzaz, partie i nadprodukcja.",
+                  wraplength=650).grid(row=12, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        ttk.Button(parts_tab, text="Zapisz plan i partie", command=save_plan).grid(
+            row=4, column=0, columnspan=3, sticky="w", pady=(8, 0),
+        )
 
         refresh_editor(reset_inputs=True)
 

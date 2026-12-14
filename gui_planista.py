@@ -85,7 +85,7 @@ def _iso_date(value):
             return __import__("datetime").datetime.strptime(raw, fmt).date().isoformat()
         except ValueError:
             continue
-    raise ValueError("Termin musi być wybrany z kalendarza.")
+    raise ValueError("Wpisz termin w formacie DD-MM-RR albo wybierz go z kalendarza.")
 
 
 def _open_date_calendar(parent, variable):
