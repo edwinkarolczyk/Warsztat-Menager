@@ -90,6 +90,8 @@ def test_creator_saves_specific_row_and_opens_existing_on_duplicate(store_path, 
     except tk.TclError as exc:
         pytest.skip(str(exc))
     root.withdraw()
+    root.active_login = "brygadzista"
+    root.active_role = "brygadzista"
     picks = [source.SourceEntry(kind, "ENTRY-1", "Test konkretny", details="Szczegóły wpisu")]
     monkeypatch.setattr(creator, "load_tool_choices", lambda: [("042", "042 - Test")])
     monkeypatch.setattr(creator, "load_machine_choices", lambda: [("042", "042 - Test")])
