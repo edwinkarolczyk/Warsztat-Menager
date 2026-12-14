@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import json
 import re
+from tempfile import NamedTemporaryFile
 from pathlib import Path
 import tkinter as tk
 from tkinter import messagebox, ttk
 
 from config.paths import get_path
 from config_manager import ConfigManager
+from planista_catalog_photo import CatalogPhoto
 from ui_context_help import SearchableCombobox, add_help_button
 from ui_theme import ensure_theme_applied
 from ui_utils import _msg_error
@@ -163,6 +165,22 @@ def _save_json(path: Path, data) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as fh:
         json.dump(data, fh, ensure_ascii=False, indent=2)
+
+
+def _save_catalog_record(path: Path, record: dict) -> None:
+    """Podmień plik karty dopiero po zapisaniu poprawnej zawartości."""
+    temp_path = None
+    try:
+        # Windows pozwala podmienić plik dopiero po zamknięciu uchwytu.
+        with NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, suffix=".tmp", delete=False,
+        ) as temp:
+            temp_path = Path(temp.name)
+            json.dump(record, temp, ensure_ascii=False, indent=2)
+        temp_path.replace(path)
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
 
 
 def _save_ops(lb: tk.Listbox) -> None:
@@ -488,8 +506,8 @@ class WarehouseModel:
         code = str(record.get("kod") or "").strip()
         if not code:
             raise ValueError("ID półproduktu jest wymagane.")
+        _save_catalog_record(self.pol_dir / f"{code}.json", record)
         self.polprodukty[code] = record
-        _save_json(self.pol_dir / f"{code}.json", record)
 
     def delete_polprodukt(self, code: str) -> None:
         self.polprodukty.pop(code, None)
@@ -501,8 +519,8 @@ class WarehouseModel:
         symbol = str(record.get("symbol") or "").strip()
         if not symbol:
             raise ValueError("Oznaczenie produktu jest wymagane.")
+        _save_catalog_record(self.prd_dir / f"{symbol}.json", record)
         self.produkty[symbol] = record
-        _save_json(self.prd_dir / f"{symbol}.json", record)
 
     def delete_produkt(self, symbol: str) -> None:
         self.produkty.pop(symbol, None)
@@ -924,12 +942,16 @@ class MagazynBOM(ttk.Frame):
         ttk.Label(form, text="ID techniczne").grid(row=6, column=0, sticky="w", padx=4, pady=2)
         ttk.Entry(form, textvariable=self.pp_vars["kod"], state="readonly").grid(row=6, column=1, sticky="ew", padx=4, pady=2)
         self._help(form, 6, HELP["semi_code"])
+        self.pp_photo = CatalogPhoto(form, self.model.data_dir, semi=True)
+        self.pp_photo.grid(row=7, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
         form.columnconfigure(1, weight=1)
         self._new_polprodukt()
 
     def _new_polprodukt(self) -> None:
         if not hasattr(self, "pp_vars"):
             return
+        self.pp_photo.load_record({})
+        self.tree_pp.selection_remove(*self.tree_pp.selection())
         for var in self.pp_vars.values():
             var.set("")
         self.pp_vars["kod"].set(_next_code(self.model.polprodukty.keys(), "POL"))
@@ -976,6 +998,7 @@ class MagazynBOM(ttk.Frame):
             return
         code = str(self.tree_pp.item(sel[0], "values")[-1])
         rec = self.model.polprodukty.get(code, {})
+        self.pp_photo.load_record(rec)
         raw = rec.get("surowiec") if isinstance(rec.get("surowiec"), dict) else {}
         self.pp_vars["kod"].set(code)
         self.pp_vars["nazwa"].set(rec.get("nazwa", ""))
@@ -1009,7 +1032,10 @@ class MagazynBOM(ttk.Frame):
             "czynnosci": [self.pp_lb.get(i) for i in self.pp_lb.curselection()],
             "norma_strat_procent": max(0, _num(self.pp_vars["norma_strat"].get())),
         }
-        self.model.add_or_update_polprodukt(rec)
+        if not self.pp_photo.save_with(
+            rec, code, self.model.add_or_update_polprodukt, self.model.polprodukty.get(code, {}),
+        ):
+            return
         self._load_polprodukty()
         self._refresh_semi_selector()
         self._new_polprodukt()
@@ -1135,8 +1161,10 @@ class MagazynBOM(ttk.Frame):
         ttk.Entry(form, textvariable=self.pr_vars["nazwa"]).grid(row=1, column=1, sticky="ew", padx=4, pady=2)
         self._help(form, 1, HELP["product_name"])
 
+        self.pr_photo = CatalogPhoto(form, self.model.data_dir)
+        self.pr_photo.grid(row=2, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
         bom_box = ttk.LabelFrame(form, text="Półprodukty w produkcie", padding=6)
-        bom_box.grid(row=2, column=0, columnspan=3, sticky="ew", padx=4, pady=(8, 2))
+        bom_box.grid(row=3, column=0, columnspan=3, sticky="ew", padx=4, pady=(8, 2))
         self.pr_semi_choice = tk.StringVar()
         self.pr_semi_qty = tk.StringVar(value="1")
         self.pr_semi_unassigned_only = tk.BooleanVar(value=False)
@@ -1172,6 +1200,8 @@ class MagazynBOM(ttk.Frame):
     def _new_produkt(self) -> None:
         if not hasattr(self, "pr_vars"):
             return
+        self.pr_photo.load_record({})
+        self.tree_pr.selection_remove(*self.tree_pr.selection())
         self.pr_vars["symbol"].set("")
         self.pr_vars["nazwa"].set("")
         self._product_bom_rows = []
@@ -1224,6 +1254,7 @@ class MagazynBOM(ttk.Frame):
             return
         symbol = str(self.tree_pr.item(sel[0], "values")[0])
         rec = self.model.produkty.get(symbol, {})
+        self.pr_photo.load_record(rec)
         self.pr_vars["symbol"].set(symbol)
         self.pr_vars["nazwa"].set(rec.get("nazwa", ""))
         self._product_bom_rows = _product_bom(rec)
@@ -1238,7 +1269,10 @@ class MagazynBOM(ttk.Frame):
             _msg_error(self, "Produkty", "Wymagane pola: oznaczenie produktu i nazwa.")
             return
         rec = {"symbol": symbol, "nazwa": name, "BOM": [dict(row) for row in self._product_bom_rows]}
-        self.model.add_or_update_produkt(rec)
+        if not self.pr_photo.save_with(
+            rec, symbol, self.model.add_or_update_produkt, self.model.produkty.get(symbol, {}),
+        ):
+            return
         self._load_produkty()
         self._new_produkt()
 

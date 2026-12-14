@@ -155,10 +155,9 @@ def install_planista_versions_runtime() -> None:
             "is_default": True,
             "BOM": [dict(row) for row in self._product_bom_rows],
         }
-        try:
-            self.model.add_or_update_produkt(rec)
-        except ValueError as exc:
-            GMB._msg_error(self, "Produkty", str(exc))
+        if not self.pr_photo.save_with(
+            rec, symbol, self.model.add_or_update_produkt, self.model.produkty.get(symbol, {}),
+        ):
             return
         self._load_produkty()
         new_product(self)
@@ -202,10 +201,11 @@ def install_planista_versions_runtime() -> None:
             return
         self.pr_vars.setdefault("version", tk.StringVar(master=self, value="1.0"))
         self.pr_vars.setdefault("revision", tk.StringVar(master=self, value="1"))
+        self.pr_photo.grid_configure(row=4)
         for child in form.winfo_children():
             try:
                 if isinstance(child, ttk.LabelFrame) and str(child.cget("text")) == "Półprodukty w produkcie":
-                    child.grid_configure(row=4)
+                    child.grid_configure(row=5)
                     break
             except Exception:
                 continue

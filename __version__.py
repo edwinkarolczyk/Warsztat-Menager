@@ -1,3 +1,4 @@
+# 6.8: WM 1.3.0 - wspólne zarządzanie zdjęciem w kartach produktów i półproduktów.
 # 6.7: WM 1.2.3 - sprawdzanie instalatora Windows w stopce.
 # 6.6: WM 1.2.2 - działające skróty z podsumowania i kolorowy tekst na neutralnym tle.
 # 6.5: WM 1.2.1 - zachowanie postępu partii po przeliczeniu oraz QR partii.
@@ -51,7 +52,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.2.3"
+__version__ = "1.3.0"
 
 
 def get_version() -> str:

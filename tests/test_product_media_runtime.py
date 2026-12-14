@@ -50,3 +50,30 @@ def test_replacing_media_keeps_previous_file_for_archived_versions(tmp_path):
     assert old["path"] != new["path"]
     assert resolve_product_media(data, old["path"]).is_file()
     assert resolve_product_media(data, new["path"]).is_file()
+
+
+def test_thumbnail_rotates_phone_photo_without_changing_original(tmp_path):
+    from planista_product_media_runtime import order_product_preview
+
+    source = tmp_path / "sideways.jpg"
+    exif = Image.Exif()
+    exif[274] = 6
+    Image.new("RGB", (120, 80)).save(source, exif=exif)
+    stored = store_product_media(tmp_path / "data", "PR", "zdjecie", source)
+    record = {"zdjecie": stored["path"], "zdjecie_miniatura": stored["thumbnail"]}
+    data = tmp_path / "data"
+    assert (data / stored["path"]).read_bytes() == source.read_bytes()
+    assert order_product_preview(data, record, (200, 200)).size == (80, 120)
+    (data / stored["thumbnail"]).unlink()
+    assert order_product_preview(data, record, (200, 200)).size == (80, 120)
+
+
+def test_failed_semiproduct_import_does_not_leave_broken_photo(tmp_path):
+    import pytest
+    from planista_semiproduct_media_runtime import store_semiproduct_photo
+
+    source = tmp_path / "broken.jpg"
+    source.write_bytes(b"not an image")
+    with pytest.raises(OSError):
+        store_semiproduct_photo(tmp_path / "data", "POL-001", source)
+    assert list((tmp_path / "data").glob("**/*.*")) == []
