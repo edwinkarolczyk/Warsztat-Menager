@@ -408,7 +408,8 @@ def test_wm_adds_default_one_from_semiproduct_screen(case, monkeypatch):
         button = next(w for w in nodes if isinstance(w, ttk.Button) and w.cget("text") == "Dopisz sztuki…")
         button.invoke()
         root.update()
-        report = next(w for w in widgets(window) if isinstance(w, tk.Toplevel))
+        report = next(w for w in widgets(window) if isinstance(w, tk.Toplevel)
+                      and w.title() == "Dopisz sztuki półproduktu")
         amount = next(w for w in widgets(report) if isinstance(w, ttk.Entry) and not isinstance(w, ttk.Combobox))
         assert amount.get() == "1"
         next(w for w in widgets(report) if isinstance(w, ttk.Button) and w.cget("text") == "Zapisz sztuki").invoke()
