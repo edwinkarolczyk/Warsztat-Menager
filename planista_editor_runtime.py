@@ -27,7 +27,7 @@ def _install_order_editor() -> None:
     import gui_planista_panel as GPP
     import zlecenia_logika as ZL
     import zlecenia_progress as ZP
-    from planista_order_parts import parse_parts, part_quantities, saved_parts, split_evenly
+    from planista_order_parts import parse_parts, saved_parts, split_evenly
     from ui_context_help import SearchableCombobox, add_help_button
 
     Panel = GPP.PlanistaPanel
@@ -904,9 +904,9 @@ def _install_order_editor() -> None:
             parts = saved_parts(order)
             by_part = 0 <= index < len(parts)
             operation_caption.configure(text=(
-                f"Operacje: Partia {index + 1}/{len(parts)} · plan do podglądu. "
-                "Wykonanie wpisuj w widoku Całe zlecenie."
+                f"Operacje: Partia {index + 1}/{len(parts)} · postęp z WMM."
                 if by_part else
+                "Postęp łączny. Zapisuj operacje w wybranej partii w WMM." if parts else
                 "Operacje technologiczne (całe zlecenie) — dwuklik w kolumnie „Wykonano”."
             ))
             operation_progress_tree.delete(*operation_progress_tree.get_children())
@@ -921,21 +921,31 @@ def _install_order_editor() -> None:
             row = next((item for item in semi_rows(order) if item["kod"] == code), None)
             planned = float((row or {}).get("do_wykonania", 0) or 0)
             if by_part:
-                saved = (order.get("plan_polprodukty") or {}).get(code)
-                amount = (saved.get("do_wykonania", saved.get("ilosc", planned))
-                          if isinstance(saved, dict) else planned)
-                planned = part_quantities(order, amount, parts)[index]
+                from planista_batch_progress import batch_progress_rows
+
+                data = batch_progress_rows(order)[index + 1].get(code, {})
+                problem = data.get("blokada_operacji")
+                if problem:
+                    operation_caption.configure(text=f"Partia {index + 1}/{len(parts)}: {problem}")
+                for row_i, operation in enumerate(data.get("operacje") or []):
+                    done_value = operation["wykonano"]
+                    goal = operation["do_wykonania"]
+                    operation_progress_tree.insert(
+                        "", "end", iid=str(row_i),
+                        values=(operation["nazwa"], _fmt(goal), _fmt(done_value),
+                                _fmt(max(0.0, goal - done_value))),
+                    )
+                return
             for row_i, operation in enumerate(operations):
                 done_value = max(legacy_done, float(progress.get(operation, 0) or 0))
                 operation_progress_tree.insert(
                     "", "end", iid=str(row_i),
-                    values=(operation, _fmt(planned),
-                            "—" if by_part else _fmt(done_value),
-                            "—" if by_part else _fmt(max(0.0, planned - done_value))),
+                    values=(operation, _fmt(planned), _fmt(done_value),
+                            _fmt(max(0.0, planned - done_value))),
                 )
 
         def edit_operation_progress(event):
-            if part_mode.current() > 0:
+            if part_mode.current() > 0 or saved_parts(order):
                 return "break"
             if operation_progress_tree.identify_region(event.x, event.y) != "cell":
                 return

@@ -67,6 +67,10 @@ def _pending_materials(order):
 
 def _replan_remaining(order, kto="system", pending_snapshot=None):
     """Zwalnia tylko rezerwacje tego zlecenia i planuje pozostala ilosc."""
+    from planista_batch_progress import guard_replan_result, guard_replan_scope
+
+    remaining = max(0.0, _f(order.get("ilosc")) - _f(order.get("wykonano")))
+    guard_replan_scope(order, remaining)
     # Przed zastąpieniem planu zachowaj materiał na wykonane,
     # ale jeszcze nierozliczone sztuki. Rezerwacje nadal są oddzielne.
     previous = pending_snapshot if pending_snapshot is not None else _pending_materials(order)
@@ -89,7 +93,6 @@ def _replan_remaining(order, kto="system", pending_snapshot=None):
     order["rezerwacje_polprodukty"] = {}
     order["rezerwacje_surowce"] = {}
 
-    remaining = max(0.0, _f(order.get("ilosc")) - _f(order.get("wykonano")))
     plan, raw = ZL.build_production_plan(
         order["produkt"],
         remaining,
@@ -101,8 +104,10 @@ def _replan_remaining(order, kto="system", pending_snapshot=None):
         version=order.get("version"),
         overrides=_remaining_overrides(order, remaining),
     )
+    previous_plan = order.get("plan_polprodukty") or {}
     order["pozostalo"] = remaining
     order["plan_polprodukty"] = plan
+    guard_replan_result(previous_plan, order)
     order["zapotrzebowanie_surowce"] = raw
     order["braki"] = ZL.check_materials(raw, 1)
 
@@ -361,6 +366,8 @@ def update_zlecenie(
         if cut < 0:
             raise ValueError("Rzaz nie może być ujemny.")
         if cut != _f(order.get("rzaz_mm", ZL.DEFAULT_CUT_MM)):
+            if order.get("postep_operacji_partii"):
+                raise ValueError("Nie można zmienić rzazu po odhaczeniu operacji w partiach.")
             order["rzaz_mm"] = cut
             replan = True
             changed.append(f"rzaz_mm -> {cut:g}")
@@ -369,6 +376,14 @@ def update_zlecenie(
         vals = {str(k): float(v) for k, v in korekty_polproduktow.items()}
         if any(v < 0 for v in vals.values()):
             raise ValueError("Ilość półproduktu nie może być ujemna.")
+        if order.get("postep_operacji_partii"):
+            import planista_semi_progress_runtime as PS
+
+            previous = PS._full_semi_targets(order)
+            candidate = PS._full_semi_targets({**order, "korekty_polproduktow": vals})
+            for code in order["postep_operacji_partii"]:
+                if _f((previous.get(code) or {}).get("potrzeba")) != _f((candidate.get(code) or {}).get("potrzeba")):
+                    raise ValueError(f"{code}: nie można zmienić ilości po odhaczeniu operacji w partii.")
         order["korekty_polproduktow"] = vals
         replan = True
         changed.append("korekty półproduktów")

@@ -179,13 +179,16 @@ def _work_order_output_path(order):
     return folder / f"zlecenie_{safe_id}.html"
 
 
-def _work_order_qr_payload(order) -> str:
+def _work_order_qr_payload(order, *, part_number=None) -> str:
     order_id = str((order or {}).get("id") or "").strip()
-    return f"WM:PLANISTA:ORDER:{order_id}" if order_id else ""
+    if not order_id:
+        return ""
+    suffix = f":PART:{part_number}" if part_number is not None else ""
+    return f"WM:PLANISTA:ORDER:{order_id}{suffix}"
 
 
-def _work_order_qr_data_uri(order) -> str:
-    payload = _work_order_qr_payload(order)
+def _work_order_qr_data_uri(order, *, part_number=None) -> str:
+    payload = _work_order_qr_payload(order, part_number=part_number)
     if not payload:
         return ""
     image = qrcode.make(payload)
@@ -546,8 +549,12 @@ def _work_order_html(order):
     # Nie doklejamy starej karty dla całości ani nie tworzymy nowych zleceń.
     head = ""
     sheets = []
+    from planista_batch_progress import batch_progress_rows
+
     diagrams = part_diagrams_enabled(ConfigManager())
+    progress = batch_progress_rows(order)
     for part in cutting_parts(order, raw, parts):
+        part["progress"] = progress.get(part["number"], {})
         document = _work_order_html_single(
             order, part=part, part_count=len(parts), show_part_diagrams=diagrams,
         )
@@ -590,13 +597,22 @@ def _work_order_html_single(order, *, part=None, part_count=0, show_part_diagram
             for x in (rec.get("czynnosci") or [])
             if str(x).strip()
         ]
+        recorded = (part.get("progress") or {}).get(str(code), {}) if part else {}
+        by_name = {row["nazwa"]: row for row in recorded.get("operacje") or []}
         operations = (
             "".join(
-                f"<div class='operation'><span class='check-box'></span>{html.escape(name)}</div>"
+                f"<div class='operation'><span class='check-box'>"
+                f"{'✓' if by_name.get(name, {}).get('wykonana') else ''}</span>"
+                f"{html.escape(name)}"
+                + (f" · {_fmt_qty(by_name[name]['wykonano'])}/{_fmt_qty(by_name[name]['do_wykonania'])} szt."
+                   if name in by_name else "")
+                + "</div>"
                 for name in operation_names
             )
             or "—"
         )
+        if recorded.get("blokada_operacji"):
+            operations += "<div class='small'>Postęp nieprzypisany do partii. Sprawdź w WM.</div>"
         raw = rec.get("surowiec") or {}
         if not isinstance(raw, dict):
             raw = {}
@@ -727,8 +743,9 @@ def _work_order_html_single(order, *, part=None, part_count=0, show_part_diagram
     except Exception:
         remaining = 0.0
 
-    qr_payload = _work_order_qr_payload(order)
-    qr_data_uri = _work_order_qr_data_uri(order)
+    qr_kwargs = {"part_number": part["number"]} if part is not None else {}
+    qr_payload = _work_order_qr_payload(order, **qr_kwargs)
+    qr_data_uri = _work_order_qr_data_uri(order, **qr_kwargs)
     product_name = _product_print_name(order)
     product_code = str(order.get("produkt") or order.get("product_code") or "—")
     product_image_uri = _product_thumbnail_data_uri(order)
@@ -754,10 +771,28 @@ def _work_order_html_single(order, *, part=None, part_count=0, show_part_diagram
             banner += f"<p class='small'>W aktualnym planie tej partii: {scope} szt. wyrobu.</p>"
         quant_meta = f"<div><b>Plan partii:</b> {part['quantity']} szt.</div>"
         part_plan_note = (
-            "<p class='small'>Karta planu. Wykonanie zgłaszane łącznie dla zlecenia. "
+            "<p class='small'>Otwórz tę partię kodem QR w WMM 0.5.41 lub nowszym. "
+            "Ilości przy operacjach pokazują stan w chwili wydruku. "
             + ("Rozkrój bez przekładania resztek między partiami." if show_part_diagrams else "")
             + "</p>"
         )
+        history = []
+        for code, record in (part.get("progress") or {}).items():
+            if code in part["plan"]:
+                continue
+            ops = record.get("operacje") or []
+            if not ops:
+                continue
+            summary = "; ".join(
+                f"{html.escape(row['nazwa'])}: {_fmt_qty(row['wykonano'])}/{_fmt_qty(row['do_wykonania'])} szt."
+                for row in ops
+            )
+            history.append(f"<li>{html.escape(code)} · {summary}</li>")
+        if history:
+            part_plan_note += (
+                "<div class='small'><b>Postęp pozycji poza aktualnym planem materiałowym:</b>"
+                "<ul>" + "".join(history) + "</ul></div>"
+            )
     else:
         quant_meta = (
             f"<div><b>Zamówienie:</b> {html.escape(_fmt_qty(order.get('ilosc', 0)))}</div>"

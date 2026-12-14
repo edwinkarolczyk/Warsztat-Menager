@@ -10,6 +10,7 @@ from typing import Any
 from urllib.parse import unquote, urlparse
 
 from machine_file_guard import file_write_lock
+from planista_batch_progress import batch_state, operation_rows
 
 
 _EPS = 1e-9
@@ -76,32 +77,6 @@ _OP_PATH = re.compile(
 )
 
 
-def _batch_state(order, code, parts, operations, total):
-    """Existing whole-order totals cannot identify which physical batch was done."""
-    quantities = [p["polprodukty"].get(code, {}).get("do_wykonania", 0) for p in parts]
-    plan = [[p["ilosc"] for p in parts], quantities, operations]
-    record = (order.get("postep_operacji_partii") or {}).get(code)
-    checks = {i: list(ops) for i, ops in record["checks"].items()} if record else {}
-    if record and record["plan"] != plan:
-        return plan, checks, "Plan partii zmienił się po odhaczeniu. Sprawdź zlecenie w WM."
-    if abs(sum(quantities) - total) > _EPS:
-        return plan, checks, "Ilości partii nie pokrywają pełnego planu półproduktu."
-    totals = (order.get("postep_operacji_polproduktow") or {}).get(code) or {}
-    made = _f((order.get("wykonano_polprodukty") or {}).get(code))
-    for op in operations:
-        expected = sum(qty for i, qty in enumerate(quantities, 1) if op in checks.get(str(i), []))
-        actual = max(made, _f(totals.get(op)))
-        if not record and total > _EPS and abs(actual - total) <= _EPS:
-            # Only a fully completed operation can be attributed without guessing.
-            for i, qty in enumerate(quantities, 1):
-                if qty > 0:
-                    checks.setdefault(str(i), []).append(op)
-            continue
-        if abs(actual - expected) > _EPS:
-            return plan, checks, "Zapisano wcześniejszy postęp bez przypisania do partii. Nie można go automatycznie rozdzielić."
-    return plan, checks, ""
-
-
 def _complete_batch(order, order_path, number, code, operation, author, marker):
     import zlecenia_logika as ZL
     import planista_semi_progress_runtime as PS
@@ -118,7 +93,7 @@ def _complete_batch(order, order_path, number, code, operation, author, marker):
         raise ValueError("To zlecenie jest już zamknięte.")
     baseline = PS._preview_stock_baseline(order, targets)
     total = max(0.0, _f(target.get("potrzeba")) - _f(baseline.get(code)))
-    plan, checks, problem = _batch_state(order, code, parts, operations, total)
+    plan, checks, problem = batch_state(order, code, parts, operations, total)
     if problem:
         raise ValueError(problem)
     qty = plan[1][number - 1]
@@ -225,23 +200,24 @@ def _mobile_order(impl: Any, order: dict[str, Any]) -> dict[str, Any]:
 
         if parts and operation_names:
             total = max(0.0, _f(target.get("potrzeba")) - _f(baseline.get(code)))
-            _, checks, problem = _batch_state(order, code, parts, operation_names, total)
+            plan, checks, problem = batch_state(order, code, parts, operation_names, total)
             for part in parts:
+                number = part["numer"]
                 row = part["polprodukty"].get(code)
+                qty = plan[1][number - 1]
                 if row is None:
-                    continue
-                qty = row["do_wykonania"]
-                checked = checks.get(str(part["numer"]), [])
+                    if qty <= 0 or problem:
+                        continue
+                    row = part["polprodukty"][code] = {"potrzeba": 0, "z_magazynu": 0, "do_wykonania": 0}
                 if problem:
                     row["blokada_operacji"] = problem
-                    continue
-                row["operacje"] = [
-                    {"nazwa": op, "wykonano": qty if op in checked else 0,
-                     "do_wykonania": qty, "wykonana": op in checked,
-                     "dostepna": qty > 0 and op not in checked and
-                     all(prev in checked for prev in operation_names[:i])}
-                    for i, op in enumerate(operation_names)
-                ]
+                else:
+                    # Preserve the physical operation count and separately report
+                    # the current remaining material plan after recalculation.
+                    row["aktualny_plan_do_wykonania"] = row["do_wykonania"]
+                    row["do_wykonania"] = qty
+                    row["potrzeba"] = max(row["potrzeba"], qty + row["z_magazynu"])
+                    row["operacje"] = operation_rows(plan, checks, number)
 
         mobile_semis.append(
             {

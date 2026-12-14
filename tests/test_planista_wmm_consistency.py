@@ -345,3 +345,60 @@ def test_wmm_does_not_guess_which_batch_had_legacy_partial_work(monkeypatch):
         cut, drill = part["polprodukty"]["P1"]["operacje"]
         assert cut["wykonana"]
         assert drill["dostepna"]
+
+
+def test_replan_after_batch_progress_keeps_next_batch_writable(tmp_path, monkeypatch):
+    import pytest
+    import zlecenia_progress as ZP
+    import planista_semi_progress_runtime as PS
+    from services.wmm_planista_mobile import _complete_batch
+    from planista_batch_progress import batch_progress_rows, guard_replan_scope
+    from gui_planista import _work_order_html
+
+    p = tmp_path / "0073.json"
+    monkeypatch.setattr(ZL, "_order_path", lambda _: p)
+    monkeypatch.setattr(ZL, "material_bar_summary", lambda *a, **k: {})
+    monkeypatch.setattr(ZL, "_sync_execution_disposition", lambda *a, **k: None)
+    monkeypatch.setattr(ZP, "_sync_material_dispositions", lambda *a, **k: None)
+    monkeypatch.setattr(ZL, "_release_reservations", lambda *a, **k: None)
+    monkeypatch.setattr(ZL, "_reserve_semis", lambda *a, **k: {})
+    monkeypatch.setattr(ZL, "reserve_materials", lambda *a, **k: ({}, {}))
+    monkeypatch.setattr(ZL, "check_materials", lambda *a, **k: {})
+    monkeypatch.setattr(PS, "_full_semi_targets", lambda _: {
+      "P1": {"potrzeba":24,"czynnosci":["Cięcie","Wiercenie"]}})
+    def plan(quantity):
+        return {"P1": {"potrzeba":quantity,"do_wykonania":quantity,"czynnosci":["Cięcie","Wiercenie"]}}
+    monkeypatch.setattr(ZL, "build_production_plan", lambda _, count, **kw: (plan(count), {}))
+    o = {"id":"0073","produkt":"PD","ilosc":24,"partie":[10,14],"pozostalo":24,"status":"nowe","plan_polprodukty":plan(24)}
+    ZL._write_json(p, o)
+    with pytest.raises(ValueError, match="nie ma odhaczonej ostatniej operacji"):
+        incomplete = _complete_batch(ZL._read_json(p), p, 1, "P1", "Cięcie", "Tester", "")
+        guard_replan_scope(incomplete, 14)
+    for op in ["Cięcie","Wiercenie"]:
+        o = _complete_batch(ZL._read_json(p), p, 1, "P1", op, "Tester", "")
+    assert o["wykonano_polprodukty"]["P1"] == 10
+    ZP.report_wykonano("0073", 10, kto="Tester")
+    assert API._planista_mobile_order(ZL._read_json(p))["wmm_partie"][1]["polprodukty"]["P1"]["operacje"][0]["dostepna"]
+    updated = ZP.update_zlecenie("0073", przelicz_bom=True)
+    assert updated["pozostalo"] == 14
+    detail = API._planista_mobile_order(updated)
+    first, second = [part["polprodukty"]["P1"] for part in detail["wmm_partie"]]
+    assert first["aktualny_plan_do_wykonania"] == 0
+    assert first["do_wykonania"] == 10
+    assert all(op["wykonana"] for op in first["operacje"])
+    assert second["do_wykonania"] == 14
+    assert second["operacje"][0]["dostepna"]
+    assert batch_progress_rows(updated)[1]["P1"]["operacje"] == first["operacje"]
+    assert batch_progress_rows(updated)[2]["P1"]["operacje"] == second["operacje"]
+    html = _work_order_html(updated)
+    part_one, part_two = html.split("data-part='2'>")
+    assert "WM:PLANISTA:ORDER:0073:PART:1" in part_one
+    assert "WM:PLANISTA:ORDER:0073:PART:2" in part_two
+    assert "Wiercenie: 10/10 szt." in part_one
+    assert "Wiercenie · 0/14 szt." in part_two
+    for op in ["Cięcie", "Wiercenie"]:
+        updated = _complete_batch(ZL._read_json(p), p, 2, "P1", op, "Tester", "")
+    assert updated["wykonano_polprodukty"]["P1"] == 24
+    assert updated["postep_operacji_polproduktow"]["P1"] == {"Cięcie": 24, "Wiercenie": 24}
+    assert updated["wykonano"] == 10
+    assert "materialy_rozliczono_do" not in updated
