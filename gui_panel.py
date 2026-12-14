@@ -497,6 +497,7 @@ try:
         else:
             # awaryjnie pokaż etykietę, żeby nie było pusto
             ttk.Label(frame, text="Panel Dyspozycji – załadowano").pack(pady=12)
+        return tab
 except Exception:
     def panel_zlecenia(root, frame, login=None, rola=None):
         clear_frame(frame)
@@ -1176,7 +1177,7 @@ def uruchom_panel(root, login, rola):
             if flow:
                 flow.end()
 
-    def _wm_open_module(module_key: str, object_id: str = "") -> bool:
+    def _wm_open_module(module_key: str, object_id: str = "", *, exact: bool = False) -> bool:
         """Przełącz główny obszar WM na moduł źródłowy bez tworzenia Toplevel."""
         aliases = {
             "planista": "planowanie",
@@ -1221,12 +1222,23 @@ def uruchom_panel(root, login, rola):
         except Exception:
             pass
 
-        result = otworz_panel(
-            target[0],
-            target[1],
-            object_id=str(object_id or "").strip(),
-        )
-        return result is not None
+        wanted = str(object_id or "").strip()
+        if exact and (not wanted or key not in _wm_search_allowed_modules()):
+            return False
+        result = otworz_panel(target[0], target[1], object_id="" if exact else wanted)
+        if not exact:
+            return result is not None
+        focus = getattr(result, "focus_object", None)
+        if not callable(focus) or not focus(wanted):
+            return False
+        if key == "planowanie":
+            editor = getattr(result, "edit_order", None)
+            if callable(editor):
+                editor()
+        elif key == "narzedzia":
+            from gui_narzedzia import open_tool_from_external_context
+            open_tool_from_external_context(root, wanted)
+        return True
 
     setattr(root, "_wm_open_module", _wm_open_module)
 

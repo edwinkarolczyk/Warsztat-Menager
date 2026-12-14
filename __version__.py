@@ -1,4 +1,5 @@
-# version: 5.9
+# version: 6.0
+# 6.0: WM 1.1.4 - kolorowe podsumowanie i odnośniki do konkretnych pozycji.
 # 5.9: WM 1.1.3 - kompletna karta robocza dla każdej partii.
 # 5.8: WM 1.1.2 - podgląd partii w edytorze i osobne karty A4.
 # 5.7: WM 1.1.1 - osobna lista i rozkrój cięcia dla każdej partii.
@@ -43,7 +44,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.1.3"
+__version__ = "1.1.4"
 
 
 def get_version() -> str:

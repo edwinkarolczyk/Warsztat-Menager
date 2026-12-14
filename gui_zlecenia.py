@@ -2074,6 +2074,21 @@ class ZleceniaView(ttk.Frame):
         else:
             messagebox.showinfo("Synchronizacja z Planistą", summary, parent=self)
 
+    def focus_object(self, disposition_id: str) -> bool:
+        """Pokaż wskazaną dyspozycję w jej liście, bez akcji wykonania."""
+        wanted = str(disposition_id or "").strip()
+        if not wanted:
+            return False
+        if wanted not in self._order_ids:
+            self._refresh(force=True)
+        if wanted not in self._order_ids or not self.tree.exists(wanted):
+            return False
+        self.tree.selection_set(wanted)
+        self.tree.focus(wanted)
+        self.tree.see(wanted)
+        self.tree.focus_set()
+        return True
+
     def _on_double_click(self, event: Any) -> None:
         del event
         selection = self.tree.selection()

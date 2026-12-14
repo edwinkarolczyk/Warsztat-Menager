@@ -46,6 +46,8 @@ jobs:
       - name: Compile whole repository
         run: |
           python -m compileall -q .
+      - name: Verify colored login links and exact row selection
+        run: xvfb-run -a pytest -q tests/test_login_summary_runtime.py
       - name: Verify the order editor with saved production parts
         run: xvfb-run -a pytest -q tests/test_planista_parts_ui.py
       - name: Run tool disposition bidirectional sync regressions

@@ -59,3 +59,67 @@ def test_login_marker_persists_last_login_and_task_state(monkeypatch, tmp_path):
     assert state["edwin"]["tool_tasks"] == [
         "001|Tokarka|Wymień osłonę"
     ]
+
+
+def _linked_snapshot():
+    return _snapshot(
+        now=datetime(2026, 12, 14, 8, 0, tzinfo=timezone.utc),
+        unread_pm=[{"id": "p1", "from": "Test", "subject": "Powitanie", "body": "Treść"}],
+        active_dysp=[{"id": "D-1", "status": "nowa", "tytul": "Przegląd", "termin": "2026-12-01"}],
+        tool_tasks=[{"tool": "055", "tool_name": "Wiertarka", "task": "Sprawdź"}],
+        planista_reminders=[
+            {"id": "0052", "severity": "warning", "text": "0052 · Nie wysłano"},
+            {"id": "0072", "severity": "urgent", "text": "0072 · Po terminie"},
+        ],
+    )
+
+
+def test_summary_links_use_exact_ids_and_keep_urgency():
+    sections = LSR.summary_sections(_linked_snapshot())
+    rows = {item["target"]: item for _, items in sections for item in items}
+    assert rows[("planowanie", "0072")]["severity"] == "urgent"
+    assert rows[("planowanie", "0052")]["severity"] == "warning"
+    assert rows[("zlecenia", "D-1")]["severity"] == "urgent"
+    assert rows[("narzedzia", "055")]["severity"] == "tool"
+    assert rows[("pm", "p1")]["severity"] == "message"
+
+
+def test_summary_clicks_specific_row_and_only_reads_clicked_pm(monkeypatch):
+    import tkinter as tk
+
+    import pytest
+    from services import messages_service
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(str(exc))
+    root.active_login = "Edwin"
+    calls = []
+    root._wm_open_module = lambda key, oid, **kwargs: calls.append((key, oid, kwargs)) or True
+    inbox = _linked_snapshot()["unread_pm"]
+    monkeypatch.setattr(LSR, "build_login_summary", lambda _who: _linked_snapshot())
+    monkeypatch.setattr(messages_service, "list_inbox", lambda _who: inbox)
+    monkeypatch.setattr(messages_service, "mark_read", lambda who, oid: calls.append((who, oid)))
+
+    def all_widgets(widget):
+        yield widget
+        for child in widget.winfo_children():
+            yield from all_widgets(child)
+
+    try:
+        assert LSR.show_login_summary(root, "Edwin")
+        root.update_idletasks()
+        assert calls == []
+        buttons = {w.cget("text"): w for w in all_widgets(root) if isinstance(w, tk.Button)}
+        first = next(w for caption, w in buttons.items() if "0052" in caption)
+        second = next(w for caption, w in buttons.items() if "0072" in caption)
+        assert first.cget("background") != second.cget("background")
+        message = next(w for caption, w in buttons.items() if "Powitanie" in caption)
+        message.invoke()
+        assert calls == [("Edwin", "p1")]
+        second.invoke()
+        assert calls[-1] == ("planowanie", "0072", {"exact": True})
+        assert not first.winfo_exists()
+    finally:
+        root.destroy()

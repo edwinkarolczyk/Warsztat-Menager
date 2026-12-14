@@ -1,5 +1,8 @@
 # Changelog
 
+## WM 1.1.4
+- Podsumowanie po zalogowaniu rozróżnia kolorem pilne sprawy, przypomnienia, dyspozycje, narzędzia i wiadomości. Kliknięcie przenosi do wskazanej pozycji.
+
 ## WM 1.1.3
 - Domyślna karta partii nie drukuje rysunków rozkroju. Można je włączyć w Ustawienia → Planista.
 - Zlecenie podzielone na partie drukuje wyłącznie osobne, kompletne karty robocze partii. Tabela półproduktów, ilości i rozkrój dotyczą danej partii, a numer zlecenia i rezerwacje pozostają wspólne.

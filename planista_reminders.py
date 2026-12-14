@@ -127,7 +127,10 @@ def collect_reminders(orders, registry, options, *, now=None):
             if len(parts) > 4:
                 amounts += " + …"
             part_text = f" · partie ({len(parts)}): {amounts} szt."
-        alerts.append((priority, {"id": oid, "text": f"{prefix}: {label}{due_text}{part_text}"}))
+        severity = "urgent" if priority[0] == 0 or state == PRINT_ERROR else "warning"
+        alerts.append((priority, {
+            "id": oid, "severity": severity, "text": f"{prefix}: {label}{due_text}{part_text}",
+        }))
     return [row for _, row in sorted(alerts, key=lambda item: item[0])]
 
 

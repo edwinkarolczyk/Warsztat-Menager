@@ -338,6 +338,66 @@ def build_login_summary(login: str) -> dict[str, Any]:
     return result
 
 
+def summary_sections(snapshot):
+    """Przypisz każdej pozycji własny identyfikator, nie indeks w liście."""
+    sections = []
+
+    def row(text, severity, module="", oid="", details=""):
+        item = {"text": text, "severity": severity, "details": details}
+        if module and oid:
+            item["target"] = (module, str(oid))
+        return item
+
+    reminders = snapshot.get("planista_reminders", [])
+    if reminders:
+        sections.append(("Planista · przypomnienia", [
+            row(f"{'Pilne' if item.get('severity') == 'urgent' else 'Uwaga'} · {item['text']}",
+                "urgent" if item.get("severity") == "urgent" else "warning",
+                "planowanie", item.get("id"))
+            for item in reminders
+        ]))
+
+    messages = snapshot.get("unread_pm", [])
+    if messages:
+        sections.append(("Wiadomości prywatne", [
+            row(f"{item.get('from') or '?'}: {item.get('subject') or '(bez tematu)'}"
+                f" · {_fmt_dt(item.get('ts'))}", "message", "pm", item.get("id"))
+            for item in messages
+        ]))
+
+    dispatches = snapshot.get("active_dysp", [])
+    if dispatches:
+        today = (snapshot.get("now") or _now_utc()).astimezone().date()
+        entries = []
+        for item in dispatches:
+            status = str(item.get("status") or "").replace("_", " ").capitalize()
+            title = item.get("tytul") or item.get("opis") or item.get("id") or "Dyspozycja"
+            due = _parse_dt(item.get("termin") or item.get("deadline"))
+            overdue = bool(due and due.astimezone().date() < today)
+            entries.append(row(f"{'Po terminie' if overdue else status} · {title}",
+                               "urgent" if overdue else "dispatch",
+                               "zlecenia", item.get("id") or item.get("nr") or item.get("kod") or item.get("numer")))
+        sections.append(("Dyspozycje związane z Tobą", entries))
+
+    tasks = snapshot.get("tool_tasks", [])
+    if tasks:
+        sections.append(("Zadania narzędzi", [
+            row(f"{item.get('tool') or '—'} · {item.get('tool_name') or 'Narzędzie'}"
+                f": {item.get('task') or 'Zadanie'}", "tool", "narzedzia", item.get("tool"))
+            for item in tasks
+        ]))
+
+    activity = snapshot.get("activity", [])
+    if activity:
+        sections.append(("Zmiany konta", [
+            row(f"{_fmt_dt(item.get('ts'))} · {_short_event(item)}",
+                "history", "history", str(index),
+                details="To wpis historii konta, a nie odnośnik do zlecenia.")
+            for index, item in enumerate(activity, 1)
+        ]))
+    return sections
+
+
 def _center_window(win, root) -> None:
     try:
         win.update_idletasks()
@@ -429,90 +489,144 @@ def show_login_summary(root, login: str) -> bool:
     ):
         ttk.Label(stats, text=text, style="WM.Card.TLabel", padding=(10, 6)).pack(side="left", padx=(0, 8))
 
-    box = tk.Text(
-        outer,
-        height=14,
-        wrap="word",
-        borderwidth=0,
-        highlightthickness=0,
-        padx=8,
-        pady=8,
-    )
-    box.pack(fill="both", expand=True)
+    from ui_theme import get_theme_color
 
-    lines: list[str] = []
-    reminders = snapshot.get("planista_reminders", [])
-    if reminders:
-        lines.append(f"PLANISTA — PRZYPOMNIENIA: {len(reminders)}")
-        for row in reminders:
-            lines.append(f"  • {row['text']}")
-        lines.append("")
+    def color(name, fallback):
+        return get_theme_color(name, fallback=fallback)
 
-    new_pm = snapshot["new_pm"]
-    if unread:
-        lines.append(f"WIADOMOŚCI PRYWATNE — {len(unread)} nieprzeczytanych")
-        source = new_pm if previous is not None and new_pm else unread
-        for msg in source[:6]:
-            who = str(msg.get("from") or "?")
-            subject = str(msg.get("subject") or "(bez tematu)")
-            lines.append(f"  • {_fmt_dt(msg.get('ts'))}  {who}: {subject}")
-        if len(source) > 6:
-            lines.append(f"  • … i jeszcze {len(source) - 6}")
-        lines.append("")
+    background = color("bg", "#181a1d")
+    r, g, b = win.winfo_rgb(background)
+    dark = (0.2126 * r + 0.7152 * g + 0.0722 * b) < 32768
+    palette = {
+        "urgent": ("#4d2328", "#ffd2d4") if dark else ("#ffe1e3", "#791923"),
+        "warning": ("#453519", "#ffe4a8") if dark else ("#fff0c8", "#604500"),
+        "dispatch": ("#213950", "#d0e9ff") if dark else ("#e0f0ff", "#16416c"),
+        "tool": ("#1e3d32", "#c5f6db") if dark else ("#def5e6", "#155838"),
+        "message": ("#3b2c51", "#eedcff") if dark else ("#eee4ff", "#48236c"),
+        "history": ("#30333a", "#ebedf3") if dark else ("#edf0f5", "#323b49"),
+    }
+    scroll_area = ttk.Frame(outer, style="WM.TFrame")
+    scroll_area.pack(fill="both", expand=True)
+    canvas = tk.Canvas(scroll_area, background=background, borderwidth=0,
+                       highlightthickness=0, width=740, height=330, takefocus=0)
+    scrollbar = ttk.Scrollbar(scroll_area, command=canvas.yview)
+    canvas.configure(yscrollcommand=scrollbar.set)
+    scrollbar.pack(side="right", fill="y")
+    canvas.pack(side="left", fill="both", expand=True)
+    card_list = ttk.Frame(canvas, style="WM.TFrame")
+    content = canvas.create_window((0, 0), window=card_list, anchor="nw")
+    wrap_widgets = []
 
-    changed_dysp = snapshot["changed_dysp"]
-    if active_dysp:
-        title = "DYSPOZYCJE ZWIĄZANE Z TOBĄ"
-        if previous is not None and changed_dysp:
-            title += f" — {len(changed_dysp)} zmienione od ostatniego logowania"
-        lines.append(title)
-        source = changed_dysp if previous is not None and changed_dysp else active_dysp
-        for row in source[:6]:
-            status = str(row.get("status") or "").replace("_", " ").title()
-            title_value = str(row.get("tytul") or row.get("opis") or row.get("id") or "Dyspozycja")
-            lines.append(f"  • [{status}] {title_value}")
-        if len(source) > 6:
-            lines.append(f"  • … i jeszcze {len(source) - 6}")
-        lines.append("")
+    def resize(event):
+        canvas.itemconfigure(content, width=event.width)
+        for widget in wrap_widgets:
+            widget.configure(wraplength=max(100, event.width - 34))
 
-    if tasks:
-        lines.append("AKTYWNE ZADANIA NARZĘDZI PRZYPISANE DO CIEBIE")
-        for task in tasks[:6]:
-            tool_label = " ".join(part for part in (task.get("tool", ""), task.get("tool_name", "")) if part).strip()
-            lines.append(f"  • {tool_label}: {task.get('task', 'Zadanie')}")
-        if len(tasks) > 6:
-            lines.append(f"  • … i jeszcze {len(tasks) - 6}")
-        lines.append("")
+    def wheel(event):
+        number = getattr(event, "num", 0)
+        delta = getattr(event, "delta", 0)
+        canvas.yview_scroll(-1 if number == 4 or delta > 0 else 1, "units")
+        return "break"
 
-    if activity:
-        lines.append("ZMIANY OD OSTATNIEGO LOGOWANIA")
-        for row in activity[:8]:
-            lines.append(f"  • {_fmt_dt(row.get('ts'))}  {_short_event(row)}")
-        if len(activity) > 8:
-            lines.append(f"  • … i jeszcze {len(activity) - 8}")
+    def bind_wheel(widget):
+        for event in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            widget.bind(event, wheel)
 
-    if not lines:
-        lines.append("Brak nowych zmian wymagających Twojej uwagi.")
+    bind_wheel(canvas)
+    bind_wheel(card_list)
+    canvas.bind("<Configure>", resize)
+    card_list.bind("<Configure>", lambda _event: canvas.configure(scrollregion=canvas.bbox("all")))
 
-    box.insert("1.0", "\n".join(lines))
-    box.configure(state="disabled")
+    def open_entry(entry):
+        from tkinter import messagebox
+
+        if _login_key(getattr(root, "active_login", "")) != _login_key(login):
+            win.destroy()
+            return
+        target, object_id = entry.get("target", ("", ""))
+        try:
+            if target == "pm":
+                from services.messages_service import list_inbox, mark_read
+                message = next((msg for msg in list_inbox(login)
+                                if str(msg.get("id") or "") == object_id), None)
+                if message is not None:
+                    show_details(win, str(message.get("subject") or "Wiadomość prywatna"),
+                                 f"Od: {message.get('from') or '—'} · {_fmt_dt(message.get('ts'))}",
+                                 str(message.get("body") or message.get("tresc") or ""))
+                    mark_read(login, object_id)
+                    return
+            elif target == "history":
+                show_details(win, "Zmiana konta", entry["text"], entry.get("details", ""))
+                return
+            elif target:
+                opener = getattr(root, "_wm_open_module", None)
+                if callable(opener) and opener(target, object_id, exact=True):
+                    win.destroy()
+                    return
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception("Nie można otworzyć pozycji podsumowania")
+        messagebox.showinfo("Podsumowanie", "Ta pozycja nie jest już dostępna.", parent=win)
+
+    def show_details(parent, title, caption, body):
+        detail = tk.Toplevel(parent)
+        detail.title(title)
+        detail.transient(parent)
+        ensure_theme_applied(detail)
+        frame = ttk.Frame(detail, padding=12, style="WM.TFrame")
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text=caption, wraplength=500, style="WM.CardLabel.TLabel").pack(
+            anchor="w", fill="x", pady=(0, 8),
+        )
+        if body:
+            contents = tk.Text(frame, wrap="word", width=60, height=11)
+            contents.pack(fill="both", expand=True)
+            contents.insert("1.0", body)
+            contents.configure(state="disabled")
+        ttk.Button(frame, text="Zamknij", command=detail.destroy).pack(anchor="e", pady=(8, 0))
+        detail.bind("<Escape>", lambda _e: detail.destroy())
+
+    def keep_focused_visible(widget):
+        area = canvas.bbox("all")
+        if not area:
+            return
+        y = widget.winfo_y()
+        if y < canvas.canvasy(0):
+            canvas.yview_moveto(y / max(1, area[3]))
+        elif y + widget.winfo_height() > canvas.canvasy(canvas.winfo_height()):
+            canvas.yview_moveto((y + widget.winfo_height() - canvas.winfo_height()) / max(1, area[3]))
+
+    sections = summary_sections(snapshot)
+    for title, entries in sections:
+        heading = ttk.Label(card_list, text=title, style="WM.H1.TLabel")
+        heading.pack(fill="x", pady=(7, 4))
+        bind_wheel(heading)
+        for entry in entries:
+            bg, fg = palette[entry["severity"]]
+            options = dict(text=entry["text"], background=bg, foreground=fg,
+                           anchor="w", justify="left", padx=12, pady=7, wraplength=700)
+            if entry.get("target"):
+                row = tk.Button(
+                    card_list, **options, activebackground=fg, activeforeground=bg,
+                    highlightthickness=2, highlightbackground=bg, highlightcolor=fg,
+                    relief="flat", borderwidth=0, cursor="hand2", takefocus=True,
+                    command=lambda item=entry: open_entry(item),
+                )
+                row.bind("<Return>", lambda _event, item=row: item.invoke())
+                row.bind("<FocusIn>", lambda _event, item=row: keep_focused_visible(item))
+            else:
+                row = tk.Label(card_list, **options)
+            row.pack(fill="x", pady=(0, 4))
+            wrap_widgets.append(row)
+            bind_wheel(row)
+    if not sections:
+        ttk.Label(card_list, text="Brak spraw wymagających uwagi.", style="WM.Muted.TLabel").pack(anchor="w")
 
     footer = ttk.Frame(outer, style="WM.TFrame")
     footer.pack(fill="x", pady=(12, 0))
-    ttk.Label(
-        footer,
-        text="PM pozostają nieprzeczytane, dopóki nie otworzysz ich w Czacie.",
-        style="WM.Muted.TLabel",
-    ).pack(side="left")
+    ttk.Label(footer, text="Kliknij pozycję lub wybierz ją klawiszem Tab i naciśnij Enter.",
+              style="WM.Muted.TLabel").pack(side="left")
     ttk.Button(footer, text="Zamknij", command=win.destroy, style="WM.Side.TButton").pack(side="right")
-    open_module = getattr(root, "_wm_open_module", None)
-    if reminders and callable(open_module):
-        def open_planista():
-            if open_module("planowanie", reminders[0]["id"]):
-                win.destroy()
-
-        ttk.Button(footer, text="Otwórz pierwsze zlecenie", command=open_planista,
-                   style="WM.Side.TButton").pack(side="right", padx=8)
 
     try:
         win.bind("<Escape>", lambda _event: win.destroy())
