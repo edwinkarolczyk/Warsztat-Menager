@@ -10,7 +10,9 @@ from typing import Any
 from urllib.parse import unquote, urlparse
 
 from machine_file_guard import file_write_lock
-from planista_batch_progress import batch_state, operation_rows
+from planista_batch_progress import (
+    batch_order_message, batch_state, first_incomplete_part, operation_rows,
+)
 
 
 _EPS = 1e-9
@@ -102,6 +104,9 @@ def _complete_batch(order, order_path, number, code, operation, author, marker):
 
     checked = checks.get(str(number), [])
     if operation not in checked:
+        blocked = batch_order_message(first_incomplete_part(order, parts=parts), number)
+        if blocked:
+            raise ValueError(blocked)
         if not all(op in checked for op in operations[:operations.index(operation)]):
             raise ValueError("Najpierw zakończ poprzednią operację w tej partii.")
         checks[str(number)] = [*checked, operation]
@@ -242,6 +247,16 @@ def _mobile_order(impl: Any, order: dict[str, Any]) -> dict[str, Any]:
             }
         )
 
+    first = first_incomplete_part(order, parts=parts)
+    result["wmm_pierwsza_nieukonczona_partia"] = first
+    for part in parts:
+        blocked = batch_order_message(first, part["numer"])
+        if blocked:
+            part["blokada_kolejnosci"] = blocked
+            for row in part["polprodukty"].values():
+                row.setdefault("blokada_operacji", blocked)
+                for step in row.get("operacje") or []:
+                    step["dostepna"] = False
     result["wmm_polprodukty"] = mobile_semis
     return impl._wmm_revision_item(result)
 

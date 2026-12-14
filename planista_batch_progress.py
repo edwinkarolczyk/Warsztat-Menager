@@ -73,19 +73,44 @@ def batch_progress_rows(order, *, parts=None):
     targets = PS._full_semi_targets(order)
     baseline = PS._preview_stock_baseline(order, targets)
     result = {p["numer"]: {} for p in parts}
-    for code, target in targets.items():
+    ledger = order.get("postep_operacji_partii") or {}
+    for code in dict.fromkeys([*targets, *ledger]):
+        target = targets.get(code) or {}
         operations = [str(op).strip() for op in target.get("czynnosci") or [] if str(op).strip()]
-        if not operations:
+        record = ledger.get(code)
+        if not operations and not record:
             continue
         total = max(0.0, _f(target.get("potrzeba")) - _f(baseline.get(code)))
         plan, checks, problem = batch_state(order, code, parts, operations, total)
+        frozen_counts = record["plan"][1] if record else []
         for part in parts:
             number = part["numer"]
             qty = plan[1][number - 1]
-            if qty > 0:
+            # Zmieniony BOM nie może ukryć niezakończonego, zapisanego planu.
+            frozen_qty = _f(frozen_counts[number - 1]) if number <= len(frozen_counts) else 0
+            if qty > 0 or (problem and frozen_qty > 0):
                 rows = [] if problem else operation_rows(plan, checks, number)
                 result[number][code] = {"operacje": rows, "blokada_operacji": problem}
     return result
+
+
+def first_incomplete_part(order, *, parts=None):
+    """Zakres tylko dla odhaczanych operacji, nie dla osobnego odbioru produktu."""
+    rows = batch_progress_rows(order, parts=parts)
+    if not rows:
+        return None
+    for number, semis in sorted(rows.items()):
+        if any(semi["blokada_operacji"] or
+               any(not step["wykonana"] for step in semi["operacje"])
+               for semi in semis.values()):
+            return number
+    return None
+
+
+def batch_order_message(first_incomplete, number):
+    if first_incomplete is not None and number > first_incomplete:
+        return f"Najpierw zakończ wszystkie operacje w partii {first_incomplete}. Partia {number} jest na razie tylko do podglądu."
+    return ""
 
 
 def guard_replan_scope(order, remaining):

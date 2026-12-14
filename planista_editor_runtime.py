@@ -561,6 +561,12 @@ def _install_order_editor() -> None:
             operation_progress_tree.heading(col, text=label)
             operation_progress_tree.column(col, width=width, anchor=anchor)
         operation_progress_tree.pack(fill="x", pady=(0, 3))
+        undo_button = ttk.Button(
+            semis_tab, text="Cofnij wykonanie operacji…", style="WMCompact.TButton",
+            command=lambda: undo_selected_operation(), state="disabled",
+        )
+        undo_button.pack(anchor="w", pady=(2, 4))
+        operation_progress_tree.bind("<<TreeviewSelect>>", lambda _event: update_undo_button())
         selected_semi_var = tk.StringVar(value="Wybierz półprodukt z listy powyżej.")
         step_var = tk.StringVar(value="")
 
@@ -729,7 +735,16 @@ def _install_order_editor() -> None:
             old_selection = semi_tree.selection()
             preferred_code = old_selection[0] if old_selection else ""
             semi_tree.delete(*semi_tree.get_children())
-            for row in semi_rows(order):
+            visible_semis = list(semi_rows(order))
+            current_codes = {row["kod"] for row in visible_semis}
+            for code in (order.get("postep_operacji_partii") or {}):
+                if code not in current_codes:
+                    visible_semis.append({
+                        "kod": code, "nazwa": f"{code} · zapisany postęp partii",
+                        "potrzeba": 0, "z_magazynu": 0, "do_wykonania": 0,
+                        "wykonano": (order.get("wykonano_polprodukty") or {}).get(code, 0), "pozostalo": 0,
+                    })
+            for row in visible_semis:
                 semi_tree.insert(
                     "",
                     "end",
@@ -904,12 +919,13 @@ def _install_order_editor() -> None:
             parts = saved_parts(order)
             by_part = 0 <= index < len(parts)
             operation_caption.configure(text=(
-                f"Operacje: Partia {index + 1}/{len(parts)} · postęp z WMM."
+                f"Operacje: Partia {index + 1}/{len(parts)} · wybierz odhaczoną operację, aby ją cofnąć."
                 if by_part else
-                "Postęp łączny. Zapisuj operacje w wybranej partii w WMM." if parts else
+                "Postęp łączny. Postęp partii koryguj w tej partii; tu możesz cofnąć wpis bez przypisania." if parts else
                 "Operacje technologiczne (całe zlecenie) — dwuklik w kolumnie „Wykonano”."
             ))
             operation_progress_tree.delete(*operation_progress_tree.get_children())
+            undo_button.configure(state="disabled")
             if not code:
                 return
             import planista_semi_progress_runtime as PS
@@ -927,7 +943,10 @@ def _install_order_editor() -> None:
                 problem = data.get("blokada_operacji")
                 if problem:
                     operation_caption.configure(text=f"Partia {index + 1}/{len(parts)}: {problem}")
-                for row_i, operation in enumerate(data.get("operacje") or []):
+                from planista_operation_undo import recorded_batch_operations
+                rows = data.get("operacje") or recorded_batch_operations(order, code, index + 1)
+                operation_progress_tree.configure(height=max(1, len(rows)))
+                for row_i, operation in enumerate(rows):
                     done_value = operation["wykonano"]
                     goal = operation["do_wykonania"]
                     operation_progress_tree.insert(
@@ -943,6 +962,57 @@ def _install_order_editor() -> None:
                     values=(operation, _fmt(planned), _fmt(done_value),
                             _fmt(max(0.0, planned - done_value))),
                 )
+
+        def selected_undo():
+            from planista_operation_undo import can_correct_whole, is_closed
+
+            selected_semi = semi_tree.selection()
+            selected_op = operation_progress_tree.selection()
+            if not selected_semi or not selected_op or is_closed(order):
+                return None
+            values = operation_progress_tree.item(selected_op[0], "values")
+            if not values or float(str(values[2]).replace(",", ".") or 0) <= 0:
+                return None
+            number = part_mode.current()
+            code = selected_semi[0]
+            if number <= 0 and not can_correct_whole(order, code):
+                return None
+            return code, str(values[0]), number if number > 0 else None
+
+        def update_undo_button():
+            undo_button.configure(state="normal" if selected_undo() else "disabled")
+
+        def undo_selected_operation():
+            nonlocal order
+            from planista_operation_undo import prepare_undo, undo_operation
+
+            selection = selected_undo()
+            if selection is None:
+                return
+            code, operation, number = selection
+            try:
+                fresh = ZL._read_json(ZL._order_path(order["id"]))
+                _, removed = prepare_undo(fresh, code, operation, number=number)
+                scope = f"Partia {number}" if number is not None else "Całe zlecenie (wpis bez partii)"
+                later = "\nCofną się też późniejsze operacje tego półproduktu: " + ", ".join(removed[1:]) if len(removed) > 1 else ""
+                if not messagebox.askyesno(
+                    "Cofnij wykonanie operacji",
+                    f"{scope} · {code}\nCofnąć „{operation}”?{later}\n\n"
+                    "Pozostałe partie i rozliczenia magazynu nie zostaną zmienione.",
+                    default=messagebox.NO,
+                    parent=dlg,
+                ):
+                    return
+                order = undo_operation(
+                    order["id"], code, operation, number=number, expected=fresh,
+                    who=self.login or "system",
+                )
+            except Exception as exc:
+                messagebox.showerror("Cofnij wykonanie operacji", str(exc), parent=dlg)
+                refresh_editor(reset_inputs=False)
+                return
+            refresh_main_selection()
+            refresh_editor(reset_inputs=False)
 
         def edit_operation_progress(event):
             if part_mode.current() > 0 or saved_parts(order):

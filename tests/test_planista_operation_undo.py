@@ -1,0 +1,174 @@
+from copy import deepcopy
+
+import pytest
+
+import bom
+import zlecenia_logika as ZL
+from planista_batch_progress import first_incomplete_part
+from planista_operation_undo import prepare_undo, recorded_batch_operations, undo_operation
+from services.wmm_planista_mobile import _complete_batch
+
+
+@pytest.fixture
+def case(tmp_path, monkeypatch):
+    path = tmp_path / "0042.json"
+    monkeypatch.setattr(ZL, "_order_path", lambda _id: path)
+    monkeypatch.setattr(bom, "compute_bom_for_prd", lambda *a, **k: {})
+    order = {"id": "0042", "ilosc": 24, "pozostalo": 24, "partie": [10, 14], "status": "nowe",
+             "plan_polprodukty": {
+                 "P1": {"potrzeba": 24, "do_wykonania": 24, "czynnosci": ["Cięcie", "Wiercenie", "Spawanie"]},
+                 "P2": {"potrzeba": 24, "do_wykonania": 24, "czynnosci": ["Cięcie"]},
+             }}
+    ZL._write_json(path, order)
+    return path, order
+
+
+def tick(path, part, code, step):
+    return _complete_batch(ZL._read_json(path), path, part, code, step, "test", "")
+
+
+def done_first(path):
+    for step in ("Cięcie", "Wiercenie", "Spawanie"):
+        tick(path, 1, "P1", step)
+    return tick(path, 1, "P2", "Cięcie")
+
+
+def test_gate_is_for_the_entire_previous_batch(case):
+    path, _ = case
+    for step in ("Cięcie", "Wiercenie", "Spawanie"):
+        tick(path, 1, "P1", step)
+    assert first_incomplete_part(ZL._read_json(path)) == 1
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="partii 1"):
+        tick(path, 2, "P1", "Cięcie")
+    assert path.read_bytes() == before
+    tick(path, 1, "P2", "Cięcie")
+    assert first_incomplete_part(ZL._read_json(path)) == 2
+    tick(path, 2, "P1", "Cięcie")
+
+
+def test_undo_keeps_other_party_and_relocks_new_checks(case):
+    path, _ = case
+    done_first(path)
+    original = tick(path, 2, "P1", "Cięcie")
+    before = deepcopy(original)
+    preview, steps = prepare_undo(original, "P1", "Wiercenie", number=1)
+    assert original == before
+    assert steps == ["Wiercenie", "Spawanie"]
+    assert preview["postep_operacji_partii"]["P1"]["checks"] == {"1": ["Cięcie"], "2": ["Cięcie"]}
+    assert preview["postep_operacji_polproduktow"]["P1"] == {"Cięcie": 24}
+    assert "P1" not in preview["wykonano_polprodukty"]
+    assert preview["wykonano_polprodukty"]["P2"] == 10
+    saved = undo_operation("0042", "P1", "Wiercenie", number=1, expected=original, who="Edwin")
+    assert saved["historia"][-1]["kto"] == "Edwin"
+    assert first_incomplete_part(saved) == 1
+    with pytest.raises(ValueError, match="partii 1"):
+        tick(path, 2, "P1", "Wiercenie")
+    tick(path, 1, "P1", "Wiercenie")
+    tick(path, 1, "P1", "Spawanie")
+    tick(path, 2, "P1", "Wiercenie")
+
+
+def test_blocked_plan_still_shows_frozen_checks_for_correction(case):
+    path, _ = case
+    order = tick(path, 1, "P1", "Cięcie")
+    order["plan_polprodukty"]["P1"]["czynnosci"] = ["Cięcie nowe", "Wiercenie"]
+    assert [row["nazwa"] for row in recorded_batch_operations(order, "P1", 1)] == ["Cięcie"]
+    corrected, steps = prepare_undo(order, "P1", "Cięcie", number=1)
+    assert steps == ["Cięcie"]
+    assert "postep_operacji_partii" not in corrected
+    assert "P1" not in corrected["postep_operacji_polproduktow"]
+
+
+def test_correction_refuses_confirmed_material_and_conflicting_write(case):
+    path, _ = case
+    original = done_first(path)
+    changed = {**original, "materialy_rozliczono_do": 1}
+    with pytest.raises(ValueError, match="rozliczono materiał"):
+        prepare_undo(changed, "P1", "Wiercenie", number=1)
+    with pytest.raises(ValueError, match="zakończone"):
+        prepare_undo({**original, "status": "zakończone"}, "P1", "Wiercenie", number=1)
+    ZL._write_json(path, {**original, "termin": "2027-01-03"})
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="zmieniło się"):
+        undo_operation("0042", "P1", "Cięcie", number=1, expected=original, who="Edwin")
+    assert path.read_bytes() == before
+
+
+def test_undo_aggregate_preserves_implicit_earlier_steps(case):
+    _, order = case
+    order["wykonano_polprodukty"] = {"P1": 10}
+    result, steps = prepare_undo(order, "P1", "Wiercenie")
+    assert steps == ["Wiercenie", "Spawanie"]
+    assert result["postep_operacji_polproduktow"]["P1"] == {"Cięcie": 10}
+    assert not result["wykonano_polprodukty"]
+    order["nadprodukcja_polproduktow_zaksiegowana"] = {"P1": 2}
+    with pytest.raises(ValueError, match="Magazynu"):
+        prepare_undo(order, "P1", "Wiercenie")
+
+
+def test_wm_button_corrects_checked_row_only_after_confirmation(case, monkeypatch):
+    import tkinter as tk
+    from tkinter import ttk
+    import planista_editor_runtime as editor
+    import gui_planowanie  # noqa: F401 - install the same editor as WM
+    from gui_planista_panel import PlanistaPanel
+
+    path, _ = case
+    done_first(path)
+    tick(path, 2, "P1", "Cięcie")
+    monkeypatch.setattr(PlanistaPanel, "_selected", lambda self: ZL._read_json(path))
+    monkeypatch.setattr(PlanistaPanel, "refresh", lambda self: None)
+    monkeypatch.setattr(PlanistaPanel, "_update_clock", lambda self: None)
+    prompts = []
+    answers = [False, True]
+
+    def confirm(title, text, **_kw):
+        prompts.append((title, text))
+        return answers.pop(0)
+
+    monkeypatch.setattr(editor.messagebox, "askyesno", confirm)
+    monkeypatch.setattr(editor.messagebox, "showerror", lambda *a, **k: pytest.fail(str(a)))
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(str(exc))
+
+    def widgets(widget):
+        yield widget
+        for child in widget.winfo_children():
+            yield from widgets(child)
+
+    try:
+        panel = PlanistaPanel(root, login="Edwin", rola="brygadzista")
+        panel.pack(fill="both", expand=True)
+        panel.edit_order()
+        root.update()
+        window = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+        nodes = list(widgets(window))
+        notebook = next(w for w in nodes if isinstance(w, ttk.Notebook)
+                        and any(w.tab(tab, "text") == "Półprodukty" for tab in w.tabs()))
+        tab = next(tab for tab in notebook.tabs() if notebook.tab(tab, "text") == "Półprodukty")
+        notebook.select(tab)
+        root.update()
+        part_mode = next(w for w in nodes if isinstance(w, ttk.Combobox)
+                         and "Całe zlecenie" in w.cget("values"))
+        part_mode.current(1)
+        part_mode.event_generate("<<ComboboxSelected>>")
+        root.update()
+        tree = next(w for w in nodes if isinstance(w, ttk.Treeview) and "operacja" in w["columns"])
+        row = next(iid for iid in tree.get_children() if tree.item(iid, "values")[0] == "Wiercenie")
+        tree.selection_set(row)
+        root.update()
+        button = next(w for w in nodes if isinstance(w, ttk.Button) and w.cget("text") == "Cofnij wykonanie operacji…")
+        assert button.instate(["!disabled"])
+        before = path.read_bytes()
+        button.invoke()
+        assert path.read_bytes() == before
+        button.invoke()
+        result = ZL._read_json(path)
+        assert result["postep_operacji_partii"]["P1"]["checks"] == {"1": ["Cięcie"], "2": ["Cięcie"]}
+        assert "Spawanie" in prompts[-1][1]
+    finally:
+        root.destroy()

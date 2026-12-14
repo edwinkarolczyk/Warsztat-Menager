@@ -304,6 +304,8 @@ def test_wmm_batch_post_is_scoped_idempotent_and_updates_aggregate(monkeypatch, 
 
     assert post(None, "Cięcie", "whole")[0] == 400
     assert post(2, "Wiercenie", "bad-order")[0] == 400
+    rejected, error = post(2, "Cięcie", "before-first")
+    assert rejected == 400 and "partii 1" in error["error"]
     assert post(3, "Cięcie", "bad-part")[0] == 400
     revision = impl._wmm_revision(read())
     assert revision != impl._wmm_revision(dict(read(), partie=[11, 13]))
@@ -313,6 +315,9 @@ def test_wmm_batch_post_is_scoped_idempotent_and_updates_aggregate(monkeypatch, 
     ops1, ops2 = [p["polprodukty"]["P1"]["operacje"] for p in parts]
     assert ops1[0]["wykonana"] and ops1[0]["wykonano"] == 40
     assert not ops2[0]["wykonana"] and ops2[0]["do_wykonania"] == 56
+    assert not ops2[0]["dostepna"]
+    assert "partii 1" in parts[1]["polprodukty"]["P1"]["blokada_operacji"]
+    assert post(2, "Cięcie", "first-in-progress")[0] == 400
     assert post(1, "Cięcie", "cut-1", revision)[1]["replayed"]
     assert post(2, "Cięcie", "stale", revision)[0] == 409
     assert post(1, "Cięcie", "already-checked")[0] == 200
@@ -341,10 +346,10 @@ def test_wmm_does_not_guess_which_batch_had_legacy_partial_work(monkeypatch):
         assert "operacje" not in record
     order["postep_operacji_polproduktow"]["P1"]["Cięcie"] = 96
     confident = API._planista_mobile_order(order)
-    for part in confident["wmm_partie"]:
+    for number, part in enumerate(confident["wmm_partie"], 1):
         cut, drill = part["polprodukty"]["P1"]["operacje"]
         assert cut["wykonana"]
-        assert drill["dostepna"]
+        assert drill["dostepna"] == (number == 1)
 
 
 def test_replan_after_batch_progress_keeps_next_batch_writable(tmp_path, monkeypatch):
