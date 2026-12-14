@@ -236,16 +236,25 @@ def _install_order_editor() -> None:
         notebook.grid(row=1, column=0, sticky="nsew", padx=10)
 
         basic_tab = ttk.Frame(notebook, padding=16)
-        realization_tab = ttk.Frame(notebook, padding=16)
-        semis_tab = ttk.Frame(notebook, padding=6)
-        parts_tab = ttk.Frame(notebook, padding=16)
+        details_tab = ttk.Frame(notebook, padding=4)
+        notebook.add(basic_tab, text="Ogólne")
+        notebook.add(details_tab, text="Szczegóły")
+        details = ttk.Notebook(details_tab)
+        details.pack(fill="both", expand=True)
+
+        realization_tab = ttk.Frame(details, padding=16)
+        semis_tab = ttk.Frame(details, padding=6)
+        parts_tab = ttk.Frame(details, padding=16)
         parts_tab.columnconfigure(1, weight=1)
-        requirements_tab = ttk.Frame(notebook, padding=16)
-        notebook.add(semis_tab, text="Półprodukty")
-        notebook.add(realization_tab, text="Gotowy produkt")
-        notebook.add(basic_tab, text="Dane podstawowe")
-        notebook.add(parts_tab, text="Plan i partie")
-        notebook.add(requirements_tab, text="Materiały")
+        requirements_tab = ttk.Frame(details, padding=16)
+        details.add(semis_tab, text="Półprodukty")
+        details.add(realization_tab, text="Gotowy produkt")
+        details.add(parts_tab, text="Plan i partie")
+        details.add(requirements_tab, text="Materiały")
+
+        def open_detail(page):
+            notebook.select(details_tab)
+            details.select(page)
 
         qty = tk.StringVar()
         term = tk.StringVar()
@@ -413,10 +422,15 @@ def _install_order_editor() -> None:
         part_edit_hint = tk.StringVar()
         ttk.Label(parts_tab, textvariable=part_edit_hint, wraplength=800,
                   justify="left").grid(row=4, column=0, columnspan=3, sticky="w", pady=6)
-        ttk.Button(basic_tab, text="Przejdź do planu i partii →",
-                   command=lambda: notebook.select(parts_tab)).grid(
-            row=10, column=1, sticky="w", pady=(5, 0),
-        )
+        shortcuts = ttk.LabelFrame(basic_tab, text="Przejdź do szczegółów", padding=8)
+        shortcuts.grid(row=10, column=0, columnspan=3, sticky="ew", pady=(12, 0))
+        for index, (caption, page) in enumerate((
+            ("Półprodukty", semis_tab), ("Gotowy produkt", realization_tab),
+            ("Plan i partie", parts_tab), ("Materiały", requirements_tab),
+        )):
+            ttk.Button(shortcuts, text=f"{caption} →", command=lambda dest=page: open_detail(dest)).grid(
+                row=index // 2, column=index % 2, sticky="w", padx=(0, 8), pady=2,
+            )
 
         ttk.Label(realization_tab, text="Zamówiono", font=("Arial", 10, "bold")).grid(
             row=0, column=0, sticky="w", padx=(0, 40)
@@ -491,7 +505,7 @@ def _install_order_editor() -> None:
         part_list.pack(fill="x")
         part_state_label = ttk.Label(realization_tab)
         part_state_label.grid(row=7, column=0, columnspan=3, sticky="w", pady=(5, 0))
-        ttk.Button(realization_tab, text="Edytuj partie →", command=lambda: notebook.select(parts_tab)).grid(
+        ttk.Button(realization_tab, text="Edytuj partie →", command=lambda: open_detail(parts_tab)).grid(
             row=7, column=3, sticky="e", pady=(5, 0),
         )
 
@@ -567,6 +581,11 @@ def _install_order_editor() -> None:
             command=lambda: open_unit_progress(),
         )
         unit_button.pack(side="left", padx=(0, 6))
+        semi_complete_button = ttk.Button(
+            operation_actions, text="Odhacz półprodukt…",
+            command=lambda: complete_selected_semiproduct(), state="disabled",
+        )
+        semi_complete_button.pack(side="left", padx=(0, 6))
         undo_button = ttk.Button(
             operation_actions, text="Cofnij wykonanie operacji…", style="WMCompact.TButton",
             command=lambda: undo_selected_operation(), state="disabled",
@@ -774,61 +793,85 @@ def _install_order_editor() -> None:
             req_text.insert("1.0", requirements_text(order))
             req_text.configure(state="disabled")
 
-        def save_basic():
-            nonlocal order
-            fields = edited(meta_fields)
-            if not fields:
-                messagebox.showinfo("Dane zlecenia", "Nie zmieniono terminu, numeru wewnętrznego ani uwag.", parent=dlg)
-                return True
-            try:
-                payload = {key: value.strip() for key, value in fields.items()}
-                if "termin" in payload:
-                    payload["termin"] = GPP._iso_date(payload["termin"])
-                order = ZP.update_zlecenie(
-                    order["id"], **payload, expected_fields={key: disk_base[key] for key in fields},
-                    kto=self.login or "system",
-                )
-            except Exception as exc:
-                messagebox.showerror("Dane zlecenia", str(exc), parent=dlg)
-                return False
-            refresh_main_selection()
-            refresh_editor(reset_group="metadata")
-            return True
+        def plan_save_payload(fields):
+            from math import isfinite
 
-        def save_plan():
-            nonlocal order
-            fields = edited(plan_fields)
-            if not fields:
-                return True
-            try:
-                from math import isfinite
-
-                payload = {}
-                guarded = dict.fromkeys(fields)
-                if "ilosc" in fields or "partie" in fields:
+            payload = {}
+            guarded = set(fields)
+            if "ilosc" in fields or "partie" in fields:
+                try:
                     qty_value = float(qty.get().replace(",", "."))
-                    if not isfinite(qty_value) or qty_value < 0:
-                        raise ValueError("Ilość musi być skończona i nieujemna.")
-                    payload["partie"] = parse_parts(qty_value, part_values.get())
-                    guarded.update({"ilosc": None, "partie": None})
-                    if "ilosc" in fields:
-                        payload["ilosc"] = qty_value
-                if "rzaz_mm" in fields:
+                except ValueError:
+                    raise ValueError("Wpisz poprawną ilość zlecenia.") from None
+                if not isfinite(qty_value) or qty_value < 0:
+                    raise ValueError("Ilość musi być skończona i nieujemna.")
+                payload["partie"] = parse_parts(qty_value, part_values.get())
+                guarded.update(("ilosc", "partie"))
+                if "ilosc" in fields:
+                    payload["ilosc"] = qty_value
+            if "rzaz_mm" in fields:
+                try:
                     cut_value = float(cut.get().replace(",", "."))
-                    if not isfinite(cut_value) or cut_value < 0:
-                        raise ValueError("Rzaz musi być skończony i nieujemny.")
-                    payload["rzaz_mm"] = cut_value
-                if "zezwol_nadprodukcja" in fields:
-                    payload["allow_overproduction"] = bool(fields["zezwol_nadprodukcja"])
-                order = ZP.update_zlecenie(
+                except ValueError:
+                    raise ValueError("Wpisz poprawny rzaz.") from None
+                if not isfinite(cut_value) or cut_value < 0:
+                    raise ValueError("Rzaz musi być skończony i nieujemny.")
+                payload["rzaz_mm"] = cut_value
+            if "zezwol_nadprodukcja" in fields:
+                payload["allow_overproduction"] = bool(fields["zezwol_nadprodukcja"])
+            return payload, guarded
+
+        def save_all(*, offer_metadata_only=True):
+            nonlocal order
+            metadata = edited(meta_fields)
+            plan = edited(plan_fields)
+            if not (metadata or plan):
+                return True
+            try:
+                descriptive = {key: value.strip() for key, value in metadata.items()}
+                if "termin" in descriptive:
+                    descriptive["termin"] = GPP._iso_date(descriptive["termin"])
+            except ValueError as exc:
+                messagebox.showerror("Nie zapisano zmian", str(exc), parent=dlg)
+                return False
+
+            def write(payload, guarded):
+                return ZP.update_zlecenie(
                     order["id"], **payload, expected_fields={key: disk_base[key] for key in guarded},
                     kto=self.login or "system",
                 )
-            except Exception as exc:
-                messagebox.showerror("Plan i partie", str(exc), parent=dlg)
+
+            try:
+                production, guarded_plan = plan_save_payload(plan)
+                order = write({**descriptive, **production}, {*metadata, *guarded_plan})
+            except ValueError as exc:
+                if not (offer_metadata_only and metadata and plan):
+                    messagebox.showerror("Nie zapisano zmian", str(exc), parent=dlg)
+                    return False
+                if not messagebox.askyesno(
+                    "Nie zapisano wszystkich zmian",
+                    f"{exc}\n\nZapisać tylko zmieniony termin, numer wewnętrzny lub uwagi? "
+                    "Plan i partie pozostaną niezapisane.",
+                    default=messagebox.NO,
+                    parent=dlg,
+                ):
+                    return False
+                try:
+                    order = write(descriptive, metadata)
+                except Exception as meta_exc:
+                    messagebox.showerror("Nie zapisano danych zlecenia", str(meta_exc), parent=dlg)
+                    return False
+                refresh_main_selection()
+                refresh_editor(reset_group="metadata")
+                save_feedback.set("Dane zapisane. Plan nadal niezapisany.")
                 return False
+            except Exception as exc:
+                messagebox.showerror("Nie udało się potwierdzić zapisu", str(exc), parent=dlg)
+                return False
+
             refresh_main_selection()
-            refresh_editor(reset_group="plan")
+            refresh_editor(reset_inputs=True)
+            save_feedback.set("Zapisano zmiany.")
             return True
 
         def offer_optional_settlement():
@@ -1121,6 +1164,41 @@ def _install_order_editor() -> None:
             on_semi_select()
             open_unit_progress()
             return "break"
+
+        def complete_selected_semiproduct():
+            nonlocal order
+            from planista_unit_progress import complete_semiproduct, remaining_semiproduct_operations
+
+            selected = semi_tree.selection()
+            if not selected:
+                return
+            code = selected[0]
+            picked = part_mode.current()
+            number = picked if picked > 0 else None
+            try:
+                fresh = load_order()
+                remaining = remaining_semiproduct_operations(fresh, code, number)
+                if not remaining:
+                    messagebox.showinfo("Odhacz półprodukt", "W tej pozycji nie ma już operacji do odhaczenia.", parent=dlg)
+                    return
+                scope = f"Partia {number}" if number is not None else "Całe zlecenie"
+                steps = "\n".join(f"• {op}: +{_fmt(count)} szt." for op, count in remaining)
+                if not messagebox.askyesno(
+                    "Odhacz półprodukt",
+                    f"{scope} · {code}\n\nOznaczyć wszystkie pozostałe operacje jako wykonane?\n{steps}"
+                    "\n\nTo nie potwierdzi gotowych produktów ani nie rozliczy magazynu.",
+                    default=messagebox.NO,
+                    parent=dlg,
+                ):
+                    return
+                order = complete_semiproduct(order["id"], code, number=number, who=self.login or "system",
+                                             expected=fresh)
+            except (OSError, ValueError, RuntimeError) as exc:
+                messagebox.showerror("Odhacz półprodukt", str(exc), parent=dlg)
+                refresh_editor(reset_inputs=False)
+                return
+            refresh_main_selection()
+            refresh_editor(reset_inputs=False)
 
         def open_unit_progress(preferred=""):
             nonlocal order
@@ -1435,7 +1513,7 @@ def _install_order_editor() -> None:
 
         semi_tree.bind("<<TreeviewSelect>>", on_semi_select)
         part_mode.bind("<<ComboboxSelected>>", refresh_semiproduct_table)
-        ttk.Button(semi_edit, text="Zapisz plan", command=save_semi_target).pack(side="left", padx=(6, 4))
+        ttk.Button(semi_edit, text="Zastosuj korektę planu", command=save_semi_target).pack(side="left", padx=(6, 4))
         add_help_button(
             semi_edit,
             "Zmienia docelową ilość zaznaczonego półproduktu i ponownie przelicza zapotrzebowanie.",
@@ -1471,7 +1549,10 @@ def _install_order_editor() -> None:
 
             number = part_mode.current()
             blocked = batch_order_message(scope_cache.get("first"), number)
-            unit_button.configure(state="normal" if code and not blocked and not is_closed(order) else "disabled")
+            can_report = bool(code and not blocked and not is_closed(order))
+            unit_button.configure(state="normal" if can_report else "disabled")
+            semi_complete_button.configure(state="normal" if can_report and (number > 0 or not saved_parts(order))
+                                           else "disabled")
             if pending > 1e-9:
                 surplus_button.pack(side="left", padx=(6, 4))
             else:
@@ -1497,7 +1578,7 @@ def _install_order_editor() -> None:
         production_link.pack(fill="x", pady=(7, 0))
         ttk.Label(production_link, textvariable=proposal_var).pack(side="left")
         ttk.Button(production_link, text="Gotowy produkt →",
-                   command=lambda: notebook.select(realization_tab)).pack(side="right")
+                   command=lambda: open_detail(realization_tab)).pack(side="right")
 
         # Nadaj mniejsze fonty i odstępy wszystkim kontrolkom ttk tej zakładki.
         def apply_compact_style(widget):
@@ -1560,18 +1641,12 @@ def _install_order_editor() -> None:
             refresh_editor(reset_inputs=False)
 
         def print_current():
-            try:
-                parts = parse_parts(qty.get().replace(",", "."), part_values.get())
-                fresh = load_order()
-            except (ValueError, OSError) as exc:
-                messagebox.showerror("Drukuj zlecenie", str(exc), parent=dlg)
-                return
-            if parts != (fresh.get("partie") or []):
+            if edited(meta_fields) or edited(plan_fields):
                 if not messagebox.askyesno(
-                    "Zapisz podział na partie",
-                    "Podział na ekranie jest inny niż zapisany. Zapisać plan i partie, a potem drukować?",
-                    parent=dlg,
-                ) or not save_plan():
+                    "Drukuj zlecenie",
+                    "W edycji są niezapisane zmiany. Zapisać je i drukować?",
+                    default=messagebox.NO, parent=dlg,
+                ) or not save_all(offer_metadata_only=False):
                     return
             oid = str(order.get("id") or "")
             if oid and self.tree.exists(oid):
@@ -1598,20 +1673,27 @@ def _install_order_editor() -> None:
         ttk.Button(footer, text="Zamknij", command=close_editor).pack(side="right")
         ttk.Button(footer, text="Drukuj", command=print_current).pack(side="right", padx=(0, 6))
         dlg.protocol("WM_DELETE_WINDOW", close_editor)
-        data_save_button = ttk.Button(basic_tab, text="Zapisz dane zlecenia", command=save_basic)
-        data_save_button.grid(row=11, column=1, sticky="w", pady=(8, 0))
-        plan_save_button = ttk.Button(parts_tab, text="Zapisz plan i partie", command=save_plan)
-        plan_save_button.grid(row=5, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        save_feedback = tk.StringVar()
+        ttk.Label(footer, textvariable=save_feedback).pack(side="left", padx=(8, 0))
+        save_button = ttk.Button(footer, text="Zapisz zmiany", command=save_all)
+        save_button.pack(side="right", padx=(0, 6))
 
         from planista_catalog_draft import DIRTY_STYLE, configure_dirty_style
         dirty_style = ttk.Style(dlg)
 
         def refresh_save_states(*_args):
             configure_dirty_style(dirty_style)
-            data_save_button.configure(style=DIRTY_STYLE if edited(meta_fields) else "")
-            plan_save_button.configure(style=DIRTY_STYLE if edited(plan_fields) else "")
+            dirty = bool(edited(meta_fields) or edited(plan_fields))
+            save_button.configure(style=DIRTY_STYLE if dirty else "",
+                                  state="normal" if dirty else "disabled")
+            save_feedback.set("Niezapisane zmiany" if dirty else "")
 
-        # Zakładki trzymają własne szkice; zapis tylko jednej strony nie gasi drugiego przycisku.
+        def save_shortcut(_event=None):
+            save_all()
+            return "break"
+
+        dlg.bind("<Control-s>", save_shortcut, add="+")
+
         refresh_editor(reset_inputs=True)
         if dlg.winfo_exists():
             if not scope_cache.get("semis") and not order.get("postep_operacji_partii"):

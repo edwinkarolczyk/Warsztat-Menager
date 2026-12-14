@@ -149,9 +149,9 @@ def test_wm_button_corrects_checked_row_only_after_confirmation(case, monkeypatc
         nodes = list(widgets(window))
         notebook = next(w for w in nodes if isinstance(w, ttk.Notebook)
                         and any(w.tab(tab, "text") == "Półprodukty" for tab in w.tabs()))
-        tab = next(tab for tab in notebook.tabs() if notebook.tab(tab, "text") == "Półprodukty")
-        notebook.select(tab)
+        next(w for w in nodes if isinstance(w, ttk.Button) and w.cget("text") == "Półprodukty →").invoke()
         root.update()
+        assert notebook.tab(notebook.select(), "text") == "Półprodukty"
         part_mode = next(w for w in nodes if isinstance(w, ttk.Combobox)
                          and "Całe zlecenie" in w.cget("values"))
         part_mode.current(1)
@@ -235,7 +235,7 @@ def test_metadata_does_not_validate_or_replan_damaged_part_layout(case, monkeypa
     assert ZL._read_json(path)["uwagi"] == "Kontrola"
 
 
-def test_wm_saves_metadata_while_invalid_plan_is_still_on_screen(case, monkeypatch):
+def test_one_save_from_all_tabs_keeps_invalid_plan_and_saves_valid_changes(case, monkeypatch):
     import tkinter as tk
     from tkinter import ttk
 
@@ -252,6 +252,14 @@ def test_wm_saves_metadata_while_invalid_plan_is_still_on_screen(case, monkeypat
     monkeypatch.setattr(ZL, "_sync_execution_disposition", lambda *a, **k: None)
     monkeypatch.setattr(ZP, "_sync_material_dispositions", lambda *a, **k: None)
     monkeypatch.setattr(editor.messagebox, "showerror", lambda *a, **k: pytest.fail(str(a)))
+    decisions = [False, True]
+    warnings = []
+
+    def choose(_title, message, **_kwargs):
+        warnings.append(message)
+        return decisions.pop(0)
+
+    monkeypatch.setattr(editor.messagebox, "askyesno", choose)
 
     try:
         root = tk.Tk()
@@ -271,20 +279,27 @@ def test_wm_saves_metadata_while_invalid_plan_is_still_on_screen(case, monkeypat
         window = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
         nodes = list(widgets(window))
         notebook = next(w for w in nodes if isinstance(w, ttk.Notebook)
-                        and any(w.tab(tab, "text") == "Dane podstawowe" for tab in w.tabs()))
+                        and any(w.tab(tab, "text") == "Ogólne" for tab in w.tabs()))
         tab = root.nametowidget(next(tab for tab in notebook.tabs()
-                                     if notebook.tab(tab, "text") == "Dane podstawowe"))
-        plan_tab = root.nametowidget(next(tab for tab in notebook.tabs()
-                                          if notebook.tab(tab, "text") == "Plan i partie"))
+                                     if notebook.tab(tab, "text") == "Ogólne"))
+        details = next(w for w in nodes if isinstance(w, ttk.Notebook)
+                       and any(w.tab(page, "text") == "Plan i partie" for page in w.tabs()))
+        plan_tab = root.nametowidget(next(page for page in details.tabs()
+                                          if details.tab(page, "text") == "Plan i partie"))
         quantity, = [w for w in plan_tab.grid_slaves(row=0, column=1) if isinstance(w, ttk.Entry)]
         term, = [w for w in tab.grid_slaves(row=5, column=1) if isinstance(w, tk.Entry)]
         note, = [w for w in tab.grid_slaves(row=7, column=1) if isinstance(w, ttk.Entry)]
+        button, = [w for w in nodes if isinstance(w, ttk.Button) and w.cget("text") == "Zapisz zmiany"]
+        assert button.instate(["disabled"])
         quantity.delete(0, "end")
         quantity.insert(0, "błędna ilość")
         term.delete(0, "end")
         term.insert(0, "15-01-2027")
         note.insert(0, "Zmieniony termin")
-        button = next(w for w in nodes if isinstance(w, ttk.Button) and w.cget("text") == "Zapisz dane zlecenia")
+        assert "CatalogDirty" in button.cget("style")
+        before = path.read_bytes()
+        button.invoke()
+        assert path.read_bytes() == before  # nie ma częściowego zapisu bez zgody
         button.invoke()
         saved = ZL._read_json(path)
         assert saved["uwagi"] == "Zmieniony termin"
@@ -292,10 +307,28 @@ def test_wm_saves_metadata_while_invalid_plan_is_still_on_screen(case, monkeypat
         assert saved["partie"] == existing["partie"]
         assert quantity.get() == "błędna ilość"
         assert saved["postep_operacji_partii"] == existing["postep_operacji_partii"]
-        plan_button = next(w for w in plan_tab.winfo_children() if isinstance(w, ttk.Button)
-                           and w.cget("text") == "Zapisz plan i partie")
-        assert "CatalogDirty" in plan_button.cget("style")
-        assert "CatalogDirty" not in button.cget("style")
+        assert "Plan i partie pozostaną niezapisane" in warnings[-1]
+        assert "CatalogDirty" in button.cget("style")
+
+        note.delete(0, "end")
+        note.insert(0, "Wspólny zapis")
+        next(w for w in nodes if isinstance(w, ttk.Button) and w.cget("text") == "Plan i partie →").invoke()
+        root.update()
+        assert notebook.tab(notebook.select(), "text") == "Szczegóły"
+        assert details.tab(details.select(), "text") == "Plan i partie"
+        quantity.delete(0, "end")
+        quantity.insert(0, "24")
+        grouping = next(w for w in plan_tab.winfo_children() if isinstance(w, ttk.LabelFrame))
+        entry = next(w for w in grouping.winfo_children() if isinstance(w, ttk.Entry))
+        entry.delete(0, "end")
+        entry.insert(0, "10;7;7")
+        button.invoke()
+        combined = ZL._read_json(path)
+        assert combined["partie"] == [10, 7, 7]
+        assert combined["uwagi"] == "Wspólny zapis"
+        assert "podział na partie" in combined["historia"][-1]["co"]
+        assert "uwagi" in combined["historia"][-1]["co"]
+        assert button.instate(["disabled"])
     finally:
         root.destroy()
 
@@ -385,6 +418,13 @@ def test_wm_adds_default_one_from_semiproduct_screen(case, monkeypatch):
     monkeypatch.setattr(PlanistaPanel, "refresh", lambda self: None)
     monkeypatch.setattr(PlanistaPanel, "_update_clock", lambda self: None)
     monkeypatch.setattr(editor.messagebox, "showerror", lambda *a, **k: pytest.fail(str(a)))
+    confirmations = []
+
+    def accept(title, message, **_kwargs):
+        confirmations.append((title, message))
+        return True
+
+    monkeypatch.setattr(editor.messagebox, "askyesno", accept)
 
     try:
         root = tk.Tk()
@@ -405,9 +445,9 @@ def test_wm_adds_default_one_from_semiproduct_screen(case, monkeypatch):
         nodes = list(widgets(window))
         notebook = next(w for w in nodes if isinstance(w, ttk.Notebook)
                         and any(w.tab(tab, "text") == "Półprodukty" for tab in w.tabs()))
-        tab = next(tab for tab in notebook.tabs() if notebook.tab(tab, "text") == "Półprodukty")
-        notebook.select(tab)
+        next(w for w in nodes if isinstance(w, ttk.Button) and w.cget("text") == "Półprodukty →").invoke()
         root.update()
+        assert notebook.tab(notebook.select(), "text") == "Półprodukty"
         semi_tree = next(w for w in nodes if isinstance(w, ttk.Treeview) and "nazwa" in w["columns"])
         semi_tree.selection_set("P1")
         root.update()
@@ -426,6 +466,13 @@ def test_wm_adds_default_one_from_semiproduct_screen(case, monkeypatch):
         steps = next(w for w in nodes if isinstance(w, ttk.Treeview) and "operacja" in w["columns"])
         cut = next(iid for iid in steps.get_children() if steps.item(iid, "values")[0] == "Cięcie")
         assert str(steps.item(cut, "values")[2]) == "1"
+        bulk = next(w for w in nodes if isinstance(w, ttk.Button) and w.cget("text") == "Odhacz półprodukt…")
+        bulk.invoke()
+        completed = ZL._read_json(path)
+        assert completed["wykonano_polprodukty"] == {"P1": 10}
+        assert completed.get("wykonano", 0) == 0
+        assert completed["postep_operacji_partii"]["P1"]["checks"] == {"1": ["Cięcie", "Wiercenie", "Spawanie"]}
+        assert "Cięcie: +9 szt." in confirmations[-1][1]
     finally:
         root.destroy()
 
@@ -462,8 +509,18 @@ def test_editor_defaults_to_current_party_and_uses_same_scope_for_both_tables(ca
         root.update()
         window = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
         nodes = list(widgets(window))
+        outer = next(w for w in nodes if isinstance(w, ttk.Notebook)
+                     and any(w.tab(tab, "text") == "Ogólne" for tab in w.tabs()))
+        assert [outer.tab(page, "text") for page in outer.tabs()] == ["Ogólne", "Szczegóły"]
+        assert outer.tab(outer.select(), "text") == "Ogólne"
         notebook = next(w for w in nodes if isinstance(w, ttk.Notebook)
                         and any(w.tab(tab, "text") == "Półprodukty" for tab in w.tabs()))
+        next(w for w in nodes if isinstance(w, ttk.Button) and w.cget("text") == "Półprodukty →").invoke()
+        root.update()
+        assert outer.tab(outer.select(), "text") == "Szczegóły"
+        assert [notebook.tab(page, "text") for page in notebook.tabs()] == [
+            "Półprodukty", "Gotowy produkt", "Plan i partie", "Materiały",
+        ]
         assert notebook.tab(notebook.select(), "text") == "Półprodukty"
         chooser = next(w for w in nodes if isinstance(w, ttk.Combobox)
                        and "Całe zlecenie" in w.cget("values"))
@@ -493,3 +550,38 @@ def test_editor_defaults_to_current_party_and_uses_same_scope_for_both_tables(ca
         assert path.read_bytes() == before
     finally:
         root.destroy()
+
+
+def test_complete_semiproduct_marks_only_selected_scope_in_one_write(case, monkeypatch):
+    from planista_unit_progress import complete_semiproduct
+
+    path, _ = case
+    existing = _single(path, 1, "P1", "Cięcie", qty=2)
+    real_write = ZL._write_json
+    writes = []
+
+    def write_spy(target, record):
+        writes.append(target)
+        return real_write(target, record)
+
+    monkeypatch.setattr(ZL, "_write_json", write_spy)
+    with pytest.raises(ValueError, match="partii 1"):
+        complete_semiproduct("0042", "P1", number=2, who="Edwin", expected=existing)
+    assert writes == [] and ZL._read_json(path) == existing
+    result = complete_semiproduct("0042", "P1", number=1, who="Edwin", expected=existing)
+    assert writes == [path]
+    assert result["wykonano_polprodukty"] == {"P1": 10}
+    assert result.get("wykonano", 0) == 0
+    assert "materialy_rozliczono_do" not in result
+    assert result["postep_operacji_partii"]["P1"]["checks"] == {"1": ["Cięcie", "Wiercenie", "Spawanie"]}
+    assert first_incomplete_part(result) == 1  # P2 jest nadal niedokończony.
+
+
+def test_complete_semiproduct_rejects_stale_confirmation(case):
+    from planista_unit_progress import complete_semiproduct
+
+    path, previous = case
+    current = _single(path, 1, "P1", "Cięcie")
+    with pytest.raises(ValueError, match="zmieniło"):
+        complete_semiproduct("0042", "P1", number=1, who="Edwin", expected=previous)
+    assert ZL._read_json(path) == current

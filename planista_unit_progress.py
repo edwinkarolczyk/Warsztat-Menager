@@ -83,7 +83,8 @@ def unit_options(order, code, number):
     return operation_rows(plan, checks, number, partial=partial)
 
 
-def write_batch_operation(order, path, number, code, operation, author, marker="", *, increment=None):
+def write_batch_operation(order, path, number, code, operation, author, marker="", *,
+                          increment=None, persist=True, allow_manual=False):
     """Wywołuj wewnątrz blokady pliku. Zapis obejmuje postęp, historię i klucz powtórki."""
     import zlecenia_logika as ZL
     import planista_semi_progress_runtime as PS
@@ -91,7 +92,7 @@ def write_batch_operation(order, path, number, code, operation, author, marker="
     if is_closed(order):
         raise ValueError("To zlecenie jest już zamknięte.")
     parts, plan, checks, partial = _batch_context(
-        order, code, number, allow_manual=increment is not None and operation == MANUAL_STEP,
+        order, code, number, allow_manual=(allow_manual or increment is not None) and operation == MANUAL_STEP,
     )
     row = next((item for item in operation_rows(plan, checks, number, partial=partial)
                 if item["nazwa"] == operation), None)
@@ -140,7 +141,8 @@ def write_batch_operation(order, path, number, code, operation, author, marker="
         return order
     if marker:
         order["wmm_applied_requests"] = [*(order.get("wmm_applied_requests") or []), marker][-2048:]
-    ZL._write_json(path, order)
+    if persist:
+        ZL._write_json(path, order)
     return order
 
 
@@ -164,3 +166,54 @@ def add_units(order_id, code, operation, quantity, *, number, who, expected):
         if operation == MANUAL_STEP and not (PS._full_semi_targets(fresh).get(code) or {}).get("czynnosci"):
             return PS._report_polprodukt_wykonano_unlocked(order_id, code, new_value, kto=who)
         return PS._report_polprodukt_operation_unlocked(order_id, code, operation, new_value, kto=who)
+
+
+def remaining_semiproduct_operations(order, code, number):
+    """Zakres zatwierdzany przez użytkownika przed odhaczeniem całego półproduktu."""
+    rows = unit_options(order, code, number)
+    return [
+        (row["nazwa"], row["do_wykonania"] - row["wykonano"])
+        for row in rows if row["do_wykonania"] - row["wykonano"] > _EPS
+    ]
+
+
+def complete_semiproduct(order_id, code, *, number, who, expected):
+    """Dopisuje wszystkie brakujące kroki w ich kolejności, w jednym zapisie."""
+    from machine_file_guard import file_write_lock
+    import zlecenia_logika as ZL
+    import planista_semi_progress_runtime as PS
+
+    path = ZL._order_path(order_id)
+    with file_write_lock(path, label="odhaczania półproduktu w Planiscie"):
+        fresh = ZL._read_json(path)
+        if fresh != expected:
+            raise ValueError("Zlecenie się zmieniło. Sprawdź aktualne wykonanie i ponów odhaczenie.")
+        remaining = remaining_semiproduct_operations(fresh, code, number)
+        if not remaining:
+            return fresh
+        if number is not None:
+            for operation, _quantity in remaining:
+                write_batch_operation(fresh, path, number, code, operation, who,
+                                      persist=False, allow_manual=True)
+        else:
+            rows = _whole_rows(fresh, code)
+            PS._ensure_tracking_baseline(fresh)
+            fresh["sledzenie_operacji_polproduktow"] = True
+            progress = fresh.setdefault("postep_operacji_polproduktow", {}).setdefault(code, {})
+            for row in rows:
+                goal = row["do_wykonania"]
+                if row["wykonano"] + _EPS < goal:
+                    progress[row["nazwa"]] = goal
+            made = fresh.setdefault("wykonano_polprodukty", {})
+            made[code] = max(PS._f(made.get(code)), rows[-1]["do_wykonania"])
+            if PS._f(fresh.get("wykonano")) <= _EPS and fresh.get("status") == "nowe":
+                fresh["status"] = "w przygotowaniu"
+            fresh.setdefault("historia", []).append({
+                "kiedy": datetime.now().isoformat(timespec="seconds"),
+                "kto": who,
+                "co": f"Odhaczono półprodukt {code} — " + ", ".join(
+                    f"{operation} +{count:g} szt." for operation, count in remaining
+                ),
+            })
+        ZL._write_json(path, fresh)
+        return fresh
