@@ -144,6 +144,23 @@ def _part_semi_columns(semi, weights):
     return columns
 
 
+def order_parts_for_mobile(order):
+    """Plan partii w jednostkach liczbowych i bez zgadywania postępu."""
+    parts = saved_parts(order)
+    weights = _part_weights(order, parts)
+    result = [
+        {"numer": i, "ilosc": qty, "zakres": float(weight), "polprodukty": {}}
+        for i, (qty, weight) in enumerate(zip(parts, weights), 1)
+    ]
+    for code, semi in (order.get("plan_polprodukty") or {}).items():
+        if isinstance(semi, dict):
+            for part, (needed, stock, count) in zip(result, _part_semi_columns(semi, weights)):
+                part["polprodukty"][str(code)] = {
+                    "potrzeba": float(needed), "z_magazynu": float(stock), "do_wykonania": count,
+                }
+    return result
+
+
 def cutting_parts(order, raw_summary, parts):
     """Podziel istniejący plan odcinków; nie przeliczaj BOM, zapasów ani wykonania."""
     from decimal import ROUND_CEILING

@@ -1,5 +1,8 @@
 # Changelog
 
+## WM 1.1.6
+- WMM dostaje plan półproduktów na partię i małe zdjęcie produktu w szczegółach zlecenia. Postęp nadal zapisuje się łącznie.
+
 ## WM 1.1.5
 - Edycja zlecenia: miniatura produktu przy nazwie w Danych podstawowych. Kliknięcie powiększa zdjęcie z kartoteki.
 

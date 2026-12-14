@@ -233,3 +233,31 @@ def test_wmm_planista_detail_exposes_cutting_data(monkeypatch):
     assert raw["dlugosc_sztangi_mm"] == 6000
     assert raw["sztangi_potrzebne"] == 1
     assert detail["historia"][0]["kto"] == "Edwin"
+
+
+def test_wmm_order_exposes_split_plan_and_bounded_product_picture(monkeypatch, tmp_path):
+    import base64
+    from io import BytesIO
+    from PIL import Image
+    import bom
+    from planista_order_parts import order_parts_for_mobile
+    from services.wmm_planista_mobile import _product_card_media
+
+    order = {"produkt": "TEST", "ilosc": 800, "partie": [400, 400],
+             "plan_polprodukty": {"P1": {"potrzeba": 800, "do_wykonania": 800}}}
+    parts = order_parts_for_mobile(order)
+    assert [p["polprodukty"]["P1"]["do_wykonania"] for p in parts] == [400, 400]
+    assert [p["ilosc"] for p in parts] == [400, 400]
+    assert "wykonano" not in parts[0]["polprodukty"]["P1"]
+    assert order_parts_for_mobile(dict(order, ilosc=801)) == []
+    with Image.new("RGB", (2000, 1000), "blue") as photo:
+        photo.save(tmp_path / "produkt.png")
+    monkeypatch.setattr(bom, "get_produkt", lambda code, version: {
+        "nazwa": "Testowy produkt", "zdjecie": "produkt.png",
+    })
+    media = _product_card_media(order, tmp_path)
+    assert media["wmm_produkt_nazwa"] == "Testowy produkt"
+    data = base64.b64decode(media["wmm_produkt_jpeg"])
+    assert len(data) <= 65536
+    with Image.open(BytesIO(data)) as decoded:
+        assert decoded.format == "JPEG" and decoded.size == (320, 160)

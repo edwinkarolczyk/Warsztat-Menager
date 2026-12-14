@@ -41,11 +41,42 @@ def _read_order(order_id: str) -> dict[str, Any]:
     return row
 
 
+def _product_card_media(order, data_dir):
+    """Małe zdjęcie wyłącznie w odpowiedzi autoryzowanego GET szczegółów."""
+    from base64 import b64encode
+    from io import BytesIO
+
+    import bom
+    from planista_product_media_runtime import order_product_preview
+
+    result = {}
+    code = str(order.get("produkt") or "").strip()
+    if not code:
+        return result
+    try:
+        product = bom.get_produkt(code, version=order.get("version") or None)
+        name = str(product.get("nazwa") or "").strip()
+        if name:
+            result["wmm_produkt_nazwa"] = name
+        image = order_product_preview(data_dir, product, (320, 240))
+        if image is not None:
+            buffer = BytesIO()
+            image.convert("RGB").save(buffer, "JPEG", quality=78, optimize=True)
+            blob = buffer.getvalue()
+            if len(blob) <= 64 * 1024:
+                result["wmm_produkt_jpeg"] = b64encode(blob).decode("ascii")
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+        pass
+    return result
+
+
 def _mobile_order(impl: Any, order: dict[str, Any]) -> dict[str, Any]:
     """Rozszerz zlecenie o czytelny postęp półproduktów i operacji."""
     import planista_semi_progress_runtime as PS
+    from planista_order_parts import order_parts_for_mobile
 
     result = dict(order)
+    result["wmm_partie"] = order_parts_for_mobile(order)
     targets = PS._full_semi_targets(order)
     semi_rows = {str(row.get("kod") or ""): row for row in PS.semi_progress_rows(order)}
     tracking = order.get("postep_operacji_polproduktow")
@@ -134,7 +165,10 @@ def _mobile_order(impl: Any, order: dict[str, Any]) -> dict[str, Any]:
 
 
 def _find_mobile_order(impl: Any, order_id: str) -> dict[str, Any]:
-    return _mobile_order(impl, _read_order(order_id))
+    import zlecenia_logika as ZL
+
+    order = _read_order(order_id)
+    return {**_mobile_order(impl, order), **_product_card_media(order, ZL._data_dir())}
 
 
 def install(impl: Any) -> None:

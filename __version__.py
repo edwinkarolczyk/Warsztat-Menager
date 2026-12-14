@@ -1,4 +1,5 @@
-# version: 6.1
+# version: 6.2
+# 6.2: WM 1.1.6 - plan partii i zdjęcie produktu w szczegółach WMM.
 # 6.1: WM 1.1.5 - zdjęcie produktu obok nazwy w edycji zlecenia.
 # 6.0: WM 1.1.4 - kolorowe podsumowanie i odnośniki do konkretnych pozycji.
 # 5.9: WM 1.1.3 - kompletna karta robocza dla każdej partii.
@@ -45,7 +46,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.1.5"
+__version__ = "1.1.6"
 
 
 def get_version() -> str:
