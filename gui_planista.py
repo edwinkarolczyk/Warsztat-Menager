@@ -864,7 +864,8 @@ thead {{ display:table-header-group; }}
 <div class='header'>
   <div class='header-title'>
     <h1>{'PARTIA DO WYKONANIA' if part is not None else 'ZLECENIE DO WYKONANIA'}</h1>
-    <div class='small'>Skanuj QR w WMM, aby otworzyć to zlecenie w Planista.</div>
+    <div class='small'>{"Skanuj QR w WMM, aby otworzyć tę partię." if part is not None
+        else "Skanuj QR w WMM, aby otworzyć to zlecenie w Planista."}</div>
   </div>
   <div class='product-block'>
     {product_image_html}
@@ -893,7 +894,8 @@ thead {{ display:table-header-group; }}
 {warning_html}
 <table class='semi-table'><colgroup><col style='width:32%'><col style='width:18%'><col style='width:31%'><col style='width:19%'></colgroup><thead><tr><th>Półprodukt · {html.escape(str(order.get('id') or ''))}</th><th>Ilości</th><th>Surowiec / długość cięcia</th><th>Operacje</th></tr></thead>
 <tbody>{''.join(rows) or '<tr><td colspan="4">Brak półproduktów</td></tr>'}</tbody></table>
-<div class='operations-note'>Po wykonaniu wszystkich operacji oznacz zlecenie jako wykonane w WM.</div>
+<div class='operations-note'>{"Operacje odhaczaj w tej partii w WMM. Całe zlecenie zamknij w WM dopiero po wykonaniu wszystkich partii." if part is not None
+    else "Po wykonaniu wszystkich operacji oznacz zlecenie jako wykonane w WM."}</div>
 {raw_total_block}
 {cutting_diagrams_block}
 {shortage_block}

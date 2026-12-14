@@ -225,6 +225,7 @@ def test_full_cards_repeat_operations_and_need_400_not_800(monkeypatch):
         assert card.count("Wspólna</td>") == 2
         assert card.count("WM:PLANISTA:ORDER:0052:PART:1") == 1
         assert card.count("WM:PLANISTA:ORDER:0052:PART:2") == 1
+        assert card.count("Całe zlecenie zamknij w WM dopiero po wykonaniu wszystkich partii.") == 2
         assert "Potrzeba: 800" not in card
         assert "412800" not in card
         assert "<svg class='cut-diagram'" not in card
