@@ -2269,6 +2269,7 @@ class SettingsPanel:
         self.tab_paths = ttk.Frame(self.nb)
         self.tab_modules = ttk.Frame(self.nb)
         self.tab_dispatches = ttk.Frame(self.nb)
+        self.tab_planista = ttk.Frame(self.nb)
         self.tab_warehouse = ttk.Frame(self.nb)
         self.tab_users = ttk.Frame(self.nb)
         self.tab_tools = ttk.Frame(self.nb)
@@ -2293,6 +2294,7 @@ class SettingsPanel:
             (self.tab_ogolne, "Ogólne", ""),
             (self.tab_ui, "Wygląd", ""),
             (self.tab_modules, "Moduły", ""),
+            (self.tab_planista, "Planista", ""),
             (self.tab_backup, "Backup", ""),
             (self.tab_advanced, "Zaawansowane", ""),
         ]
@@ -2492,6 +2494,8 @@ class SettingsPanel:
         }
         self._build_manual_config_fields()
         self._build_dispatches_settings_tab()
+        from planista_reminders import mount_settings as mount_planista_reminders
+        mount_planista_reminders(self.tab_planista, self.cfg)
         # U1: Opinie i Statystyki nie są już budowane w Ustawieniach.
 
         # state for lazy creation of magazyn subtabs

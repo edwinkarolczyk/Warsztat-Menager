@@ -1,5 +1,10 @@
 # Changelog
 
+## WM 1.1.0
+- Planista: równy lub ręczny podział zlecenia na partie, bez duplikatów zleceń i rezerwacji.
+- Karta A4 pokazuje ilość każdej partii i miejsce na odhaczenie na papierze.
+- Podsumowanie po zalogowaniu przypomina o nieprzekazanych do druku kartach i terminach. Progi edytuje się w Ustawienia → Planista.
+
 ## Wersja 0.2 - 2026-05-29
 
 ### Najważniejsze zmiany

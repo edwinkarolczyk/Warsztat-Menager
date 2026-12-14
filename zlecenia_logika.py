@@ -601,7 +601,11 @@ def create_zlecenie(
     auto_dyspozycje: bool = True,
     allow_overproduction: bool = False,
     wmm_request_id: str = "",
+    partie=None,
 ):
+    from planista_order_parts import validate_parts
+
+    parts = validate_parts(ilosc, partie) if partie is not None else []
     _ensure_dirs()
     ilosc, rzaz_mm = float(ilosc), max(0.0, float(rzaz_mm))
     plan_pp, bom_sr = build_production_plan(kod_produktu, ilosc, cut_mm=rzaz_mm, version=version, overrides=overrides)
@@ -611,6 +615,8 @@ def create_zlecenie(
         reserved_pp = _reserve_semis(plan_pp, autor, f"zlecenie:{zlec_id}")
         _updated, reserved_raw = reserve_materials(bom_sr, 1, user=autor, context=f"zlecenie:{zlec_id}", with_reserved=True)
     zlec = {"id": zlec_id, "produkt": kod_produktu, "ilosc": ilosc, "wykonano": 0.0, "status": "nowe", "termin": str(termin or ""), "rzaz_mm": rzaz_mm, "utworzono": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "uwagi": uwagi, "plan_polprodukty": plan_pp, "zapotrzebowanie_surowce": bom_sr, "rezerwacje_polprodukty": reserved_pp, "rezerwacje_surowce": reserved_raw, "materialy_zarezerwowane": bool(reserve), "zezwol_nadprodukcja": bool(allow_overproduction), "historia": [{"kiedy": datetime.now().isoformat(timespec="seconds"), "kto": autor, "co": "utworzenie"}]}
+    if parts:
+        zlec["partie"] = parts
     if not plan_pp:
         zlec["brak_bom"] = True
         zlec["materialy_zarezerwowane"] = False

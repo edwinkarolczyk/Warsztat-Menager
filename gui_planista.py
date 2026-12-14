@@ -524,6 +524,8 @@ def _sorted_work_order_items(order, raw_summary):
 
 
 def _work_order_html(order):
+    from planista_order_parts import parts_html
+
     try:
         raw_summary = ZL.material_bar_summary(order)
     except Exception:
@@ -701,6 +703,9 @@ th {{ background:#eee; }}
 .semi-cell > div:last-child {{ min-width:0; }}
 .semi-thumb {{ display:block; width:15mm; height:15mm; flex:0 0 15mm; object-fit:contain; margin:0; border:0.25mm solid #bbb; }}
 .qty-major {{ display:block; font-size:18pt; line-height:1; }}
+.part-title {{ padding:1mm 0; break-after:avoid; font-size:9pt; }}
+.part-grid {{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1mm; margin-bottom:2mm; }}
+.part-card {{ display:flex; align-items:center; gap:1mm; border:1px solid #777; padding:1mm; break-inside:avoid; font-size:8pt; }}
 .bom-warning {{ border:1px solid #333; padding:1mm; margin-bottom:1.5mm; font-weight:bold; font-size:8pt; }}
 thead {{ display:table-header-group; }}
 .semi-table {{ table-layout:fixed; }}
@@ -750,6 +755,7 @@ thead {{ display:table-header-group; }}
 <div><b>Zmiana zlecenia:</b> {html.escape(order_date)}</div>
 <div><b>Wydruk:</b> {printed_at}</div>
 </div>
+{parts_html(order)}
 {warning_html}
 <table class='semi-table'><colgroup><col style='width:32%'><col style='width:18%'><col style='width:31%'><col style='width:19%'></colgroup><thead><tr><th>Półprodukt · {html.escape(str(order.get('id') or ''))}</th><th>Ilości</th><th>Surowiec / długość cięcia</th><th>Operacje</th></tr></thead>
 <tbody>{''.join(rows) or '<tr><td colspan="4">Brak półproduktów</td></tr>'}</tbody></table>

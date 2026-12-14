@@ -153,6 +153,7 @@ def _should_show_summary(snapshot: Mapping[str, Any]) -> bool:
         or snapshot.get("changed_dysp")
         or snapshot.get("activity")
         or snapshot.get("tool_tasks_changed")
+        or snapshot.get("planista_reminders")
     )
 
 
@@ -370,6 +371,16 @@ def show_login_summary(root, login: str) -> bool:
     except Exception:
         return False
 
+    try:
+        can_view = getattr(root, "_wm_planista_reminders_allowed", None)
+        if callable(can_view) and can_view():
+            from planista_reminders import login_reminders
+            snapshot["planista_reminders"] = login_reminders()
+    except Exception:
+        # Awaria rejestru nie blokuje logowania ani pozostałych podsumowań.
+        import logging
+        logging.getLogger(__name__).exception("Nie można odczytać przypomnień Planisty")
+
     if not _should_show_summary(snapshot):
         return False
 
@@ -430,6 +441,13 @@ def show_login_summary(root, login: str) -> bool:
     box.pack(fill="both", expand=True)
 
     lines: list[str] = []
+    reminders = snapshot.get("planista_reminders", [])
+    if reminders:
+        lines.append(f"PLANISTA — PRZYPOMNIENIA: {len(reminders)}")
+        for row in reminders:
+            lines.append(f"  • {row['text']}")
+        lines.append("")
+
     new_pm = snapshot["new_pm"]
     if unread:
         lines.append(f"WIADOMOŚCI PRYWATNE — {len(unread)} nieprzeczytanych")
@@ -487,6 +505,14 @@ def show_login_summary(root, login: str) -> bool:
         style="WM.Muted.TLabel",
     ).pack(side="left")
     ttk.Button(footer, text="Zamknij", command=win.destroy, style="WM.Side.TButton").pack(side="right")
+    open_module = getattr(root, "_wm_open_module", None)
+    if reminders and callable(open_module):
+        def open_planista():
+            if open_module("planowanie", reminders[0]["id"]):
+                win.destroy()
+
+        ttk.Button(footer, text="Otwórz pierwsze zlecenie", command=open_planista,
+                   style="WM.Side.TButton").pack(side="right", padx=8)
 
     try:
         win.bind("<Escape>", lambda _event: win.destroy())

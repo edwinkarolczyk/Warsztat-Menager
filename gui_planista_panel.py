@@ -510,7 +510,7 @@ class PlanistaPanel(ttk.Frame):
             return menu
 
         print_menu = make_menu(
-            "Wydruki A4", "Wysłano oznacza przekazanie do systemu drukowania, nie potwierdzenie wydruku na papierze.",
+            "Wydruki A4", "Wysłano ≠ potwierdzenie wydruku na papierze.",
         )
         print_menu.add_command(label="Podgląd PDF", command=self.preview_selected_orders)
         print_menu.add_command(label="Drukuj zaznaczone", command=self.print_selected_orders)

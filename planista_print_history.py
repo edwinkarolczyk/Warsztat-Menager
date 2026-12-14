@@ -45,6 +45,9 @@ def print_history_path() -> Path:
 def order_print_fingerprint(order: dict) -> str:
     """Odcisk danych widocznych na karcie, niezależny od historii wydruków."""
     view = {field: order.get(field) for field in _FINGERPRINT_FIELDS}
+    # Bez podziału zachowujemy odcisk dotychczasowych wydruków.
+    if order.get("partie"):
+        view["partie"] = order["partie"]
     payload = json.dumps(view, ensure_ascii=False, sort_keys=True, default=str)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 

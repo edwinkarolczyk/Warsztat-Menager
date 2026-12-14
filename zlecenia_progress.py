@@ -320,6 +320,7 @@ def update_zlecenie(
     korekty_polproduktow=None,
     allow_overproduction=None,
     przelicz_bom=False,
+    partie=None,
     kto="system",
 ):
     p = ZL._order_path(zlec_id)
@@ -327,6 +328,17 @@ def update_zlecenie(
     old_qty = _f(order.get("ilosc"))
     changed, replan = [], False
     pending_snapshot = None
+
+    if partie is not None:
+        from planista_order_parts import validate_parts
+
+        parts = validate_parts(order.get("ilosc") if ilosc is None else ilosc, partie)
+        if parts != (order.get("partie") or []):
+            if parts:
+                order["partie"] = parts
+            else:
+                order.pop("partie", None)
+            changed.append("podział na partie")
 
     if ilosc is not None:
         new_qty = float(ilosc)
@@ -421,8 +433,9 @@ def update_zlecenie(
             }
         )
         ZL._write_json(p, order)
-        ZL._sync_execution_disposition(order, autor=kto)
-        _sync_material_dispositions(order, kto)
+        if changed != ["podział na partie"]:
+            ZL._sync_execution_disposition(order, autor=kto)
+            _sync_material_dispositions(order, kto)
     return order
 
 

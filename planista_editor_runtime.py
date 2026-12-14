@@ -27,6 +27,7 @@ def _install_order_editor() -> None:
     import gui_planista_panel as GPP
     import zlecenia_logika as ZL
     import zlecenia_progress as ZP
+    from planista_order_parts import parse_parts, split_evenly
     from ui_context_help import SearchableCombobox, add_help_button
 
     Panel = GPP.PlanistaPanel
@@ -44,6 +45,30 @@ def _install_order_editor() -> None:
             display = f"{name}  [{code}]"
             rows.append((display, rec))
         return rows
+
+    def parts_fields(parent, row, qty):
+        values = tk.StringVar(master=parent)
+        count = tk.StringVar(master=parent, value="2")
+        group = ttk.LabelFrame(parent, text="Partie produkcyjne (opcjonalnie)", padding=6)
+        group.grid(row=row, column=0, columnspan=3, sticky="ew", pady=(8, 2))
+        controls = ttk.Frame(group)
+        controls.pack(fill="x")
+        ttk.Label(controls, text="Liczba partii:").pack(side="left")
+        ttk.Spinbox(controls, from_=2, to=100, textvariable=count, width=5).pack(side="left", padx=5)
+
+        def divide():
+            try:
+                parts = split_evenly(qty.get().replace(",", "."), count.get())
+            except ValueError as exc:
+                messagebox.showerror("Partie", str(exc), parent=parent)
+                return
+            values.set("; ".join(str(part) for part in parts))
+
+        ttk.Button(controls, text="Rozdziel równo", command=divide).pack(side="left")
+        ttk.Button(controls, text="Usuń podział", command=lambda: values.set("")).pack(side="left", padx=6)
+        ttk.Label(group, text="Ilości kolejnych partii, np. 120; 130; 120; 130").pack(anchor="w", pady=(4, 0))
+        ttk.Entry(group, textvariable=values).pack(fill="x")
+        return values, count
 
     def add_order(self):
         rows = product_values()
@@ -106,6 +131,8 @@ def _install_order_editor() -> None:
             padx=(4, 0),
         )
 
+        part_values, _part_count = parts_fields(frm, 8, qty)
+
         def save():
             rec = by_display.get(product.get().strip())
             if not rec:
@@ -129,6 +156,7 @@ def _install_order_editor() -> None:
                     termin=GPP._iso_date(term.get()),
                     rzaz_mm=cut_value,
                     allow_overproduction=bool(allow_overproduction.get()),
+                    partie=parse_parts(qty_value, part_values.get()),
                 )
             except Exception as exc:
                 messagebox.showerror("Dodaj zlecenie", str(exc), parent=dlg)
@@ -137,7 +165,7 @@ def _install_order_editor() -> None:
             self.refresh()
 
         buttons = ttk.Frame(frm)
-        buttons.grid(row=8, column=0, columnspan=3, sticky="e", pady=(10, 0))
+        buttons.grid(row=9, column=0, columnspan=3, sticky="e", pady=(10, 0))
         ttk.Button(buttons, text="Anuluj", command=dlg.destroy).pack(side="right")
         ttk.Button(buttons, text="Dodaj zlecenie", command=save).pack(side="right", padx=(0, 6))
         frm.columnconfigure(1, weight=1)
@@ -318,6 +346,8 @@ def _install_order_editor() -> None:
             column=2,
             padx=(6, 0),
         )
+
+        part_values, part_count = parts_fields(basic_tab, 10, qty)
 
         ttk.Label(realization_tab, text="Zamówiono", font=("Arial", 10, "bold")).grid(
             row=0, column=0, sticky="w", padx=(0, 40)
@@ -556,6 +586,9 @@ def _install_order_editor() -> None:
 
             if reset_inputs:
                 qty.set(_fmt(qty_value))
+                parts = order.get("partie") or []
+                part_values.set("; ".join(str(part) for part in parts))
+                part_count.set(str(len(parts) or 2))
                 term.set(GPP._display_date(order.get("termin")) or date.today().strftime("%d-%m-%y"))
                 cut.set(_fmt(order.get("rzaz_mm", ZL.DEFAULT_CUT_MM)))
                 internal.set(str(order.get("zlec_wew") or ""))
@@ -623,6 +656,7 @@ def _install_order_editor() -> None:
                     zlec_wew=internal.get().strip(),
                     uwagi=notes.get().strip(),
                     allow_overproduction=bool(allow_overproduction.get()),
+                    partie=parse_parts(qty_value, part_values.get()),
                     kto=self.login or "system",
                 )
             except Exception as exc:

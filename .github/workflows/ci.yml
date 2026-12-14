@@ -78,6 +78,8 @@ jobs:
             tests/test_production_progress_v3.py \
             tests/test_planista_wmm_consistency.py \
             tests/test_order_create_guard.py
+      - name: Run order parts, PDF, login reminders and version regressions
+        run: pytest -q tests/test_planista_parts_reminders.py tests/test_app_version_footer.py
       - name: Run production planning regressions
         run: |
           pytest -q \

@@ -1245,6 +1245,9 @@ def uruchom_panel(root, login, rola):
             and module_active(key, manifest=manifest, cfg=CONFIG_MANAGER)
         }
 
+    setattr(root, "_wm_planista_reminders_allowed",
+            lambda: "planowanie" in _wm_search_allowed_modules())
+
     try:
         from wm_global_search import mount_global_search
         mount_global_search(
