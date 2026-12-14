@@ -242,3 +242,19 @@ def test_part_stock_and_make_add_up_and_keep_non_cut_operations():
     assert [row["plan"]["A"]["do_wykonania"] for row in (one, two)] == [1, 0]
     assert [row["plan"]["A"]["z_magazynu"] for row in (one, two)] == [0, 1]
     assert "Spawanie" in _work_order_html(order)
+
+
+def test_order_product_thumbnail_uses_active_store_and_falls_back_to_original(tmp_path):
+    from PIL import Image
+    from planista_product_media_runtime import order_product_preview
+
+    root = tmp_path / "data"
+    root.mkdir()
+    with Image.new("RGB", (200, 100), "green") as source:
+        source.save(root / "produkt.png")
+        source.save(tmp_path / "outside.png")
+    (root / "broken.jpg").write_text("bad", encoding="utf-8")
+    record = {"zdjecie": "produkt.png", "zdjecie_miniatura": "broken.jpg"}
+    assert order_product_preview(root, record, (68, 46)).size == (68, 34)
+    assert order_product_preview(root, record, (500, 300), original=True).size == (200, 100)
+    assert order_product_preview(root, {"zdjecie": "../outside.png"}, (68, 46)) is None

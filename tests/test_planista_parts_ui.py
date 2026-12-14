@@ -16,7 +16,7 @@ def _widgets(widget):
         yield from _widgets(child)
 
 
-def test_order_editor_shows_saved_parts_and_part_operations(monkeypatch):
+def test_order_editor_shows_saved_parts_and_part_operations(monkeypatch, tmp_path):
     try:
         root = tk.Tk()
     except tk.TclError as exc:
@@ -31,6 +31,15 @@ def test_order_editor_shows_saved_parts_and_part_operations(monkeypatch):
     }
     rows = [{"kod": "P01", "nazwa": "Detal", "potrzeba": 500,
              "z_magazynu": 0, "do_wykonania": 500, "wykonano": 0, "pozostalo": 500}]
+    from PIL import Image
+    import bom
+
+    pic = tmp_path / "produkt.png"
+    Image.new("RGB", (192, 84), "green").save(pic)
+    monkeypatch.setattr(ZL, "_data_dir", lambda: tmp_path)
+    monkeypatch.setattr(bom, "get_produkt", lambda code, version=None: {
+        "nazwa": "Przykładowy detal", "zdjecie": "produkt.png",
+    })
     monkeypatch.setattr(ZL, "_read_json", lambda _path: dict(order))
     monkeypatch.setattr(PS, "semi_progress_rows", lambda _order: rows)
     monkeypatch.setattr(PS, "_full_semi_targets", lambda _order: order["plan_polprodukty"])
@@ -60,6 +69,16 @@ def test_order_editor_shows_saved_parts_and_part_operations(monkeypatch):
         notebook = next(w for w in widgets if isinstance(w, ttk.Notebook))
         tabs = {notebook.tab(w, "text"): w for w in notebook.tabs()}
         assert {"Partie", "Realizacja", "Półprodukty"} <= tabs.keys()
+        product_name = next(w for w in widgets if isinstance(w, ttk.Label)
+                            and w.cget("text") == "Przykładowy detal [TEST]")
+        button = next(w for w in product_name.master.winfo_children() if isinstance(w, ttk.Button))
+        assert product_name.winfo_ismapped() and button.winfo_ismapped()
+        assert button.image.width() <= 68
+        button.invoke()
+        root.update_idletasks()
+        viewer = next(w for w in windows[0].winfo_children() if isinstance(w, tk.Toplevel))
+        assert viewer.title().startswith("Zdjęcie produktu")
+        viewer.destroy()
         notebook.select(tabs["Realizacja"])
         root.update()
         part_rows = next(w for w in widgets if isinstance(w, ttk.Treeview) and w["columns"] == ("part", "qty"))

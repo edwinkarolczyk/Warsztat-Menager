@@ -1,5 +1,8 @@
 # Changelog
 
+## WM 1.1.5
+- Edycja zlecenia: miniatura produktu przy nazwie w Danych podstawowych. Kliknięcie powiększa zdjęcie z kartoteki.
+
 ## WM 1.1.4
 - Podsumowanie po zalogowaniu rozróżnia kolorem pilne sprawy, przypomnienia, dyspozycje, narzędzia i wiadomości. Kliknięcie przenosi do wskazanej pozycji.
 

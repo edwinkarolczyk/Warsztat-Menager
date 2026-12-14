@@ -285,8 +285,68 @@ def _install_order_editor() -> None:
         )
 
         ttk.Label(basic_tab, text="Produkt").grid(row=1, column=0, sticky="w", pady=4)
-        product_label = ttk.Label(basic_tab)
-        product_label.grid(row=1, column=1, sticky="w", pady=4)
+        product_row = ttk.Frame(basic_tab)
+        product_row.grid(row=1, column=1, sticky="w", pady=4)
+        product_label = ttk.Label(product_row)
+        product_label.pack(side="left")
+        preview_state = {"identity": None, "record": {}}
+
+        def open_product_preview():
+            from PIL import ImageTk
+            from planista_product_media_runtime import order_product_preview
+
+            size = (
+                max(200, min(1050, dlg.winfo_screenwidth() - 150)),
+                max(150, min(760, dlg.winfo_screenheight() - 180)),
+            )
+            image = order_product_preview(
+                ZL._data_dir(), preview_state["record"], size, original=True,
+            )
+            if image is None:
+                messagebox.showinfo("Zdjęcie produktu", "Nie można otworzyć zdjęcia.", parent=dlg)
+                return
+            viewer = tk.Toplevel(dlg)
+            viewer.title(f"Zdjęcie produktu · {product_label.cget('text')}")
+            viewer.transient(dlg)
+            picture = ImageTk.PhotoImage(image, master=viewer)
+            preview = ttk.Label(viewer, image=picture, padding=8)
+            preview.image = picture
+            preview.pack()
+            ttk.Button(viewer, text="Zamknij", command=viewer.destroy).pack(pady=(0, 8))
+            viewer.bind("<Escape>", lambda _event: viewer.destroy())
+
+        product_photo = ttk.Button(product_row, command=open_product_preview, takefocus=True)
+        product_missing = ttk.Label(product_row, text="Brak zdjęcia")
+
+        def refresh_product_photo(order):
+            from PIL import ImageTk
+            import bom
+            from planista_product_media_runtime import order_product_preview
+
+            code = str(order.get("produkt") or "").strip()
+            version = order.get("version") or None
+            identity = (code, version)
+            if identity == preview_state["identity"]:
+                return
+            preview_state["identity"] = identity
+            try:
+                product = bom.get_produkt(code, version=version) if code else {}
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+                product = {}
+            preview_state["record"] = product
+            name = str(product.get("nazwa") or "").strip()
+            product_label.configure(text=f"{name} [{code}]" if name and name != code else code)
+            image = order_product_preview(ZL._data_dir(), product, (68, 46))
+            product_photo.pack_forget()
+            product_missing.pack_forget()
+            if image is not None:
+                product_photo.image = ImageTk.PhotoImage(image, master=dlg)
+                product_photo.configure(image=product_photo.image)
+                product_photo.pack(side="left", padx=(10, 0))
+            else:
+                product_photo.configure(image="")
+                product_photo.image = None
+                product_missing.pack(side="left", padx=(10, 0))
 
         ttk.Label(basic_tab, text="Wersja BOM").grid(row=2, column=0, sticky="w", pady=4)
         version_label = ttk.Label(basic_tab)
@@ -614,7 +674,7 @@ def _install_order_editor() -> None:
                 f"Wersja BOM: {order.get('version') or '—'}{part_caption}"
             )
             order_id_label.configure(text=str(order.get("id") or ""))
-            product_label.configure(text=str(order.get("produkt") or ""))
+            refresh_product_photo(order)
             version_label.configure(text=str(order.get("version") or "—"))
             status_var.set(str(order.get("status") or ""))
 

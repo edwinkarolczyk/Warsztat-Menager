@@ -9,7 +9,7 @@ from pathlib import Path
 from tkinter import filedialog, ttk
 from uuid import uuid4
 
-from PIL import Image, ImageTk
+from PIL import Image, ImageOps, ImageTk
 
 _MEDIA_FIELDS = {"zdjecie": "Zdjęcie produktu"}
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp"}
@@ -67,6 +67,23 @@ def resolve_product_media(data_dir: str | Path, relative_path: str | None) -> Pa
     except ValueError:
         return None
     return candidate if candidate.is_file() else None
+
+
+def order_product_preview(data_dir, product, size, *, original=False):
+    """Przygotuj obraz z kartoteki bez opuszczania aktywnego katalogu danych."""
+    keys = ("zdjecie", "zdjecie_miniatura") if original else ("zdjecie_miniatura", "zdjecie")
+    for key in keys:
+        try:
+            path = resolve_product_media(data_dir, product.get(key))
+            if path is None or path.suffix.casefold() not in _IMAGE_SUFFIXES:
+                continue
+            with Image.open(path) as source:
+                image = ImageOps.exif_transpose(source)
+                image.thumbnail(size, Image.Resampling.LANCZOS)
+                return image.convert("RGBA")
+        except (OSError, ValueError, RuntimeError, Image.DecompressionBombError):
+            continue
+    return None
 
 
 def install_planista_product_media_runtime() -> None:
