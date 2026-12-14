@@ -183,3 +183,26 @@ def mount_settings(parent, cfg):
         feedback.configure(text="Zapisano")
 
     ttk.Button(box, text="Zapisz przypomnienia", command=save).grid(row=3, column=0, sticky="w")
+
+    from planista_order_parts import PRINT_DIAGRAMS_KEY, part_diagrams_enabled
+
+    print_box = ttk.LabelFrame(parent, text="Wydruki A4 partii", padding=12)
+    print_box.pack(fill="x", padx=12, pady=(0, 12))
+    diagrams = tk.BooleanVar(master=print_box, value=part_diagrams_enabled(cfg))
+
+    def save_diagrams():
+        previous = part_diagrams_enabled(cfg)
+        try:
+            cfg.set(PRINT_DIAGRAMS_KEY, diagrams.get())
+            if not cfg.save():
+                raise RuntimeError("Nie można zapisać ustawienia.")
+        except Exception as exc:
+            cfg.set(PRINT_DIAGRAMS_KEY, previous)
+            diagrams.set(previous)
+            messagebox.showerror("Wydruki A4 partii", str(exc), parent=parent)
+
+    ttk.Checkbutton(print_box, text="Drukuj rysunki rozkroju profili",
+                    variable=diagrams, command=save_diagrams).pack(anchor="w")
+    ttk.Label(print_box, text="Bez rysunków karta nadal pokazuje ilości, długości odcinków i rzaz.").pack(
+        anchor="w", pady=(4, 0),
+    )

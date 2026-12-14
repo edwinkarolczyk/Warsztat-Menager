@@ -1,5 +1,9 @@
 # Changelog
 
+## WM 1.1.3
+- Domyślna karta partii nie drukuje rysunków rozkroju. Można je włączyć w Ustawienia → Planista.
+- Zlecenie podzielone na partie drukuje wyłącznie osobne, kompletne karty robocze partii. Tabela półproduktów, ilości i rozkrój dotyczą danej partii, a numer zlecenia i rezerwacje pozostają wspólne.
+
 ## WM 1.1.2
 - Edytor zlecenia: zakładka Partie, lista w Realizacji oraz podgląd planu operacji dla wybranej partii.
 - Karta A4: osobna strona początkowa i nagłówek dla każdej partii, z numerem zlecenia i ilością.

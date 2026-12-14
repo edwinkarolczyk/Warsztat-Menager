@@ -2,6 +2,12 @@
 from decimal import Decimal, InvalidOperation
 
 MAX_PARTS = 100
+PRINT_DIAGRAMS_KEY = "planista.print_part_diagrams"
+
+
+def part_diagrams_enabled(cfg):
+    """Na kartach partii domyślnie zostawiamy kompaktową tabelę cięcia."""
+    return cfg.get(PRINT_DIAGRAMS_KEY, False) is True
 
 
 def _positive_int(value, label):
@@ -110,6 +116,34 @@ def part_quantities(order, amount, parts):
     return _allocate_pieces(_nonnegative(amount), _part_weights(order, parts))
 
 
+def _part_semi_columns(semi, weights):
+    """Trzy kolumny karty zgodne ze sobą: potrzeba = magazyn + do wykonania."""
+    stock = _nonnegative(semi.get("z_magazynu", 0))
+    need = _nonnegative(semi.get("potrzeba"))
+    make = _nonnegative(semi.get("do_wykonania", semi.get("ilosc", need - stock)))
+    counts = _allocate_pieces(make, weights)
+    # Wielkość półproduktu zaokrąglamy globalnie do liczby fizycznych sztuk,
+    # nie osobno w każdej partii. Zapasu nie zaokrąglamy.
+    targets = _allocate_pieces(max(need, sum(counts) + stock), weights)
+    for index, count in enumerate(counts):
+        shortage = max(0, count - targets[index])
+        if shortage:
+            targets[index] += shortage
+            for other in range(len(targets)):
+                shift = min(shortage, max(0, targets[other] - counts[other]))
+                targets[other] -= shift
+                shortage -= shift
+                if not shortage:
+                    break
+    columns = []
+    left = stock
+    for target, count in zip(targets, counts):
+        available = min(left, max(0, target - count))
+        columns.append((count + available, available, count))
+        left -= available
+    return columns
+
+
 def cutting_parts(order, raw_summary, parts):
     """Podziel istniejący plan odcinków; nie przeliczaj BOM, zapasów ani wykonania."""
     from decimal import ROUND_CEILING
@@ -117,30 +151,32 @@ def cutting_parts(order, raw_summary, parts):
     units = {"mm", "milimetr", "milimetry", "milimetrów"}
     weights = _part_weights(order, parts)
     result = [
-        {"number": index, "quantity": qty, "scope": weight, "semis": {}, "raw": {}}
+        {"number": index, "quantity": qty, "scope": weight, "semis": {}, "plan": {}, "raw": {}}
         for index, (qty, weight) in enumerate(zip(parts, weights), 1)
     ]
     saw = _nonnegative(order.get("rzaz_mm", 2))
     allocated_mm = {}
     for code, semi in (order.get("plan_polprodukty") or {}).items():
-        if not isinstance(semi, dict) or not isinstance(semi.get("surowiec"), dict):
+        if not isinstance(semi, dict):
             continue
-        raw = semi["surowiec"]
+        raw = semi["surowiec"] if isinstance(semi.get("surowiec"), dict) else {}
         raw_code = str(raw.get("kod") or raw.get("id") or "").strip()
         info = raw_summary.get(raw_code, {})
         unit = str(info.get("jednostka") or raw.get("jednostka") or "").strip().lower()
         length = _nonnegative(raw.get("ilosc_na_szt"))
-        amount = _nonnegative(semi.get("do_wykonania", semi.get("ilosc", 0)))
-        if not raw_code or unit not in units or not length or not amount:
-            continue
-        for part, count in zip(result, _allocate_pieces(amount, weights)):
-            if count <= 0:
+        linear = bool(raw_code and unit in units and length)
+        for part, (needed, stock, count) in zip(result, _part_semi_columns(semi, weights)):
+            if not needed:
                 continue
-            part["semis"][code] = {
-                "nazwa": semi.get("nazwa") or code,
-                "do_wykonania": count,
-                "surowiec": {**raw, "kod": raw_code, "jednostka": "mm"},
+            plan_row = {
+                **semi, "nazwa": semi.get("nazwa") or code,
+                "potrzeba": needed, "z_magazynu": stock, "do_wykonania": count,
+                "surowiec": {**raw, "kod": raw_code, "jednostka": "mm" if linear else unit},
             }
+            part["plan"][code] = plan_row
+            if count <= 0 or not linear:
+                continue
+            part["semis"][code] = plan_row
             data = part["raw"].setdefault(raw_code, {
                 "nazwa": info.get("nazwa") or raw.get("nazwa") or raw_code,
                 "jednostka": "mm",
