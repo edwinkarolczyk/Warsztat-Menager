@@ -560,12 +560,20 @@ def _install_order_editor() -> None:
             operation_progress_tree.heading(col, text=label)
             operation_progress_tree.column(col, width=width, anchor=anchor)
         operation_progress_tree.pack(fill="x", pady=(0, 3))
+        operation_actions = ttk.Frame(semis_tab)
+        operation_actions.pack(anchor="w", pady=(2, 4))
+        unit_button = ttk.Button(
+            operation_actions, text="Dopisz sztuki…", style="WMCompact.TButton",
+            command=lambda: open_unit_progress(),
+        )
+        unit_button.pack(side="left", padx=(0, 6))
         undo_button = ttk.Button(
-            semis_tab, text="Cofnij wykonanie operacji…", style="WMCompact.TButton",
+            operation_actions, text="Cofnij wykonanie operacji…", style="WMCompact.TButton",
             command=lambda: undo_selected_operation(), state="disabled",
         )
-        undo_button.pack(anchor="w", pady=(2, 4))
+        undo_button.pack(side="left")
         operation_progress_tree.bind("<<TreeviewSelect>>", lambda _event: update_undo_button())
+        semi_tree.bind("<Double-1>", lambda event: open_semi_completed_cell(event))
         selected_semi_var = tk.StringVar(value="Wybierz półprodukt z listy powyżej.")
         step_var = tk.StringVar(value="")
 
@@ -975,7 +983,7 @@ def _install_order_editor() -> None:
             parts = saved_parts(order)
             by_part = 0 <= index < len(parts)
             operation_caption.configure(text=(
-                f"Operacje: Partia {index + 1}/{len(parts)} · wybierz odhaczoną operację, aby ją cofnąć."
+                f"Operacje: Partia {index + 1}/{len(parts)} · dwuklik w „Wykonano” dopisuje sztuki."
                 if by_part else
                 "Postęp łączny. Postęp partii koryguj w tej partii; tu możesz cofnąć wpis bez przypisania." if parts else
                 "Operacje technologiczne (całe zlecenie) — dwuklik w kolumnie „Wykonano”."
@@ -986,7 +994,10 @@ def _install_order_editor() -> None:
                 return
             import planista_semi_progress_runtime as PS
             targets = PS._full_semi_targets(order)
-            operations = [str(value) for value in ((targets.get(code) or {}).get("czynnosci") or [])]
+            from planista_batch_progress import operation_steps
+
+            target = targets.get(code) or {}
+            operations = operation_steps(order, code, target, allow_manual=bool(target) and not parts)
             operation_progress_tree.configure(height=max(1, len(operations)))
             progress = (order.get("postep_operacji_polproduktow") or {}).get(code) or {}
             legacy_done = float((order.get("wykonano_polprodukty") or {}).get(code, 0) or 0)
@@ -1070,8 +1081,130 @@ def _install_order_editor() -> None:
             refresh_main_selection()
             refresh_editor(reset_inputs=False)
 
+        def open_semi_completed_cell(event):
+            if semi_tree.identify_region(event.x, event.y) != "cell" or semi_tree.identify_column(event.x) != "#5":
+                return None
+            code = semi_tree.identify_row(event.y)
+            if not code:
+                return None
+            semi_tree.selection_set(code)
+            on_semi_select()
+            open_unit_progress()
+            return "break"
+
+        def open_unit_progress(preferred=""):
+            nonlocal order
+            from planista_batch_progress import first_incomplete_part
+            from planista_unit_progress import add_units, unit_options
+
+            selection = semi_tree.selection()
+            if not selection:
+                messagebox.showinfo("Dopisz sztuki", "Wybierz półprodukt.", parent=dlg)
+                return
+            code = selection[0]
+            picked = part_mode.current()
+            number = picked if picked > 0 else None
+            try:
+                fresh = load_order()
+                if number is None and saved_parts(fresh):
+                    number = first_incomplete_part(fresh) or 1
+                choices = {row["nazwa"]: row for row in unit_options(fresh, code, number)
+                           if row["mozna_dodac"] + 1e-9 >= 1}
+            except (OSError, ValueError, RuntimeError) as exc:
+                messagebox.showerror("Dopisz sztuki", str(exc), parent=dlg)
+                return
+            if not choices:
+                messagebox.showinfo(
+                    "Dopisz sztuki",
+                    "Brak dostępnych sztuk. Sprawdź plan albo wykonaj poprzednią operację.",
+                    parent=dlg,
+                )
+                return
+            if preferred and preferred not in choices:
+                messagebox.showinfo(
+                    "Dopisz sztuki",
+                    f"Nie można dopisać sztuk do „{preferred}”. Sprawdź poprzednią operację i jej wykonanie.",
+                    parent=dlg,
+                )
+                return
+
+            report = tk.Toplevel(dlg)
+            report.title("Dopisz sztuki półproduktu")
+            report.transient(dlg)
+            report.resizable(False, False)
+            report.grab_set()
+            form = ttk.Frame(report, padding=14)
+            form.pack(fill="both", expand=True)
+            scope = f"Partia {number}" if number is not None else "Całe zlecenie"
+            ttk.Label(form, text=f"{code} · {scope}", font=("Arial", 11, "bold")).pack(anchor="w", pady=(0, 6))
+            op = tk.StringVar(master=report, value=preferred or next(iter(choices)))
+            cb_op = ttk.Combobox(form, textvariable=op, values=tuple(choices), state="readonly", width=39)
+            cb_op.pack(fill="x")
+            explanation = tk.StringVar(master=report)
+            ttk.Label(form, textvariable=explanation).pack(anchor="w", pady=(5, 6))
+            value = tk.StringVar(master=report, value="1")
+            ttk.Label(form, text="Dopisz teraz [szt.]:").pack(anchor="w")
+            entry = ttk.Entry(form, textvariable=value, width=14)
+            entry.pack(anchor="w", pady=(2, 9))
+
+            def update_explanation(*_args):
+                choice = choices[op.get()]
+                explanation.set(
+                    f"Wykonano {_fmt(choice['wykonano'])} / {_fmt(choice['do_wykonania'])} · "
+                    f"Możesz dopisać do {int(choice['mozna_dodac'] + 1e-9)} szt."
+                )
+
+            def cancel(_event=None):
+                report.destroy()
+                dlg.grab_set()
+                return "break"
+
+            def commit(_event=None):
+                nonlocal order
+                raw = value.get().strip()
+                if not raw.isascii() or not raw.isdigit() or len(raw) > 9 or int(raw) <= 0:
+                    messagebox.showwarning("Dopisz sztuki", "Wpisz dodatnią, całkowitą liczbę sztuk.", parent=report)
+                    return "break"
+                choice = choices[op.get()]
+                if int(raw) > choice["mozna_dodac"] + 1e-9:
+                    messagebox.showwarning("Dopisz sztuki", "Ta liczba przekracza dostępne sztuki.", parent=report)
+                    return "break"
+                try:
+                    order = add_units(order["id"], code, op.get(), raw, number=number,
+                                      who=self.login or "system", expected=fresh)
+                except (OSError, ValueError, RuntimeError) as exc:
+                    messagebox.showerror("Dopisz sztuki", str(exc), parent=report)
+                    cancel()
+                    refresh_editor(reset_inputs=False)
+                    return "break"
+                cancel()
+                if number is not None and number < len(part_mode.cget("values")):
+                    part_mode.current(number)
+                refresh_main_selection()
+                refresh_editor(reset_inputs=False)
+                return "break"
+
+            cb_op.bind("<<ComboboxSelected>>", update_explanation)
+            update_explanation()
+            buttons = ttk.Frame(form)
+            buttons.pack(fill="x")
+            ttk.Button(buttons, text="Anuluj", command=cancel).pack(side="right")
+            ttk.Button(buttons, text="Zapisz sztuki", command=commit).pack(side="right", padx=(0, 6))
+            entry.bind("<Return>", commit)
+            report.bind("<Escape>", cancel)
+            report.protocol("WM_DELETE_WINDOW", cancel)
+            entry.focus_set()
+            entry.selection_range(0, "end")
+
         def edit_operation_progress(event):
             if part_mode.current() > 0 or saved_parts(order):
+                if (operation_progress_tree.identify_region(event.x, event.y) == "cell"
+                        and operation_progress_tree.identify_column(event.x) == "#3"):
+                    row = operation_progress_tree.identify_row(event.y)
+                    if row:
+                        values = operation_progress_tree.item(row, "values")
+                        if values:
+                            open_unit_progress(str(values[0]))
                 return "break"
             if operation_progress_tree.identify_region(event.x, event.y) != "cell":
                 return

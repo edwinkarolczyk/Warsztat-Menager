@@ -11,7 +11,7 @@ from urllib.parse import unquote, urlparse
 
 from machine_file_guard import file_write_lock
 from planista_batch_progress import (
-    batch_order_message, batch_state, first_incomplete_part, operation_rows,
+    batch_order_message, batch_state, first_incomplete_part, operation_rows, operation_steps, part_partial,
 )
 
 
@@ -80,58 +80,9 @@ _OP_PATH = re.compile(
 
 
 def _complete_batch(order, order_path, number, code, operation, author, marker):
-    import zlecenia_logika as ZL
-    import planista_semi_progress_runtime as PS
-    from datetime import datetime
-    from planista_order_parts import order_parts_for_mobile
+    from planista_unit_progress import write_batch_operation
 
-    parts = order_parts_for_mobile(order)
-    targets = PS._full_semi_targets(order)
-    target = targets.get(code) or {}
-    operations = [str(x).strip() for x in target.get("czynnosci") or [] if str(x).strip()]
-    if not 1 <= number <= len(parts) or operation not in operations:
-        raise ValueError("Wybrana partia lub operacja nie należy do zlecenia.")
-    if str(order.get("status") or "").casefold() in {"zakończone", "zakończony", "anulowane", "zamknięte"}:
-        raise ValueError("To zlecenie jest już zamknięte.")
-    baseline = PS._preview_stock_baseline(order, targets)
-    total = max(0.0, _f(target.get("potrzeba")) - _f(baseline.get(code)))
-    plan, checks, problem = batch_state(order, code, parts, operations, total)
-    if problem:
-        raise ValueError(problem)
-    qty = plan[1][number - 1]
-    if qty <= 0:
-        raise ValueError("W tej partii nie ma sztuk do wykonania dla tego półproduktu.")
-
-    checked = checks.get(str(number), [])
-    if operation not in checked:
-        blocked = batch_order_message(first_incomplete_part(order, parts=parts), number)
-        if blocked:
-            raise ValueError(blocked)
-        if not all(op in checked for op in operations[:operations.index(operation)]):
-            raise ValueError("Najpierw zakończ poprzednią operację w tej partii.")
-        checks[str(number)] = [*checked, operation]
-        order.setdefault("postep_operacji_partii", {})[code] = {"plan": plan, "checks": checks}
-        PS._ensure_tracking_baseline(order)
-        order["sledzenie_operacji_polproduktow"] = True
-        total_done = sum(q for i, q in enumerate(plan[1], 1) if operation in checks.get(str(i), []))
-        order.setdefault("postep_operacji_polproduktow", {}).setdefault(code, {})[operation] = total_done
-        if operation == operations[-1]:
-            order["wykonano_polprodukty"][code] = total_done
-            if _f(order.get("wykonano")) <= _EPS and order.get("status") == "nowe":
-                order["status"] = "w przygotowaniu"
-        order.setdefault("historia", []).append({
-            "kiedy": datetime.now().isoformat(timespec="seconds"),
-            "kto": author,
-            "co": f"Partia {number}/{len(parts)}: {operation} półproduktu {code} — {qty} szt.",
-        })
-    else:
-        if not marker or marker in (order.get("wmm_applied_requests") or []):
-            return order
-    if marker:
-        order["wmm_applied_requests"] = [*(order.get("wmm_applied_requests") or []), marker][-2048:]
-    # Quantities, audit and idempotency marker are committed together.
-    ZL._write_json(order_path, order)
-    return order
+    return write_batch_operation(order, order_path, number, code, operation, author, marker)
 
 
 def _mobile_order(impl: Any, order: dict[str, Any]) -> dict[str, Any]:
@@ -203,9 +154,10 @@ def _mobile_order(impl: Any, order: dict[str, Any]) -> dict[str, Any]:
             )
             previous_complete = complete
 
-        if parts and operation_names:
+        part_steps = operation_steps(order, code, target)
+        if parts and part_steps:
             total = max(0.0, _f(target.get("potrzeba")) - _f(baseline.get(code)))
-            plan, checks, problem = batch_state(order, code, parts, operation_names, total)
+            plan, checks, problem = batch_state(order, code, parts, part_steps, total)
             for part in parts:
                 number = part["numer"]
                 row = part["polprodukty"].get(code)
@@ -222,7 +174,7 @@ def _mobile_order(impl: Any, order: dict[str, Any]) -> dict[str, Any]:
                     row["aktualny_plan_do_wykonania"] = row["do_wykonania"]
                     row["do_wykonania"] = qty
                     row["potrzeba"] = max(row["potrzeba"], qty + row["z_magazynu"])
-                    row["operacje"] = operation_rows(plan, checks, number)
+                    row["operacje"] = operation_rows(plan, checks, number, partial=part_partial(order, code))
 
         mobile_semis.append(
             {

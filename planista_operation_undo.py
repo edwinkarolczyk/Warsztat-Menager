@@ -3,7 +3,10 @@ from copy import deepcopy
 from datetime import datetime
 from math import isfinite
 
-from planista_batch_progress import batch_state, operation_rows
+from planista_batch_progress import (
+    batch_record, batch_state, done_in_part, operation_record, operation_rows,
+    operation_steps, part_partial, total_for_operation,
+)
 from planista_order_parts import order_parts_for_mobile, saved_parts
 
 _EPS = 1e-9
@@ -26,37 +29,38 @@ def _current_target(order, code):
 
     targets = PS._full_semi_targets(order)
     target = targets.get(code) or {}
-    operations = [str(op).strip() for op in target.get("czynnosci") or [] if str(op).strip()]
+    operations = operation_steps(order, code, target, allow_manual=bool(target))
     need = _qty(target.get("potrzeba"))
     stock = min(need, _qty(PS._preview_stock_baseline(order, targets).get(code)))
     return operations, need, stock
 
 
 def _batch_for_undo(order, code):
-    record = (order.get("postep_operacji_partii") or {}).get(code)
+    record = batch_record(order, code)
     if record:
         # Przy zmienionym BOM czytamy zapisany plan, nie przypisujemy starych
         # odhaczeń do nowej technologii ani innych ilości partii.
         plan = record["plan"]
         checks = record["checks"]
-        return plan, checks
+        return plan, checks, part_partial(order, code)
     operations, need, stock = _current_target(order, code)
     parts = order_parts_for_mobile(order)
     plan, checks, problem = batch_state(order, code, parts, operations, need - stock)
     if problem:
         raise ValueError(problem + " Jeśli to postęp łączny, wybierz „Całe zlecenie”.")
-    return plan, checks
+    return plan, checks, {}
 
 
 def recorded_batch_operations(order, code, number):
     """Pokaż prawdziwe zapisy, również gdy przeliczenie nie przechodzi walidacji."""
-    record = (order.get("postep_operacji_partii") or {}).get(code)
+    record = batch_record(order, code)
     if not record:
         return []
     plan, checks = record["plan"], record["checks"]
     if not 1 <= number <= min(len(plan[0]), len(plan[1])):
         return []
-    return [step for step in operation_rows(plan, checks, number) if step["wykonana"]]
+    return [step for step in operation_rows(plan, checks, number, partial=part_partial(order, code))
+            if step["wykonano"] > _EPS]
 
 
 def can_correct_whole(order, code):
@@ -93,23 +97,23 @@ def prepare_undo(order, code, operation, *, number=None):
     old_made = _qty(made.get(code))
 
     if number is not None:
-        plan, checks = _batch_for_undo(result, code)
+        plan, checks, partial = _batch_for_undo(result, code)
         sizes, counts, steps = plan
         if not 1 <= number <= min(len(sizes), len(counts)) or operation not in steps:
             raise ValueError("Operacji nie ma w zapisanym planie tej partii.")
         key = str(number)
         checked = checks.get(key, [])
-        if operation not in checked:
-            raise ValueError("Wybrana operacja nie jest odhaczona w tej partii.")
-        removed = [op for op in steps[steps.index(operation):] if op in checked]
-        qty = _qty(counts[number - 1])
+        if done_in_part(plan, checks, partial, number, operation) <= _EPS:
+            raise ValueError("Wybrana operacja nie ma postępu w tej partii.")
+        removed = [op for op in steps[steps.index(operation):]
+                   if done_in_part(plan, checks, partial, number, op) > _EPS]
         new_made = old_made
         for op in removed:
-            expected = sum(_qty(count) for i, count in enumerate(counts, 1)
-                           if op in checks.get(str(i), []))
-            if abs(max(old_made, _qty(rows.get(op))) - expected) > _EPS or expected + _EPS < qty:
+            expected = total_for_operation(plan, checks, partial, op)
+            amount = done_in_part(plan, checks, partial, number, op)
+            if abs(max(old_made, _qty(rows.get(op))) - expected) > _EPS or expected + _EPS < amount:
                 raise ValueError("Zapisane sumy nie odpowiadają partiom. WM nie cofnie nieprzypisanych sztuk.")
-            remaining = max(0.0, expected - qty)
+            remaining = max(0.0, expected - amount)
             if remaining > _EPS:
                 rows[op] = remaining
             else:
@@ -122,9 +126,12 @@ def prepare_undo(order, code, operation, *, number=None):
             checks[key] = left
         else:
             checks.pop(key, None)
+        for op in removed:
+            partial.get(key, {}).pop(op, None)
         ledger = result.setdefault("postep_operacji_partii", {})
-        if any(checks.values()):
-            ledger[code] = {"plan": plan, "checks": checks}
+        if any(checks.values()) or any(partial.values()):
+            manual = bool(batch_record(result, code).get("manual"))
+            ledger[code] = operation_record(plan, checks, partial, manual=manual)
         else:
             ledger.pop(code, None)
         if not ledger:

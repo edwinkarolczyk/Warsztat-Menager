@@ -1,4 +1,5 @@
-"""One read-only view of recorded operations for WM, WMM and printed batches."""
+"""Jedno źródło postępu operacji partii dla WM, WMM i wydruku."""
+from math import isfinite
 from planista_order_parts import order_parts_for_mobile
 
 _EPS = 1e-9
@@ -11,11 +12,51 @@ def _f(value):
         return 0.0
 
 
+MANUAL_STEP = "Wykonanie półproduktu"
+
+
+def batch_record(order, code):
+    return (order.get("postep_operacji_partii") or {}).get(code) or {}
+
+
+def operation_steps(order, code, target, *, allow_manual=False):
+    operations = [str(op).strip() for op in target.get("czynnosci") or [] if str(op).strip()]
+    if operations:
+        return operations
+    if allow_manual or batch_record(order, code).get("manual"):
+        return [MANUAL_STEP]
+    return []
+
+
+def part_partial(order, code):
+    return {str(number): dict(rows) for number, rows in (batch_record(order, code).get("progress") or {}).items()}
+
+
+def done_in_part(plan, checks, partial, number, operation):
+    key = str(number)
+    return plan[1][number - 1] if operation in checks.get(key, []) else _f(partial.get(key, {}).get(operation))
+
+
+def total_for_operation(plan, checks, partial, operation):
+    return sum(done_in_part(plan, checks, partial, number, operation)
+               for number in range(1, len(plan[1]) + 1))
+
+
+def operation_record(plan, checks, partial, *, manual=False):
+    record = {"plan": plan, "checks": {i: ops for i, ops in checks.items() if ops}}
+    partial = {i: rows for i, rows in partial.items() if rows}
+    if partial:
+        record["progress"] = partial
+    if manual:
+        record["manual"] = True
+    return record
+
+
 def batch_state(order, code, parts, operations, total):
     """Existing whole-order totals cannot identify which physical batch was done."""
     quantities = [p["polprodukty"].get(code, {}).get("do_wykonania", 0) for p in parts]
     plan = [[p["ilosc"] for p in parts], quantities, operations]
-    record = (order.get("postep_operacji_partii") or {}).get(code)
+    record = batch_record(order, code)
     checks = {i: list(ops) for i, ops in record["checks"].items()} if record else {}
     if record:
         frozen_parts, frozen_quantities, frozen_operations = record["plan"]
@@ -34,10 +75,23 @@ def batch_state(order, code, parts, operations, total):
         plan = record["plan"]
     if abs(sum(quantities) - total) > _EPS:
         return plan, checks, "Ilości partii nie pokrywają pełnego planu półproduktu."
+    partial = part_partial(order, code)
+    for key, steps in partial.items():
+        if not key.isascii() or not key.isdigit() or not 1 <= int(key) <= len(quantities):
+            return plan, checks, "Zapis częściowy nie wskazuje aktywnej partii."
+        for op, raw in steps.items():
+            value = _f(raw)
+            if (op not in operations or op in checks.get(key, []) or not isfinite(value)
+                    or not 0 < value < quantities[int(key) - 1]):
+                return plan, checks, "Zapisano nieprawidłowy postęp częściowy partii."
+    for number in map(int, partial):
+        counts = [done_in_part(plan, checks, partial, number, op) for op in operations]
+        if any(following > before + _EPS for before, following in zip(counts, counts[1:])):
+            return plan, checks, "Postęp częściowy przekracza wykonanie poprzedniej operacji."
     totals = (order.get("postep_operacji_polproduktow") or {}).get(code) or {}
     made = _f((order.get("wykonano_polprodukty") or {}).get(code))
     for op in operations:
-        expected = sum(qty for i, qty in enumerate(quantities, 1) if op in checks.get(str(i), []))
+        expected = total_for_operation(plan, checks, partial, op)
         actual = max(made, _f(totals.get(op)))
         if not record and total > _EPS and abs(actual - total) <= _EPS:
             # Only a fully completed operation can be attributed without guessing.
@@ -50,17 +104,23 @@ def batch_state(order, code, parts, operations, total):
     return plan, checks, ""
 
 
-def operation_rows(plan, checks, number):
-    qty = plan[1][number - 1]
-    operations = plan[2]
-    checked = checks.get(str(number), [])
-    return [
-        {"nazwa": op, "wykonano": qty if op in checked else 0,
-         "do_wykonania": qty, "wykonana": op in checked,
-         "dostepna": qty > 0 and op not in checked and
-         all(prev in checked for prev in operations[:i])}
-        for i, op in enumerate(operations)
-    ]
+def operation_rows(plan, checks, number, *, partial=None):
+    partial = partial or {}
+    goal = plan[1][number - 1]
+    result = []
+    limit = goal
+    for op in plan[2]:
+        done = done_in_part(plan, checks, partial, number, op)
+        complete = goal > _EPS and done + _EPS >= goal
+        result.append({
+            "nazwa": op, "wykonano": done, "do_wykonania": goal,
+            "wykonana": complete,
+            # WMM nadal odhacza całą resztę; praca na pojedynczych sztukach jest osobną akcją WM.
+            "dostepna": goal > _EPS and not complete and limit + _EPS >= goal,
+            "mozna_dodac": max(0, min(goal, limit) - done),
+        })
+        limit = done
+    return result
 
 
 def batch_progress_rows(order, *, parts=None):
@@ -76,7 +136,7 @@ def batch_progress_rows(order, *, parts=None):
     ledger = order.get("postep_operacji_partii") or {}
     for code in dict.fromkeys([*targets, *ledger]):
         target = targets.get(code) or {}
-        operations = [str(op).strip() for op in target.get("czynnosci") or [] if str(op).strip()]
+        operations = operation_steps(order, code, target)
         record = ledger.get(code)
         if not operations and not record:
             continue
@@ -89,7 +149,7 @@ def batch_progress_rows(order, *, parts=None):
             # Zmieniony BOM nie może ukryć niezakończonego, zapisanego planu.
             frozen_qty = _f(frozen_counts[number - 1]) if number <= len(frozen_counts) else 0
             if qty > 0 or (problem and frozen_qty > 0):
-                rows = [] if problem else operation_rows(plan, checks, number)
+                rows = [] if problem else operation_rows(plan, checks, number, partial=part_partial(order, code))
                 result[number][code] = {"operacje": rows, "blokada_operacji": problem}
     return result
 
@@ -153,7 +213,7 @@ def guard_replan_result(previous_plan, order):
     plan = order.get("plan_polprodukty") or {}
     for code in records:
         target = targets.get(code) or {}
-        operations = [str(op).strip() for op in target.get("czynnosci") or [] if str(op).strip()]
+        operations = operation_steps(order, code, target)
         total = max(0.0, _f(target.get("potrzeba")) - _f(baseline.get(code)))
         _, _, problem = batch_state(order, code, parts, operations, total)
         old, fresh = previous_plan.get(code), plan.get(code)
@@ -180,9 +240,10 @@ def protected_part_prefix(order):
         locked = number
         used -= size
     for record in records.values():
-        for number, checked in record["checks"].items():
-            if checked:
-                locked = max(locked, int(number))
+        for section in ("checks", "progress"):
+            for number, checked in (record.get(section) or {}).items():
+                if checked:
+                    locked = max(locked, int(number))
     return locked
 
 
@@ -208,7 +269,7 @@ def protect_changed_part_layout(previous, candidate):
     for code, record in ledger.items():
         sizes, quantities, operations = record["plan"]
         current = targets.get(code) or {}
-        steps = [str(op).strip() for op in current.get("czynnosci") or [] if str(op).strip()]
+        steps = operation_steps(previous, code, current)
         if sizes != old_sizes or len(quantities) != len(old_sizes) or operations != steps:
             raise ValueError(f"{code}: zapisany postęp nie zgadza się z technologią. "
                              "Skoryguj odhaczenia przed zmianą planu.")
@@ -217,5 +278,5 @@ def protect_changed_part_layout(previous, candidate):
         if abs(sum(counts) - total) > _EPS or counts[:locked] != quantities[:locked]:
             raise ValueError(f"{code}: nowy podział zmieniłby liczbę półproduktów w partiach 1–{locked}. "
                              "Zapisany postęp i magazyn pozostały bez zmian.")
-        rebuilt[code] = {"plan": [new_sizes, counts, operations], "checks": record["checks"]}
+        rebuilt[code] = {**record, "plan": [new_sizes, counts, operations]}
     candidate["postep_operacji_partii"] = rebuilt

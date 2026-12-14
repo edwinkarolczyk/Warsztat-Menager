@@ -292,3 +292,132 @@ def test_wm_saves_metadata_while_invalid_plan_is_still_on_screen(case, monkeypat
         assert saved["postep_operacji_partii"] == existing["postep_operacji_partii"]
     finally:
         root.destroy()
+
+
+def _single(path, part, code, operation, qty=1):
+    from planista_unit_progress import add_units
+
+    order = ZL._read_json(path)
+    return add_units(order["id"], code, operation, qty, number=part, who="Edwin", expected=order)
+
+
+def test_one_piece_reaches_finished_semiproduct_only_after_last_step(case):
+    from planista_unit_progress import unit_options
+
+    path, _ = case
+    first = _single(path, 1, "P1", "Cięcie")
+    assert not first["wykonano_polprodukty"].get("P1")
+    assert first["postep_operacji_partii"]["P1"]["progress"] == {"1": {"Cięcie": 1}}
+    assert unit_options(first, "P1", 1)[1]["mozna_dodac"] == 1
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="najwyżej 1"):
+        _single(path, 1, "P1", "Wiercenie", qty=2)
+    assert path.read_bytes() == before
+    _single(path, 1, "P1", "Wiercenie")
+    final = _single(path, 1, "P1", "Spawanie")
+    assert final["wykonano_polprodukty"]["P1"] == 1
+    assert final.get("wykonano", 0) == 0
+    assert not final.get("materialy_rozliczono_do")
+    with pytest.raises(ValueError, match="partii 1"):
+        _single(path, 2, "P1", "Cięcie")
+
+
+def test_wmm_bulk_records_only_the_remainder_after_desktop_entry(case):
+    path, _ = case
+    _single(path, 1, "P1", "Cięcie", qty=2)
+    complete = tick(path, 1, "P1", "Cięcie")
+    assert not complete["postep_operacji_partii"]["P1"].get("progress")
+    assert complete["postep_operacji_polproduktow"]["P1"]["Cięcie"] == 10
+    assert "+8 szt." in complete["historia"][-1]["co"]
+    _single(path, 1, "P1", "Wiercenie")
+    _single(path, 1, "P1", "Spawanie")
+    with pytest.raises(ValueError, match="poprzedniej operacji"):
+        tick(path, 1, "P1", "Spawanie")
+    tick(path, 1, "P1", "Wiercenie")
+    complete = tick(path, 1, "P1", "Spawanie")
+    assert complete["wykonano_polprodukty"]["P1"] == 10
+    assert len(complete["historia"]) == 6
+
+
+def test_unit_undo_only_subtracts_partially_recorded_steps(case):
+    path, _ = case
+    original = _single(path, 1, "P1", "Cięcie", qty=4)
+    original = _single(path, 1, "P1", "Wiercenie", qty=2)
+    original = _single(path, 1, "P1", "Spawanie")
+    candidate, removed = prepare_undo(original, "P1", "Wiercenie", number=1)
+    assert removed == ["Wiercenie", "Spawanie"]
+    assert original["wykonano_polprodukty"]["P1"] == 1
+    assert not candidate["wykonano_polprodukty"]
+    assert candidate["postep_operacji_partii"]["P1"]["progress"] == {"1": {"Cięcie": 4}}
+    assert candidate["postep_operacji_polproduktow"]["P1"] == {"Cięcie": 4}
+    assert [row["wykonano"] for row in recorded_batch_operations(candidate, "P1", 1)] == [4]
+
+
+def test_can_count_single_semiproduct_without_defined_operations(case):
+    from planista_batch_progress import MANUAL_STEP, protected_part_prefix
+
+    path, order = case
+    order["plan_polprodukty"]["P2"]["czynnosci"] = []
+    ZL._write_json(path, order)
+    order = _single(path, 1, "P2", MANUAL_STEP)
+    assert order["postep_operacji_partii"]["P2"]["manual"]
+    assert order["wykonano_polprodukty"]["P2"] == 1
+    assert protected_part_prefix(order) == 1
+    corrected, _ = prepare_undo(order, "P2", MANUAL_STEP, number=1)
+    assert not corrected.get("postep_operacji_partii")
+
+
+def test_wm_adds_default_one_from_semiproduct_screen(case, monkeypatch):
+    import tkinter as tk
+    from tkinter import ttk
+    import gui_planowanie  # noqa: F401
+    from gui_planista_panel import PlanistaPanel
+    import planista_editor_runtime as editor
+
+    path, _ = case
+    monkeypatch.setattr(PlanistaPanel, "_selected", lambda self: ZL._read_json(path))
+    monkeypatch.setattr(PlanistaPanel, "refresh", lambda self: None)
+    monkeypatch.setattr(PlanistaPanel, "_update_clock", lambda self: None)
+    monkeypatch.setattr(editor.messagebox, "showerror", lambda *a, **k: pytest.fail(str(a)))
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(str(exc))
+
+    def widgets(widget):
+        yield widget
+        for child in widget.winfo_children():
+            yield from widgets(child)
+
+    try:
+        panel = PlanistaPanel(root, login="Edwin", rola="brygadzista")
+        panel.pack(fill="both", expand=True)
+        panel.edit_order()
+        root.update()
+        window = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+        nodes = list(widgets(window))
+        notebook = next(w for w in nodes if isinstance(w, ttk.Notebook)
+                        and any(w.tab(tab, "text") == "Półprodukty" for tab in w.tabs()))
+        tab = next(tab for tab in notebook.tabs() if notebook.tab(tab, "text") == "Półprodukty")
+        notebook.select(tab)
+        root.update()
+        semi_tree = next(w for w in nodes if isinstance(w, ttk.Treeview) and "nazwa" in w["columns"])
+        semi_tree.selection_set("P1")
+        root.update()
+        button = next(w for w in nodes if isinstance(w, ttk.Button) and w.cget("text") == "Dopisz sztuki…")
+        button.invoke()
+        root.update()
+        report = next(w for w in widgets(window) if isinstance(w, tk.Toplevel))
+        amount = next(w for w in widgets(report) if isinstance(w, ttk.Entry) and not isinstance(w, ttk.Combobox))
+        assert amount.get() == "1"
+        next(w for w in widgets(report) if isinstance(w, ttk.Button) and w.cget("text") == "Zapisz sztuki").invoke()
+        root.update()
+        order = ZL._read_json(path)
+        assert order["postep_operacji_partii"]["P1"]["progress"] == {"1": {"Cięcie": 1}}
+        assert not order["wykonano_polprodukty"]
+        steps = next(w for w in nodes if isinstance(w, ttk.Treeview) and "operacja" in w["columns"])
+        cut = next(iid for iid in steps.get_children() if steps.item(iid, "values")[0] == "Cięcie")
+        assert str(steps.item(cut, "values")[2]) == "1"
+    finally:
+        root.destroy()
