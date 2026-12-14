@@ -1350,7 +1350,9 @@ if __name__ == "__main__":
         # po czym włączamy ją z powrotem przed budową GUI/logowania.
         restarted_after_update = os.environ.pop("WM_RESTARTED_AFTER_UPDATE", "") == "1"
         update_result = "current"
-        if not restarted_after_update:
+        if getattr(sys, "frozen", False):
+            print("[WM][AKTUALIZACJE] EXE: instalator sprawdzisz w stopce. Pomijam Git.")
+        elif not restarted_after_update:
             BOOTSTRAP_ACTIVE = False
             try:
                 update_result = _wm_git_update_splash()

@@ -949,6 +949,10 @@ def uruchom_panel(root, login, rola):
         style="WM.Muted.TLabel",
     ).pack(side="left")
 
+    from wm_exe_update_ui import mount_installer_check
+
+    mount_installer_check(footer, root, APP_VERSION)
+
     content = ttk.Frame(main, style="WM.Card.TFrame"); content.pack(side="top", fill="both", expand=True, padx=12, pady=6)
     setattr(root, "content", content)
     setattr(root, "main_content", content)

@@ -29,4 +29,4 @@ jobs:
             tests/test_dyspozycje_creator_tk.py \
             tests/test_dyspozycje_permissions_runtime_tk.py
       - name: Run real login summary link checks under Xvfb
-        run: xvfb-run -a pytest -q tests/test_login_summary_runtime.py
+        run: xvfb-run -a pytest -q tests/test_login_summary_runtime.py tests/test_wm_exe_updates.py

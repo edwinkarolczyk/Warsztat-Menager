@@ -16,6 +16,7 @@ import importlib
 import logging
 import os
 import subprocess
+import sys
 import tkinter as tk
 from datetime import date, datetime
 from pathlib import Path
@@ -895,32 +896,38 @@ def ekran_logowania(root=None, on_login=None, update_available=False):
         command=_choose_root_from_login,
         style="WM.Side.TButton",
     ).pack(side="bottom", pady=(0, 2))
-    update_text, _ = load_last_update_info()
-    lbl_update = ttk.Label(root, text=update_text, style="WM.Muted.TLabel")
-    lbl_update.pack(side="bottom", pady=(0, 2))
-    remote = cfg.get("updates.remote", "origin")
-    branch = cfg.get("updates.branch", "Rozwiniecie")
-    try:
-        if remote_branch_exists(remote, branch):
-            subprocess.run(["git", "fetch", remote, branch], check=True)
-            remote_commit = subprocess.check_output(
-                ["git", "rev-parse", f"{remote}/{branch}"], text=True
-            ).strip()
-            local_commit = subprocess.check_output(
-                ["git", "rev-parse", "HEAD"], text=True
-            ).strip()
-            status = "Aktualna" if local_commit == remote_commit else "Nieaktualna"
-            colour = "green" if status == "Aktualna" else "red"
-            lbl_update.configure(
-                text=f"{update_text} – {status}", foreground=colour
-            )
-        else:
-            logging.warning(
-                "Remote branch %s/%s not found; skipping fetch", remote, branch
-            )
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        lbl_update.configure(text=update_text)
-    if update_available:
+    if getattr(sys, "frozen", False):
+        from __version__ import get_version
+
+        ttk.Label(root, text=f"WM v{get_version()} · wersja instalowana",
+                  style="WM.Muted.TLabel").pack(side="bottom", pady=(0, 2))
+    else:
+        update_text, _ = load_last_update_info()
+        lbl_update = ttk.Label(root, text=update_text, style="WM.Muted.TLabel")
+        lbl_update.pack(side="bottom", pady=(0, 2))
+        remote = cfg.get("updates.remote", "origin")
+        branch = cfg.get("updates.branch", "Rozwiniecie")
+        try:
+            if remote_branch_exists(remote, branch):
+                subprocess.run(["git", "fetch", remote, branch], check=True)
+                remote_commit = subprocess.check_output(
+                    ["git", "rev-parse", f"{remote}/{branch}"], text=True
+                ).strip()
+                local_commit = subprocess.check_output(
+                    ["git", "rev-parse", "HEAD"], text=True
+                ).strip()
+                status = "Aktualna" if local_commit == remote_commit else "Nieaktualna"
+                colour = "green" if status == "Aktualna" else "red"
+                lbl_update.configure(
+                    text=f"{update_text} – {status}", foreground=colour
+                )
+            else:
+                logging.warning(
+                    "Remote branch %s/%s not found; skipping fetch", remote, branch
+                )
+        except (subprocess.CalledProcessError, FileNotFoundError):
+            lbl_update.configure(text=update_text)
+    if update_available and not getattr(sys, "frozen", False):
         ttk.Label(
             root,
             text="Dostępna aktualizacja – uruchom 'git pull'",
