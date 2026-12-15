@@ -75,7 +75,7 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
         tree = editor.tree_pp if semi else editor.tree_pr
         photo = editor.pp_photo if semi else editor.pr_photo
         draft = editor.pp_draft if semi else editor.pr_draft
-        expected_row = 7 if semi else 2
+        expected_row = 7 if semi else 3
         assert photo.grid_info()["row"] == expected_row
         peers_on_row = [
             child for child in photo.master.grid_slaves(row=expected_row)
