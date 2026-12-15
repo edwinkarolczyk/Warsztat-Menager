@@ -72,42 +72,26 @@ def test_order_editor_guides_semi_operations_without_changing_order(monkeypatch)
         root.update_idletasks()
         window = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
         widgets = list(_widgets(window))
-        labels = [
-            str(w.cget("text"))
-            for w in widgets
-            if isinstance(w, ttk.Label) and "text" in w.keys()
-        ]
-        assert "1. Wybierz półprodukt" in labels
-        assert "2. Zgłoś wykonanie" in labels
-        assert "3. Gotowy produkt" in labels
-        tree = next(
-            w for w in widgets
-            if isinstance(w, ttk.Treeview) and "nazwa" in w["columns"]
-        )
-        assert tree.selection() == ("POL-003",)
-        operation = next(
-            w for w in widgets
-            if isinstance(w, ttk.Button)
-            and w.cget("text") == "Zapisz wykonanie operacji"
-        )
-        assert operation.winfo_manager() == "pack"
-        manual = next(
-            w for w in widgets
-            if isinstance(w, ttk.Button)
-            and w.cget("text") == "Zapisz wykonanie półproduktu"
-        )
-        assert manual.master.winfo_manager() == ""
-        surplus = next(
-            w for w in widgets
-            if isinstance(w, ttk.Button)
-            and w.cget("text") == "Przekaż nadwyżkę"
-        )
-        assert surplus.winfo_manager() == ""
-        tree.selection_set("POL-002")
-        tree.event_generate("<<TreeviewSelect>>")
+        notebook, details = [w for w in widgets if isinstance(w, ttk.Notebook)]
+        assert [notebook.tab(w, "text") for w in notebook.tabs()] == ["Ogólne", "Szczegóły"]
+        notebook.select(notebook.tabs()[1])
+        semi_tab = next(w for w in details.tabs() if details.tab(w, "text") == "Półprodukty")
+        details.select(semi_tab)
         root.update()
-        assert operation.master.winfo_manager() == ""
-        assert manual.master.winfo_manager() == "pack"
+        tree = next(w for w in widgets if isinstance(w, ttk.Treeview) and "nazwa" in w["columns"])
+        assert tree.selection() == ("POL-003",)
+        operations = next(w for w in widgets if isinstance(w, ttk.Treeview) and "operacja" in w["columns"])
+        assert [operations.item(i, "values")[0] for i in operations.get_children()] == ["Cięcie", "Wiercenie"]
+        unit = next(w for w in widgets if isinstance(w, ttk.Button) and w.cget("text") == "Dopisz sztuki…")
+        assert unit.winfo_ismapped()
+        save = next(w for w in widgets if isinstance(w, ttk.Button) and w.cget("text") == "Zapisz zmiany")
+        surplus = next(w for w in widgets if isinstance(w, ttk.Button) and w.cget("text") == "Przekaż nadwyżkę")
+        assert save.instate(["disabled"])
+        assert not surplus.winfo_ismapped()
+        tree.selection_set("POL-002")
+        root.update()
+        assert tree.selection() == ("POL-002",)
+        assert save.instate(["disabled"])
         assert repr(order) == before
     finally:
         root.destroy()

@@ -175,13 +175,16 @@ def _windows_print(path: Path) -> str:
 
 def dispatch_work_order_print(
     order: dict, *, user: str = "system", source: str = "automat",
+    confirmed_retry_ids=(),
 ) -> Path:
     """Wyślij kartę A4 i zapisz wynik; 'Wysłano' nie oznacza wydruku fizycznego."""
     from planista_print_history import (
-        PRINT_ERROR, PRINT_PENDING, PRINT_SENT, record_print_event,
+        PRINT_ERROR, PRINT_SENT, begin_print_attempts, finish_print_attempts,
     )
 
-    record_print_event(order, PRINT_PENDING, user=user, source=source)
+    token = begin_print_attempts(
+        [order], user=user, source=source, confirmed_retry_ids=confirmed_retry_ids,
+    )
     path = None
     try:
         path = prepare_work_order_card(order)
@@ -190,22 +193,27 @@ def dispatch_work_order_print(
                 f"Karta została zapisana: {path}. Automatyczny druk jest obsługiwany w Windows."
             )
         method = _windows_print(path)
-        record_print_event(
-            order, PRINT_SENT, user=user, source=source, details=method,
-        )
-        msg = f"[WM-DBG][DRUK] {order.get('id', '')}: {method}"
-        print(msg, flush=True)
-        _log_print(path, msg)
-        return path
     except Exception as exc:
         try:
-            record_print_event(
-                order, PRINT_ERROR, user=user, source=source, details=str(exc),
-            )
+            finish_print_attempts([order], PRINT_ERROR, user=user, source=source,
+                                  details=str(exc), token=token)
         except Exception:
             pass
         if path is not None:
             _log_print(path, f"[WM-DBG][DRUK] ERROR {order.get('id', '')}: {exc}")
         raise AutoPrintError(
-            f"Nie udało się wysłać zlecenia {order.get('id', '')} do domyślnej drukarki. {exc}"
+            f"Nie udało się potwierdzić wysłania zlecenia {order.get('id', '')}. {exc}"
         ) from exc
+    try:
+        finish_print_attempts([order], PRINT_SENT, user=user, source=source,
+                              details=method, token=token)
+    except Exception as exc:
+        # Windows mógł już przyjąć zadanie. Pozostaw próbę w historii i nie ponawiaj.
+        raise AutoPrintError(
+            f"Windows mógł przyjąć wydruk, ale zapis statusu nie powiódł się. "
+            f"Sprawdź drukarkę i kolejkę Windows. {exc}"
+        ) from exc
+    msg = f"[WM-DBG][DRUK] {order.get('id', '')}: {method}"
+    print(msg, flush=True)
+    _log_print(path, msg)
+    return path

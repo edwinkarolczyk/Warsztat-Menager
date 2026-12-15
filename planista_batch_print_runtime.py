@@ -20,7 +20,7 @@ import tempfile
 from gui_planista import _work_order_html, _work_order_output_path
 from planista_auto_print_runtime import _find_browser
 from planista_print_history import (
-    PRINT_ERROR, PRINT_PENDING, PRINT_SENT, record_print_event,
+    PRINT_ERROR, PRINT_SENT, begin_print_attempts, finish_print_attempts,
 )
 
 
@@ -198,38 +198,35 @@ def _print_one_pdf(path: Path) -> str:
 
 def dispatch_batch_print(
     orders: list[dict], *, user: str = "system",
-    source: str = "Planista – wydruk zbiorczy",
+    source: str = "Planista – wydruk zbiorczy", confirmed_retry_ids=(),
 ) -> Path:
     """Wspólne zadanie PDF, lecz odrębna historia dla każdego zlecenia."""
     rows = _validated_orders(orders)
+    token = begin_print_attempts(
+        rows, user=user, source=source, confirmed_retry_ids=confirmed_retry_ids,
+    )
+    path = None
     try:
         path = prepare_batch_pdf(rows)
-    except Exception as exc:
-        for order in rows:
-            record_print_event(
-                order, PRINT_ERROR, user=user, source=source,
-                details=f"PDF zbiorczy: {exc}",
-            )
-        raise
-
-    for order in rows:
-        record_print_event(
-            order, PRINT_PENDING, user=user, source=source,
-            details=f"PDF zbiorczy: {path.name}",
-        )
-    try:
         method = _print_one_pdf(path)
     except Exception as exc:
-        for order in rows:
-            record_print_event(
-                order, PRINT_ERROR, user=user, source=source,
-                details=f"PDF: {path.name} — {exc}",
+        try:
+            finish_print_attempts(
+                rows, PRINT_ERROR, user=user, source=source,
+                details=f"PDF zbiorczy: {exc}", token=token,
             )
+        except Exception:
+            pass
         raise
 
-    for order in rows:
-        record_print_event(
-            order, PRINT_SENT, user=user, source=source,
-            details=f"{method}; plik: {path.name}",
+    try:
+        finish_print_attempts(
+            rows, PRINT_SENT, user=user, source=source,
+            details=f"{method}; plik: {path.name}", token=token,
         )
+    except Exception as exc:
+        raise BatchPrintError(
+            f"Windows mógł przyjąć PDF, ale zapis statusu nie powiódł się. "
+            f"Sprawdź drukarkę i kolejkę Windows. {exc}"
+        ) from exc
     return path

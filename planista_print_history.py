@@ -9,11 +9,12 @@ Dla zleceń starszych niż rejestr zachowujemy 'Brak informacji'.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
+from uuid import uuid4
 
 from config_manager import ConfigManager
 from machine_file_guard import file_write_lock
@@ -22,12 +23,14 @@ from machine_file_guard import file_write_lock
 PRINT_UNKNOWN = "Brak informacji"
 PRINT_NEW = "Nie drukowano"
 PRINT_PENDING = "W kolejce"
+PRINT_UNCONFIRMED = "Nie potwierdzono wysłania"
+PRINT_PENDING_TIMEOUT = timedelta(minutes=15)
 PRINT_SENT = "Wysłano"
 PRINT_CHANGED = "Zmieniono"
 PRINT_ERROR = "Błąd"
 
 PRINT_STATES = (
-    PRINT_UNKNOWN, PRINT_NEW, PRINT_PENDING,
+    PRINT_UNKNOWN, PRINT_NEW, PRINT_PENDING, PRINT_UNCONFIRMED,
     PRINT_SENT, PRINT_CHANGED, PRINT_ERROR,
 )
 _FINGERPRINT_FIELDS = (
@@ -145,17 +148,103 @@ def record_print_event(
         return event
 
 
-def print_status(order: dict, registry: dict | None = None) -> str:
+def _event_state(event: dict, *, now=None) -> str:
+    state = event.get("stan")
+    if state == PRINT_PENDING:
+        try:
+            when = datetime.fromisoformat(str(event.get("czas") or "").replace("Z", "+00:00"))
+            age = ((now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+                   - when.astimezone(timezone.utc))
+        except (ValueError, OverflowError, OSError):
+            return PRINT_UNCONFIRMED
+        if age >= PRINT_PENDING_TIMEOUT:
+            return PRINT_UNCONFIRMED
+    return state
+
+
+def _attempt_key(order: dict, source: str) -> str:
+    oid = str(order.get("id") or "").strip()
+    if not oid:
+        raise ValueError("Brak numeru zlecenia do rejestracji wydruku.")
+    return f"excel:{oid}" if source == "Excel przed akceptacją" else oid
+
+
+def _attempt_event(order, state, *, user, source, details, token):
+    return {
+        "czas": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "stan": state, "uzytkownik": str(user or "system"),
+        "zrodlo": str(source or "Planista"), "wersja": order_print_fingerprint(order),
+        "szczegoly": str(details or ""), "proba": token,
+    }
+
+
+def begin_print_attempts(orders, *, user, source, confirmed_retry_ids=()) -> str:
+    """Atomowo zarejestruj całą paczkę. Nie ponawiaj niepewnego wydruku w tle."""
+    rows = list(orders)
+    keys = [_attempt_key(order, source) for order in rows]
+    if not keys or len(set(keys)) != len(keys):
+        raise ValueError("Brak zleceń lub powtórzone numery w zlecaniu wydruku.")
+    confirmed = set(map(str, confirmed_retry_ids))
+    token = uuid4().hex
+    path = print_history_path()
+    if not path.exists():
+        from zlecenia_logika import list_zlecenia
+        ensure_print_registry(list_zlecenia())
+    with file_write_lock(path, label="historii wydruków zleceń"):
+        data = _load(path)
+        for key in keys:
+            events = data["orders"].setdefault(key, [])
+            if not isinstance(events, list):
+                raise RuntimeError(f"Historia wydruków {key} jest uszkodzona.")
+            if not events:
+                continue
+            state = _event_state(events[-1])
+            if state == PRINT_PENDING:
+                raise RuntimeError(f"{key}: trwa poprzednia próba wysłania. Nie wysłano ponownie.")
+            if state == PRINT_UNCONFIRMED and key not in confirmed:
+                raise RuntimeError(
+                    f"{key}: nie potwierdzono wysłania. "
+                    "Sprawdź drukarkę i kolejkę Windows; ponów ręcznie."
+                )
+        for order, key in zip(rows, keys):
+            data["orders"][key].append(_attempt_event(
+                order, PRINT_PENDING, user=user, source=source, details="", token=token,
+            ))
+        _save(path, data)
+    return token
+
+
+def finish_print_attempts(orders, state, *, user, source, details="", token):
+    """Nie nadpisuj wyniku nowszej próby, jeśli spóźnił się poprzedni proces."""
+    if state not in {PRINT_SENT, PRINT_ERROR}:
+        raise ValueError("Nieprawidłowy wynik próby wysłania.")
+    path = print_history_path()
+    with file_write_lock(path, label="historii wydruków zleceń"):
+        data = _load(path)
+        changed = False
+        for order in orders:
+            events = data["orders"].get(_attempt_key(order, source))
+            if not events or events[-1].get("proba") != token or events[-1].get("stan") != PRINT_PENDING:
+                continue
+            events.append(_attempt_event(
+                order, state, user=user, source=source, details=details, token=token,
+            ))
+            changed = True
+        if changed:
+            _save(path, data)
+
+
+def print_status(order: dict, registry: dict | None = None, *, now=None) -> str:
     data = registry if registry is not None else load_print_history()
     oid = str(order.get("id") or "").strip()
     events = data.get("orders", {}).get(oid) or []
     if not events:
         return PRINT_UNKNOWN if oid in data.get("legacy_ids", []) else PRINT_NEW
     last = events[-1]
-    state = last.get("stan")
+    state = _event_state(last, now=now)
     if state == PRINT_SENT and last.get("wersja") != order_print_fingerprint(order):
         return PRINT_CHANGED
-    if state in {PRINT_SENT, PRINT_PENDING, PRINT_ERROR}:
+    if state in {PRINT_SENT, PRINT_PENDING, PRINT_UNCONFIRMED, PRINT_ERROR}:
         return state
     return PRINT_UNKNOWN
 

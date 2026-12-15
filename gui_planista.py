@@ -1036,9 +1036,24 @@ class PlanistaWindow:
             messagebox.showinfo("Planista", "Wybierz zlecenie.", parent=self.win); return
         try:
             from planista_auto_print_runtime import dispatch_work_order_print
+            from planista_print_history import PRINT_PENDING, PRINT_UNCONFIRMED, print_status
 
+            retries = ()
+            status = print_status(order)
+            if status == PRINT_PENDING:
+                messagebox.showinfo("Drukowanie", "Poprzednie polecenie jest jeszcze w kolejce.", parent=self.win)
+                return
+            if status == PRINT_UNCONFIRMED:
+                if not messagebox.askyesno(
+                    "Nie potwierdzono wysłania",
+                    "Poprzedni wydruk mógł już trafić na papier. Sprawdź drukarkę i kolejkę Windows. "
+                    "Wysłać ponownie?",
+                    parent=self.win, default=messagebox.NO,
+                ):
+                    return
+                retries = (str(order["id"]),)
             dispatch_work_order_print(
-                order, user=self.login or "system", source="Planista – okno",
+                order, user=self.login or "system", source="Planista – okno", confirmed_retry_ids=retries,
             )
         except Exception as exc:
             messagebox.showerror(

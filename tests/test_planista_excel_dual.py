@@ -108,14 +108,13 @@ def test_source_state_and_resolution_survive_restart(tmp_path, monkeypatch):
     assert restored["resolutions"]["740|wm:1.327.50"]["decision"] == "B"
 
 
-def test_legacy_automatic_workflow_is_still_present():
+def test_visible_workflow_keeps_both_source_parsing_and_disables_auto_writes():
     source = Path("planista_excel_runtime.py").read_text(encoding="utf-8")
-    assert "_auto_apply_safe(owner, payload)" in source
-    assert "_queue_created_prints(owner, results)" in source
     assert "inspect_dual_plans(source, second)" in source
-    assert "def start_global_excel_watcher(root)" in source
-    assert 'text="Plan Excel — źródła i zmiany…"' in source
-    assert "_open_excel_control(self)" in source
+    assert "def start_global_excel_watcher(_root)" in source
+    assert '_open_excel_control(self)' in source
+    assert "_queue_unaccepted_new_prints" not in source
+    assert "_auto_apply_safe" not in source
 
 
 def test_global_watcher_starts_from_main_panel():
@@ -124,12 +123,13 @@ def test_global_watcher_starts_from_main_panel():
     assert "start_global_excel_watcher(root)" in source.split("_build_sidebar(initial=True)", 1)[1]
 
 
-def test_two_source_printing_uses_existing_registry_after_order_creation():
-    source = Path("planista_excel_sync_runtime.py").read_text(encoding="utf-8")
-    assert 'if payload.get("dual_mode") and created and print_enabled:' in source
-    assert "_queue_created_prints(owner, succeeded)" in source
-    auto = Path("planista_excel_runtime.py").read_text(encoding="utf-8")
-    assert 'elif payload.get("dual_mode"):' in auto
+def test_approval_and_print_are_separate_actions():
+    sync = Path("planista_excel_sync_runtime.py").read_text(encoding="utf-8")
+    runtime = Path("planista_excel_runtime.py").read_text(encoding="utf-8")
+    assert "_queue_created_prints" not in sync
+    assert "dispatch_batch_print" not in sync
+    assert "show_excel_print_picker" in runtime
+    assert "_approved_excel_order" in runtime
 
 
 def test_two_independent_snapshots_and_unavailable_copy(monkeypatch, tmp_path):
@@ -180,3 +180,114 @@ def test_two_independent_snapshots_and_unavailable_copy(monkeypatch, tmp_path):
     assert len(third["rows"]) == 1
     assert all(row["match_status"] == STATUS_AMBIGUOUS for row in third["rows"])
     assert dual.load_dual_state()["sources"]["B"]["rows"][0]["ilosc"] == 100
+
+
+def test_today_conflicts_survive_restart_and_only_same_scope_gets_a_hint(tmp_path, monkeypatch):
+    cfg = tmp_path / "excel_dual_state.json"
+    monkeypatch.setattr(dual, "_path", lambda: cfg)
+    a, b = str(tmp_path / "A.xlsx"), str(tmp_path / "B.xlsx")
+    orders = ["740", "741", "742"]
+    state = dual._empty()
+    state["sources"] = {
+        "A": {"path": a, "status": "OK", "rows": [_row(100, order=key) for key in orders]},
+        "B": {"path": b, "status": "OK", "rows": [_row(120, order=key) for key in orders]},
+    }
+    dual._save(state)
+    pending = dual.saved_dual_conflicts(a, b)
+    assert len(pending) == 3 and not pending[2]["hint"]
+    for row in pending[:2]:
+        dual.resolve_dual_conflict(row["key"], row["signature"], "B", user="operator")
+    left = dual.saved_dual_conflicts(a, b)
+    assert len(left) == 1
+    assert left[0]["key"].startswith("742|")
+    assert left[0]["hint"] == {"source": "B", "count": 2}
+    assert not dual.saved_dual_conflicts(b, a)
+    assert dual._merge(dual.load_dual_state(), fully_available=True)["rows"][2]["match_status"] == STATUS_AMBIGUOUS
+
+    import pytest
+    with pytest.raises(ValueError, match="zmieniła"):
+        dual.resolve_dual_conflict(left[0]["key"], "old-signature", "A", user="operator")
+
+
+def test_login_conflicts_trigger_summary_and_keep_exact_link():
+    import login_summary_runtime as summary
+
+    state = _state([_row(100)], [_row(120)])
+    conflict = dual._merge(state, fully_available=True)["conflicts"][0]
+    snapshot = {"previous": object(), "planista_excel_conflicts": [conflict]}
+    assert summary._should_show_summary(snapshot)
+    rows = summary.summary_sections(snapshot)[0][1]
+    assert rows[0]["target"][0] == "excel_work"
+    assert rows[1]["target"] == ("excel_conflict", conflict["key"])
+    assert "100.0 szt." in rows[1]["text"] and "120.0 szt." in rows[1]["text"]
+
+
+def test_login_opens_exact_cached_excel_conflict_without_reading_workbooks(monkeypatch, tmp_path):
+    import os
+    from types import SimpleNamespace
+    import tkinter as tk
+    from tkinter import ttk
+    import pytest
+    import login_summary_runtime as summary
+    import planista_excel_auto_runtime as auto
+    import planista_excel_runtime as runtime
+    import planista_reminders
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        if os.environ.get("WM_REQUIRE_TK_TESTS"):
+            raise
+        pytest.skip(str(exc))
+    root.active_login = "Edwin"
+    state_path = tmp_path / "excel_dual_state.json"
+    monkeypatch.setattr(dual, "_path", lambda: state_path)
+    monkeypatch.setattr(auto, "_planista_dir", lambda: tmp_path)
+    monkeypatch.setattr(planista_reminders, "login_reminders", lambda: [])
+    monkeypatch.setattr(summary, "build_login_summary", lambda _: {
+        "previous": object(), "unread_pm": [], "active_dysp": [], "tool_tasks": [], "activity": [],
+    })
+    a, b = str(tmp_path / "A.xlsx"), str(tmp_path / "B.xlsx")
+    auto.save_auto_state(source_path=a, source_path_b=b, enabled=True, auto_accept=True, auto_print=True)
+    state = dual._empty()
+    state["sources"] = {
+        "A": {"path": a, "status": "OK", "rows": [_row(100, order=k) for k in ("740", "741")]},
+        "B": {"path": b, "status": "OK", "rows": [_row(120, order=k) for k in ("740", "741")]},
+    }
+    dual._save(state)
+    reads = []
+    monkeypatch.setattr(runtime, "_load_auto_payload", lambda *a: reads.append(a))
+
+    def open_wm(module):
+        assert module == "planowanie"
+        root._wm_planista_excel_panel = SimpleNamespace(
+            root=root, login="Edwin", winfo_exists=lambda: True, refresh=lambda: None,
+        )
+        return True
+
+    def widgets(widget):
+        yield widget
+        for child in widget.winfo_children():
+            yield from widgets(child)
+
+    root._wm_open_module = open_wm
+    root._wm_planista_reminders_allowed = lambda: True
+    try:
+        runtime.start_global_excel_watcher(root)
+        assert summary.show_login_summary(root, "Edwin")
+        root.update_idletasks()
+        link = next(w for w in widgets(root) if isinstance(w, tk.Button)
+                    and w.cget("text").startswith("Konflikt 741"))
+        link.invoke()
+        root.update()
+        window = root._wm_excel_sources_window
+        nb = next(w for w in widgets(window) if isinstance(w, ttk.Notebook))
+        assert nb.tab(nb.select(), "text") == "Konflikty A ↔ B"
+        conflict_tree = next(w for w in widgets(nb.nametowidget(nb.select()))
+                             if isinstance(w, ttk.Treeview))
+        assert conflict_tree.item(conflict_tree.selection()[0], "values")[0] == "741"
+        assert not reads  # nawet gdy poprzednia wersja miała aktywne automaty
+        assert auto.load_auto_state()["source_path"] == a
+        assert len(dual.saved_dual_conflicts(a, b)) == 2
+    finally:
+        root.destroy()

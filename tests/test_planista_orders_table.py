@@ -12,7 +12,7 @@ def _source() -> str:
 
 def test_planista_orders_table_has_required_start_and_semi_progress():
     source = _source()
-    assert '"zlec_wew",\n            "id",\n            "produkt",\n            "ilosc",\n            "polprodukty",' in source
+    assert '"zlec_wew",\n            "id",\n            "produkt",\n            "nazwa_produktu",\n            "ilosc",\n            "polprodukty",' in source
     assert '"zlec_wew": "Zlecenie wew"' in source
     assert '"id": "Zlecenie warsztatowe"' in source
     assert '"produkt": "Produkt"' in source
@@ -29,7 +29,7 @@ def test_planista_orders_table_keeps_existing_progress_columns():
 def test_planista_order_sources_remain_independent():
     source = _source()
     assert 'order.get("zlec_wew", "")' in source
-    assert '# Numer warsztatowy pochodzi wyłącznie z kanonicznego ID zlecenia.\n                    oid,' in source
+    assert 'order.get("zlec_wew", ""),\n                    oid,' in source
     assert '_semi_progress_display(order)' in source
 
 

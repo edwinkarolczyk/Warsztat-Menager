@@ -184,3 +184,24 @@ def test_reservations_release_only_this_order_and_roll_back_on_failed_save(case,
     assert saved["rezerwacje_surowce"]["SR1"] > 0
     assert LM.load_magazyn(include_external=False)["items"]["POL-A"]["rezerwacje"] == 2
     assert ZL._read_json(ZL._order_path(other["id"]))["version"] == "1.0"
+
+
+def test_unified_save_merges_only_edited_semiproduct_codes(case):
+    put, create = case
+    put("produkty", "G550__v1.0", {
+        "symbol": "G550", "version": "1.0", "is_default": False,
+        "BOM": [{"kod": "POL-A", "ilosc_na_sztuke": 1}, {"kod": "POL-B", "ilosc_na_sztuke": 2}],
+    })
+    old = create()
+    a = ZP.semi_target_save_state(old, "POL-A", target=10)
+    b = ZP.semi_target_save_state(old, "POL-B", target=20)
+    first = ZP.update_zlecenie(old["id"], uwagi="Wspólny zapis",
+                              semi_target_patch={"POL-A": (a, 11)})
+    assert first["uwagi"] == "Wspólny zapis"
+    assert first["korekty_polproduktow"] == {"POL-A": 11}
+    second = ZP.update_zlecenie(old["id"], semi_target_patch={"POL-B": (b, 22)})
+    assert second["korekty_polproduktow"] == {"POL-A": 11, "POL-B": 22}
+    assert [second["plan_polprodukty"][code]["potrzeba"] for code in ("POL-A", "POL-B")] == [11, 22]
+    with pytest.raises(ValueError, match="podczas edycji"):
+        ZP.update_zlecenie(old["id"], semi_target_patch={"POL-A": (a, 12)})
+    assert ZL._read_json(ZL._order_path(old["id"])) == second

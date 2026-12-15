@@ -17,7 +17,10 @@ from planista_versions_runtime import (
 )
 
 
-def test_reservation_state_distinguishes_full_partial_and_missing():
+def test_reservation_state_distinguishes_full_partial_and_missing(monkeypatch):
+    monkeypatch.setattr(PSR, "_reservation_state", PSR._reservation_state)
+    monkeypatch.setattr(LM, "get_item", lambda code: {"rezerwacje": {"SUR-1": 6000, "POL-1": 2}[code]})
+    PAR._install_live_reservation_state()
     base = {
         "zapotrzebowanie_surowce": {"SUR-1": {"ilosc": 6000}},
         "plan_polprodukty": {"POL-1": {"z_magazynu": 2}},
@@ -171,16 +174,18 @@ def test_operations_dictionary_is_a_planista_catalog():
 
 def test_planista_editor_exposes_requested_actions():
     text = Path("planista_editor_runtime.py").read_text(encoding="utf-8")
-    assert 'text="Dodaj zlecenie"' in text
-    assert 'self.tree.bind("<Double-1>", lambda _e: self.edit_order())' in text
-    assert 'text="Dane podstawowe"' in text
-    assert 'text="Realizacja"' in text
+    toolbar = Path("gui_planista_panel.py").read_text(encoding="utf-8")
+    assert 'text="Dodaj zlecenie"' in toolbar
+    assert '"<Double-1>"' in text and "else self.edit_order()" in text
+    assert 'text="Ogólne"' in text
+    assert 'text="Szczegóły"' in text
+    assert 'text="Gotowy produkt"' in text
     assert 'text="Półprodukty"' in text
-    assert 'text="Zapotrzebowanie"' in text
-    assert "Zezwól na nadprodukcję i przyjmij nadwyżkę do Magazynu" in text
-    assert 'text="Usuń zlecenie"' in text
+    assert 'text="Materiały"' in text
+    assert 'text="Zezwól na nadprodukcję (Magazyn po potwierdzeniu)"' in text
+    assert 'label="Usuń zlecenie…"' in text
     assert 'text="Drukuj"' in text
-    assert 'text="Zapisz zmianę"' in text
+    assert 'text="Zapisz zmiany"' in text
     assert "_edit_operation" in text
     assert "_edit_raw_kind" in text
 

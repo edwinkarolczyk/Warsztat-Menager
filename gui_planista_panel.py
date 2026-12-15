@@ -39,7 +39,7 @@ from planista_batch_print_runtime import dispatch_batch_print, prepare_batch_pdf
 from planista_labels_a5_runtime import dispatch_labels_a5_print, prepare_labels_a5_pdf
 from planista_print_history import (
     PRINT_CHANGED, PRINT_ERROR, PRINT_NEW, PRINT_PENDING, PRINT_SENT,
-    PRINT_STATES, PRINT_UNKNOWN, ensure_print_registry, load_print_history,
+    PRINT_STATES, PRINT_UNCONFIRMED, PRINT_UNKNOWN, ensure_print_registry, load_print_history,
     print_events, print_status,
 )
 from gui_planista import (
@@ -184,6 +184,27 @@ def _planista_order_visible(order: dict, mode: str, search: str = "", today: dat
     return term in haystack.casefold()
 
 
+def _next_order_action(order: dict | None) -> tuple[str, str | None]:
+    """Podpowiedz jedno działanie dla pojedynczej zaznaczonej pozycji."""
+    if not order or order.get("archiwum"):
+        return "Następny krok", None
+    status = str(order.get("status") or "").strip().casefold()
+    if status in {"anulowane", "anulowany", "zamknięte"}:
+        return "Następny krok", None
+    if status == "do akceptacji":
+        return "Akceptuj zlecenie", "approve_selected"
+    done = _summary_number(order.get("wykonano"))
+    quantity = _summary_number(order.get("ilosc"))
+    if done > _summary_number(order.get("materialy_rozliczono_do")) + 1e-9:
+        return "Rozlicz materiał", "settle_material"
+    if status in {"zakończone", "zakończony", "zakonczone", "wstrzymane"} or (quantity > 0 and done >= quantity):
+        return "Następny krok", None
+    if any(isinstance(row, dict) and _summary_number(row.get("brakuje")) > 1e-9
+           for row in (order.get("braki") or ())):
+        return "Sprawdź braki", "show_requirements"
+    return "Zgłoś wykonanie…", "report_done"
+
+
 def _planista_order_summary(orders, *, today: date | None = None) -> dict[str, int]:
     """Liczby dotyczą wszystkich zapisanych zleceń, nie aktualnej wyszukiwarki."""
     reference = today or date.today()
@@ -304,6 +325,12 @@ class PlanistaPanel(ttk.Frame):
         now = datetime.now()
         self._clock_var.set(now.strftime("%d.%m.%Y  •  %H:%M:%S"))
         self._refresh_summary_excel()
+        minute = (now.date(), now.hour, now.minute)
+        if getattr(self, "_last_print_status_minute", None) != minute:
+            self._last_print_status_minute = minute
+            if (getattr(self, "_pending_print_ids", None)
+                    and self.nb.select() == str(self.orders_tab)):
+                self.refresh()
         self.after(1000, self._update_clock)
 
     def _build_order_summary(self, parent):
@@ -462,19 +489,14 @@ class PlanistaPanel(ttk.Frame):
         buttons = ttk.Frame(action_row)
         self._orders_action_bar = buttons
         buttons.pack(side="left")
-        ttk.Button(buttons, text="Ustaw / zmień termin", command=self.edit_term).pack(side="left")
-        ttk.Button(buttons, text="Ilość / rzaz / półprodukty…", command=self.edit_production).pack(side="left", padx=6)
-        ttk.Button(buttons, text="Wykonano…", command=self.report_done).pack(side="left")
-        ttk.Button(buttons, text="Rozlicz materiał", command=self.settle_material).pack(side="left", padx=(6, 0))
-        ttk.Button(buttons, text="Pokaż zapotrzebowanie", command=self.show_requirements).pack(side="left", padx=6)
-        self.approve_button = ttk.Button(
-            buttons,
-            text="Akceptuj zlecenie",
-            command=self.approve_selected,
+        if hasattr(self, "add_order"):
+            ttk.Button(buttons, text="Dodaj zlecenie", command=self.add_order).pack(side="left")
+        self._edit_order_button = ttk.Button(
+            buttons, text="Edytuj", command=getattr(self, "edit_order", self.edit_term), state="disabled",
         )
-        self.approve_button.pack(side="left", padx=(8, 0))
-        ttk.Button(buttons, text="Drukuj A4", command=self.print_work_order).pack(side="left", padx=(8, 0))
-        ttk.Button(buttons, text="Podgląd PDF bieżącego", command=self.preview_current_order).pack(side="left", padx=(4, 0))
+        self._edit_order_button.pack(side="left", padx=(5, 0))
+        self._next_order_button = ttk.Button(buttons, text="Następny krok", state="disabled", width=19)
+        self._next_order_button.pack(side="left", padx=(5, 0))
         self.tree.bind("<Button-1>", self._toggle_print_selection, add="+")
         self.tree.bind(
             "<<TreeviewSelect>>",
@@ -510,9 +532,12 @@ class PlanistaPanel(ttk.Frame):
             return menu
 
         print_menu = make_menu(
-            "Wydruki A4", "Wysłano ≠ potwierdzenie wydruku na papierze.",
+            "Podgląd i druk", "Wysłano ≠ potwierdzenie wydruku na papierze.",
         )
-        print_menu.add_command(label="Podgląd PDF", command=self.preview_selected_orders)
+        print_menu.add_command(label="Podgląd bieżącego A4", command=self.preview_current_order)
+        print_menu.add_command(label="Drukuj bieżące A4", command=self.print_work_order)
+        print_menu.add_separator()
+        print_menu.add_command(label="Podgląd zaznaczonych", command=self.preview_selected_orders)
         print_menu.add_command(label="Drukuj zaznaczone", command=self.print_selected_orders)
         print_menu.add_command(label="Drukuj niewydrukowane", command=self.print_unprinted_orders)
         print_menu.add_command(label="Historia wydruków", command=self.show_print_history)
@@ -525,15 +550,22 @@ class PlanistaPanel(ttk.Frame):
             )
         print_menu.add_cascade(label="Filtr wydruków", menu=print_filter)
 
-        labels_menu = make_menu(
-            "Etykiety A5", "Jedna etykieta na pozycję WM, duży numer wewnętrzny i osobny QR.",
-        )
+        labels_menu = tk.Menu(print_menu, tearoff=False)
+        print_menu.add_cascade(label="Etykiety A5", menu=labels_menu)
         labels_menu.add_command(label="Podgląd etykiet A5", command=self.preview_labels_a5)
         labels_menu.add_command(label="Drukuj etykiety A5", command=self.print_labels_a5)
 
-        self._archive_menu = make_menu(
-            "Archiwum", "Archiwizuj lub przywróć wybrane zlecenie.",
+        more = make_menu(
+            "Więcej", "Rzadziej używane akcje. Rozliczenie materiału pozostaje osobną operacją.",
         )
+        more.add_command(label="Ustaw / zmień termin", command=self.edit_term)
+        more.add_command(label="Ilość / rzaz / półprodukty…", command=self.edit_production)
+        more.add_command(label="Zapotrzebowanie i rezerwacje", command=self.show_requirements)
+        more.add_separator()
+        more.add_command(label="Zgłoś wykonanie…", command=self.report_done)
+        more.add_command(label="Rozlicz materiał", command=self.settle_material)
+        self._archive_menu = tk.Menu(more, tearoff=False)
+        more.add_cascade(label="Archiwum", menu=self._archive_menu)
         self._archive_menu.add_command(
             label="Archiwizuj", command=lambda: self._set_selected_archived(True), state="disabled",
         )
@@ -603,16 +635,13 @@ class PlanistaPanel(ttk.Frame):
         return self._orders.get(selection[0]) if selection else None
 
     def _refresh_approval_button(self):
-        order = self._selected()
-        pending = isinstance(order, dict) and str(order.get("status") or "").strip().lower() == "do akceptacji"
-        try:
-            self.approve_button.configure(
-                state=("normal" if pending else "disabled"),
-                text=("✓ Akceptuj zlecenie" if pending else "Akceptuj zlecenie"),
-            )
-        except Exception:
-            pass
-        order = self._selected()
+        order = self._selected() if len(self.tree.selection()) == 1 else None
+        caption, method = _next_order_action(order)
+        self._edit_order_button.configure(state="normal" if order else "disabled")
+        self._next_order_button.configure(
+            text=caption, command=getattr(self, method) if method else "",
+            state="normal" if method else "disabled",
+        )
         archived = bool(order and order.get("archiwum"))
         self._archive_menu.entryconfigure(0, state="normal" if order and not archived else "disabled")
         self._archive_menu.entryconfigure(1, state="normal" if archived else "disabled")
@@ -728,6 +757,7 @@ class PlanistaPanel(ttk.Frame):
             }
         except Exception:
             product_names = {}
+        self._pending_print_ids = set()
         for order in orders:
             if not _planista_order_visible(order, order_mode, search):
                 continue
@@ -738,8 +768,10 @@ class PlanistaPanel(ttk.Frame):
             done = float(order.get("wykonano", 0) or 0)
             self._orders[oid] = order
             state = print_status(order, registry) if registry is not None else PRINT_UNKNOWN
+            if state == PRINT_PENDING:
+                self._pending_print_ids.add(oid)
             if print_mode == "Do wydrukowania":
-                if state not in {PRINT_NEW, PRINT_CHANGED, PRINT_ERROR}:
+                if state not in {PRINT_NEW, PRINT_CHANGED, PRINT_ERROR, PRINT_UNCONFIRMED}:
                     continue
             elif print_mode != "Wszystkie" and state != print_mode:
                 continue
@@ -794,6 +826,7 @@ class PlanistaPanel(ttk.Frame):
                     {
                         PRINT_NEW: "○ Nie drukowano",
                         PRINT_PENDING: "… W kolejce",
+                        PRINT_UNCONFIRMED: "! Nie potwierdzono wysłania",
                         PRINT_SENT: "✓ Wysłano",
                         PRINT_CHANGED: "↻ Zmieniono",
                         PRINT_ERROR: "✕ Błąd",
@@ -1095,6 +1128,14 @@ class PlanistaPanel(ttk.Frame):
                 for code, rec in raw.items()
                 if isinstance(rec, dict)
             ]
+        reservation_lines = []
+        for field in ("rezerwacje_polprodukty", "rezerwacje_surowce"):
+            reservation_lines.extend(
+                f"{code}: {_fmt_qty(qty)}" for code, qty in (order.get(field) or {}).items()
+                if _summary_number(qty) > 0
+            )
+        if reservation_lines:
+            lines += ["", "REZERWACJE:"] + reservation_lines
         if order.get("braki"):
             lines += ["", "BRAKI SUROWCA:"] + [
                 f"{rec.get('nazwa') or rec.get('kod')}: brakuje {_fmt_amount(rec.get('brakuje', 0), rec.get('jednostka', ''))}"
@@ -1107,15 +1148,37 @@ class PlanistaPanel(ttk.Frame):
         if not order:
             messagebox.showinfo("Planista", "Wybierz zlecenie.", parent=self)
             return
-        status = print_status(order)
-        if status in {PRINT_SENT, PRINT_PENDING}:
-            if not messagebox.askyesno(
-                "Ponowny wydruk",
-                f"Zlecenie {order['id']} ma status „{status}”. Wysłać ponownie?",
-                parent=self,
-            ):
+        try:
+            status = print_status(order)
+        except Exception as exc:
+            messagebox.showerror("Wydruki", str(exc), parent=self)
+            return
+        oid = str(order["id"])
+        if status == PRINT_PENDING:
+            messagebox.showinfo("Drukowanie", "Poprzednie polecenie jest jeszcze w kolejce.", parent=self)
+            return
+        if status == PRINT_UNCONFIRMED:
+            if not self._confirm_unconfirmed_prints([oid]):
                 return
-        self._print_orders([str(order["id"])], single=True)
+        elif status == PRINT_SENT and not messagebox.askyesno(
+            "Ponowny wydruk", f"Zlecenie {oid} już wysłano do drukarki. Wysłać ponownie?",
+            parent=self, default=messagebox.NO,
+        ):
+            return
+        self._print_orders([oid], single=True, confirmed_retry_ids=(oid,) if status == PRINT_UNCONFIRMED else ())
+
+    def _confirm_unconfirmed_prints(self, ids, *, total=None):
+        numbers = ", ".join(ids[:8])
+        if len(ids) > 8:
+            numbers += f" i {len(ids) - 8} więcej"
+        extra = (f" Wydruk obejmie łącznie {total} zaznaczone karty."
+                 if total and total != len(ids) else "")
+        return messagebox.askyesno(
+            "Nie potwierdzono wysłania",
+            f"Zlecenia: {numbers}. Poprzedni wydruk mógł już trafić na papier. "
+            f"Sprawdź drukarkę i kolejkę Windows.{extra}\n\nWysłać ponownie?",
+            parent=self, default=messagebox.NO,
+        )
 
     def preview_current_order(self):
         order = self._selected()
@@ -1173,7 +1236,24 @@ class PlanistaPanel(ttk.Frame):
                 parent=self,
             )
             return
-        if not messagebox.askyesno(
+        try:
+            registry = load_print_history()
+            states = {oid: print_status(self._orders[oid], registry) for oid in order_ids}
+        except Exception as exc:
+            messagebox.showerror("Wydruki", str(exc), parent=self)
+            return
+        if any(state == PRINT_PENDING for state in states.values()):
+            messagebox.showinfo(
+                "Drukowanie zbiorcze",
+                "Część zaznaczonych kart jest jeszcze w kolejce. Odznacz je albo poczekaj.",
+                parent=self,
+            )
+            return
+        retries = [oid for oid in order_ids if states[oid] == PRINT_UNCONFIRMED]
+        if retries:
+            if not self._confirm_unconfirmed_prints(retries, total=len(order_ids)):
+                return
+        elif not messagebox.askyesno(
             "Drukowanie zbiorcze A4",
             f"Połączyć {len(order_ids)} kart A4 w jeden PDF i wysłać "
             "jedno polecenie drukowania do Windows?\n\n"
@@ -1181,7 +1261,7 @@ class PlanistaPanel(ttk.Frame):
             parent=self,
         ):
             return
-        self._print_orders(order_ids)
+        self._print_orders(order_ids, confirmed_retry_ids=tuple(retries))
 
     def print_unprinted_orders(self):
         try:
@@ -1213,7 +1293,7 @@ class PlanistaPanel(ttk.Frame):
 
     def _print_orders(
         self, order_ids, *, only_unprinted=False, preview=False, single=False,
-        labels=False,
+        labels=False, confirmed_retry_ids=(),
     ):
         """Zbiorczo: najpierw jeden PDF, później jedno polecenie drukowania."""
         if getattr(self, "_print_job_active", False):
@@ -1258,12 +1338,14 @@ class PlanistaPanel(ttk.Frame):
                     responses.put(("kolejka", ids, "", ""))
                     path = dispatch_work_order_print(
                         filtered[0], user=username, source="Planista – pojedyncze A4",
+                        confirmed_retry_ids=confirmed_retry_ids,
                     )
                     responses.put(("wysłano_pojedynczo", ids, str(path), ""))
                 else:
                     responses.put(("kolejka", ids, "", ""))
                     path = dispatch_batch_print(
                         filtered, user=username, source="Planista – zbiorczy PDF",
+                        confirmed_retry_ids=confirmed_retry_ids,
                     )
                     responses.put(("wysłano", ids, str(path), ""))
             except Exception as exc:

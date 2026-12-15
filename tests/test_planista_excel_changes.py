@@ -176,11 +176,13 @@ def test_excel_preview_promotes_products_found_in_wm_and_keeps_group_order():
 
 def test_runtime_exposes_manual_check_button_and_keeps_analysis_read_only():
     source = Path("planista_excel_runtime.py").read_text(encoding="utf-8")
-    assert 'text="Sprawdź zmiany"' in source
+    ui = Path("planista_excel_dual_ui.py").read_text(encoding="utf-8")
+    assert 'text="1. Sprawdź teraz"' in ui
     assert "analyze_and_store_plan_changes" in source
     assert "nie zmienia zleceń" in source
     assert 'tree.tag_configure(\n        "wm_found"' in source
-    assert 'tags=("wm_found",) if found_in_wm else ()' in source
+    assert '("wm_found",) if found_in_wm else ()' in source
+    assert '"missing_bom"' in source
 
 
 

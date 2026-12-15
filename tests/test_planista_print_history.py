@@ -101,10 +101,10 @@ def test_existing_editor_preserves_print_controls_and_double_click_history():
         encoding="utf-8"
     )
     assert "self._orders_action_bar = buttons" in panel
-    assert 'bar = getattr(self, "_orders_action_bar", frames[-1])' in editor
     assert "_open_print_history_on_double_click(event)" in panel
     assert "_open_print_history_on_double_click(event)" in editor
-    assert 'text="Drukuj A4"' in panel
+    assert '"Podgląd i druk"' in panel
+    assert 'label="Drukuj bieżące A4"' in panel
     assert 'self.tree.set(oid, "wydruk", "… W kolejce")' in panel
 
 

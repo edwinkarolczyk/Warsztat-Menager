@@ -85,7 +85,8 @@ def test_runtime_requires_explicit_selection_and_second_confirmation():
     root_runtime = Path("planista_excel_runtime.py").read_text(encoding="utf-8")
     sync_runtime = Path("planista_excel_sync_runtime.py").read_text(encoding="utf-8")
 
-    assert 'text="Synchronizuj z WM…"' in root_runtime
+    manager = Path("planista_excel_dual_ui.py").read_text(encoding="utf-8")
+    assert 'text="2. Zatwierdź wybrane…"' in manager
     assert "show_excel_sync_preview(" in root_runtime
     assert "preselect_safe=preselect_safe" in root_runtime
     assert 'text="Wykonaj zaznaczone"' in sync_runtime

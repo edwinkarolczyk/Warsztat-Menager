@@ -13,27 +13,23 @@ def test_editor_is_valid_python():
     ast.parse(SOURCE)
 
 
-def test_summary_and_three_step_workflow_are_visible():
+def test_summary_and_tabs_are_visible():
     for label in (
-        "PLAN PRODUKTU", "WYKONANO", "POZOSTAŁO",
-        "1. Wybierz półprodukt",
-        "2. Zgłoś wykonanie",
-        "3. Gotowy produkt",
-        "Przejdź do potwierdzenia produktu",
+        "PLAN PRODUKTU", "GOTOWE PRODUKTY", "POZOSTAŁO",
+        'text="Ogólne"', 'text="Szczegóły"', 'text="Plan i partie"',
+        'text="Półprodukty"', 'text="Gotowy produkt"',
     ):
         assert label in SOURCE
 
 
-def test_manual_correction_is_separate_from_primary_operation():
-    assert 'text="Zapisz wykonanie operacji"' in SOURCE
-    assert 'command=save_operation' in SOURCE
-    assert 'text="Zapisz plan"' in SOURCE
-    assert 'command=save_semi_target' in SOURCE
+def test_plan_corrections_share_save_but_physical_progress_is_explicit():
+    assert 'text="Dopisz sztuki…"' in SOURCE
+    assert 'text="Odhacz półprodukt…"' in SOURCE
     assert 'text="Zapisz wykonanie półproduktu"' in SOURCE
     assert 'command=save_semi_done' in SOURCE
-    assert 'else "Korekta planu / zapis ręczny' in SOURCE
+    assert 'production["semi_target_patch"]' in SOURCE
+    assert 'text="Zastosuj korektę planu"' not in SOURCE
     assert 'semi_edit.pack_forget()' in SOURCE
-    assert 'operation_frame.pack_forget()' in SOURCE
 
 
 def test_surplus_is_only_shown_when_pending_and_uses_existing_callback():
@@ -46,7 +42,7 @@ def test_selection_survives_refresh_and_plan_data_save_is_unambiguous():
     assert "old_selection = semi_tree.selection()" in SOURCE
     assert "semi_tree.selection_set(picked)" in SOURCE
     assert "on_semi_select()" in SOURCE
-    assert 'text="Zapisz dane zlecenia"' in SOURCE
-    assert "command=save_basic" in SOURCE
+    assert 'text="Zapisz zmiany"' in SOURCE
+    assert "command=save_all" in SOURCE
     assert "command=save_done" in SOURCE
     assert "command=settle_material" in SOURCE

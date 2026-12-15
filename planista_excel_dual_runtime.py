@@ -113,6 +113,65 @@ def _group(rows: list[dict]) -> dict[str, list[dict]]:
     return result
 
 
+def _source_scope(state: dict) -> list[str]:
+    return [str((state["sources"].get(label) or {}).get("path") or "") for label in ("A", "B")]
+
+
+def _difference_fields(a: dict, b: dict) -> list[str]:
+    names = ("produkt", "ilosc", "data_wysylki", "proces")
+    return [name for name, av, bv in zip(names, _facts(a), _facts(b)) if av != bv]
+
+
+def _product_key(key: str) -> str:
+    return key.partition("|")[2]
+
+
+def _decision_hint(state: dict, key: str, a: dict, b: dict) -> dict | None:
+    """Podpowiedź tylko z min. dwóch różnych ręcznych decyzji bez sprzeczności."""
+    product = _product_key(key)
+    if not product.startswith("WM:"):
+        return None
+    fields = _difference_fields(a, b)
+    votes = [
+        item["decision"]
+        for other, item in (state.get("resolutions") or {}).items()
+        if other != key and _product_key(other) == product
+        and isinstance(item, dict) and item.get("source_scope") == _source_scope(state)
+        and item.get("difference_fields") == fields and item.get("decision") in {"A", "B"}
+    ]
+    if len(votes) >= 2 and len(set(votes)) == 1:
+        return {"source": votes[0], "count": len(votes)}
+    return None
+
+
+def saved_dual_conflicts(source_a: str, source_b: str) -> list[dict]:
+    """Odczytaj trwałą kolejkę bez uruchamiania skanowania Excela."""
+    if not source_a or not source_b:
+        return []
+    state = load_dual_state()
+    scope = [str(Path(value).expanduser().resolve()) for value in (source_a, source_b)]
+    if _source_scope(state) != scope:
+        return []
+    return _merge(state, fully_available=all(
+        (state["sources"].get(label) or {}).get("status") == "OK" for label in ("A", "B")
+    ))["conflicts"]
+
+
+def describe_conflict_side(items: list[dict] | None) -> str:
+    if not items:
+        return "Brak pozycji"
+    lines = []
+    for row in items[:3]:
+        lines.append(
+            f"w. {row.get('source_row_original') or row.get('source_row') or '—'}: "
+            f"{row.get('produkt') or '—'} / {row.get('ilosc', '—')} szt. / "
+            f"{row.get('data_wysylki') or '—'} / {row.get('proces') or '—'}"
+        )
+    if len(items) > 3:
+        lines.append(f"+{len(items) - 3} wierszy")
+    return "; ".join(lines)
+
+
 def _merge(state: dict, *, fully_available: bool) -> dict:
     sources = state["sources"]
     a = _group(sources.get("A", {}).get("rows") or [])
@@ -164,7 +223,10 @@ def _merge(state: dict, *, fully_available: bool) -> dict:
             reason = "Excel A i B zawierają różne ilości, terminy, proces lub wariant."
             signature = _signature(options)
             previous = resolutions.get(key) or {}
-            decision = previous.get("decision") if previous.get("signature") == signature else ""
+            decision = previous.get("decision") if (
+                previous.get("signature") == signature
+                and previous.get("source_scope", _source_scope(state)) == _source_scope(state)
+            ) else ""
             selected = dict(options.get(decision) or options["A"])
             if decision == "Własne":
                 selected.update(previous.get("values") or {})
@@ -181,7 +243,8 @@ def _merge(state: dict, *, fully_available: bool) -> dict:
             selected["match_note"] = reason
             selected["wm_symbol"] = ""
             conflicts.append({"key": key, "reason": reason, "A": aa, "B": bb,
-                              "signature": signature, "status": "Do decyzji"})
+                              "signature": signature, "status": "Do decyzji",
+                              "hint": _decision_hint(state, key, aa[0], bb[0])})
         selected["source_tag"] = "A+B" if aa and bb else ("A" if aa else "B")
         selected["dual_source_paths"] = " | ".join(
             f"{name}:{sources.get(name, {}).get('path', '')}"
@@ -292,14 +355,24 @@ def inspect_dual_plans(source_a: str, source_b: str) -> dict:
 
 
 def resolve_dual_conflict(key: str, signature: str, decision: str,
-                          values: dict | None = None, user: str = "") -> None:
+                          values: dict | None = None, user: str = "", *, source_scope=None) -> None:
     if decision not in {"A", "B", "Własne"}:
         raise ValueError("Wybierz Excel A, Excel B lub własne wartości.")
     with _LOCK:
         state = load_dual_state()
+        if source_scope is not None and _source_scope(state) != [
+            str(Path(value).expanduser().resolve()) if value else "" for value in source_scope
+        ]:
+            raise ValueError("Źródła zmieniły się podczas edycji. Odśwież porównanie.")
+        conflict = next((item for item in _merge(state, fully_available=True)["conflicts"]
+                         if item["key"] == key and item["signature"] == signature), None)
+        if not signature or not conflict:
+            raise ValueError("Pozycja zmieniła się lub została już rozstrzygnięta. Odśwież porównanie.")
         state["resolutions"][key] = {
             "signature": signature, "decision": decision,
             "values": dict(values or {}), "user": user, "at": _now(),
+            "source_scope": _source_scope(state),
+            "difference_fields": _difference_fields(conflict["A"][0], conflict["B"][0]),
         }
         state["history"] = (state.get("history") or [])[-199:] + [{
             "at": _now(), "event": "Konflikt rozstrzygnięty", "key": key,

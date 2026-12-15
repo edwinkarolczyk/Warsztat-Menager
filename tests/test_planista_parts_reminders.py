@@ -82,7 +82,7 @@ def test_login_alerts_distinguish_new_stale_and_sent():
             "01": [{"stan": PRINT_SENT, "wersja": order_print_fingerprint(sent), "czas": sent_at}],
             "02": [{"stan": PRINT_SENT, "wersja": order_print_fingerprint(dict(base, id="02")), "czas": sent_at}],
             "03": [{"stan": "Błąd"}],
-            "08": [{"stan": "W kolejce"}],
+            "08": [{"stan": "W kolejce", "czas": now.isoformat()}],
         },
     }
     orders = [sent, stale, error, dict(base, id="04"),

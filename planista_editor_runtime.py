@@ -616,6 +616,7 @@ def _install_order_editor() -> None:
         semi_done = tk.StringVar()
         semi_form = {"code": "", "loading": False, "base": {}}
         semi_edits = {}
+        semi_expected = {}
         semi_fields = {"target": semi_target, "done": semi_done}
 
         def capture_semi_edits(*_args):
@@ -625,14 +626,21 @@ def _install_order_editor() -> None:
             if code:
                 changes = {key: var.get() for key, var in semi_fields.items()
                            if var.get() != semi_form["base"].get(key, "")}
+                if "target" in changes:
+                    semi_expected.setdefault(code, semi_form["expected"])
+                else:
+                    semi_expected.pop(code, None)
                 if changes:
                     semi_edits[code] = changes
                 else:
                     semi_edits.pop(code, None)
             refresh_save_states()
 
+        def target_edits():
+            return {code: fields["target"] for code, fields in semi_edits.items() if "target" in fields}
+
         def auxiliary_dirty():
-            return bool(semi_edits) or done_input.get() != done_base
+            return any("done" in fields for fields in semi_edits.values()) or done_input.get() != done_base
 
         def clear_semi_edit(code, key):
             changes = semi_edits.get(code, {})
@@ -877,7 +885,8 @@ def _install_order_editor() -> None:
             nonlocal order
             metadata = edited(meta_fields)
             plan = edited(plan_fields)
-            if not (metadata or plan):
+            targets = target_edits()
+            if not (metadata or plan or targets):
                 return True
             try:
                 descriptive = {key: value.strip() for key, value in metadata.items()}
@@ -895,9 +904,17 @@ def _install_order_editor() -> None:
 
             try:
                 production, guarded_plan = plan_save_payload(plan)
+                if targets:
+                    try:
+                        production["semi_target_patch"] = {
+                            code: (semi_expected[code], float(value.replace(",", ".")))
+                            for code, value in targets.items()
+                        }
+                    except ValueError:
+                        raise ValueError("Wpisz poprawną ilość półproduktu.") from None
                 order = write({**descriptive, **production}, {*metadata, *guarded_plan})
             except ValueError as exc:
-                if not (offer_metadata_only and metadata and plan):
+                if not (offer_metadata_only and metadata and (plan or targets)):
                     messagebox.showerror("Nie zapisano zmian", str(exc), parent=dlg)
                     return False
                 if not messagebox.askyesno(
@@ -921,6 +938,9 @@ def _install_order_editor() -> None:
                 messagebox.showerror("Nie udało się potwierdzić zapisu", str(exc), parent=dlg)
                 return False
 
+            for code in targets:
+                clear_semi_edit(code, "target")
+                semi_expected.pop(code, None)
             refresh_main_selection()
             refresh_editor(reset_inputs=True)
             if not auxiliary_dirty():
@@ -1477,40 +1497,14 @@ def _install_order_editor() -> None:
             code = selection[0] if selection else ""
             row = next((item for item in semi_rows(order) if item["kod"] == code), None)
             baseline = {"target": _fmt(row["potrzeba"]), "done": _fmt(row["wykonano"])} if row else {}
-            semi_form.update(code=code, loading=True, base=baseline)
+            expected = ZP.semi_target_save_state(order, code, target=row["potrzeba"]) if row else None
+            semi_form.update(code=code, loading=True, base=baseline, expected=expected)
             for key, var in semi_fields.items():
                 var.set(semi_edits.get(code, {}).get(key, baseline.get(key, "")))
             semi_form["loading"] = False
             refresh_operation_rows(code)
             update_semi_controls()
             refresh_save_states()
-
-        def save_semi_target():
-            nonlocal order
-            selection = semi_tree.selection()
-            if not selection:
-                messagebox.showinfo("Półprodukty", "Wybierz półprodukt.", parent=dlg)
-                return
-            try:
-                selected_code = selection[0]
-                new_target = float(semi_target.get().replace(",", "."))
-                rows = semi_rows(order)
-                overrides = {row["kod"]: float(row["potrzeba"]) for row in rows}
-                overrides[selected_code] = new_target
-                from math import isfinite
-                if any(not isfinite(value) or value < 0 for value in overrides.values()):
-                    raise ValueError("Ilość półproduktu nie może być ujemna.")
-                order = ZP.update_zlecenie(
-                    order["id"],
-                    korekty_polproduktow=overrides,
-                    kto=self.login or "system",
-                )
-            except Exception as exc:
-                messagebox.showerror("Półprodukty", str(exc), parent=dlg)
-                return
-            clear_semi_edit(selected_code, "target")
-            refresh_main_selection()
-            refresh_editor(reset_inputs=False)
 
         def save_semi_done():
             nonlocal order
@@ -1582,11 +1576,9 @@ def _install_order_editor() -> None:
 
         semi_tree.bind("<<TreeviewSelect>>", on_semi_select)
         part_mode.bind("<<ComboboxSelected>>", refresh_semiproduct_table)
-        target_save_button = ttk.Button(semi_edit, text="Zastosuj korektę planu", command=save_semi_target)
-        target_save_button.pack(side="left", padx=(6, 4))
         add_help_button(
             semi_edit,
-            "Zmienia docelową ilość zaznaczonego półproduktu i ponownie przelicza zapotrzebowanie.",
+            "Zmiana docelowej ilości zostanie przeliczona po kliknięciu wspólnego „Zapisz zmiany”.",
             command_only=False,
         ).pack(side="left", padx=(0, 14))
         manual_save_button = ttk.Button(semi_edit, text="Zapisz wykonanie półproduktu", command=save_semi_done)
@@ -1695,7 +1687,7 @@ def _install_order_editor() -> None:
             nonlocal order
             from planista_order_version import comparison_lines, newer_version, preview_change
 
-            if edited(meta_fields) or edited(plan_fields) or auxiliary_dirty():
+            if edited(meta_fields) or edited(plan_fields) or target_edits() or auxiliary_dirty():
                 messagebox.showwarning(
                     "Wersja produktu", "Najpierw zapisz rozpoczętą edycję zlecenia.",
                     parent=dlg,
@@ -1777,6 +1769,9 @@ def _install_order_editor() -> None:
 
         def replan_current_bom():
             nonlocal order
+            if target_edits():
+                messagebox.showwarning("Przelicz według BOM", "Najpierw zapisz korekty ilości półproduktów.", parent=dlg)
+                return
             if not messagebox.askyesno(
                 "Przelicz według aktualnego BOM",
                 f"Przeliczyć niezrealizowaną część zlecenia {order.get('id')} "
@@ -1798,9 +1793,9 @@ def _install_order_editor() -> None:
 
         def print_current():
             if auxiliary_dirty():
-                messagebox.showwarning("Drukuj zlecenie", "Najpierw zapisz korekty półproduktów lub potwierdź wpisane wykonanie.", parent=dlg)
+                messagebox.showwarning("Drukuj zlecenie", "Najpierw potwierdź wpisane wykonanie.", parent=dlg)
                 return
-            if edited(meta_fields) or edited(plan_fields):
+            if edited(meta_fields) or edited(plan_fields) or target_edits():
                 if not messagebox.askyesno(
                     "Drukuj zlecenie",
                     "W edycji są niezapisane zmiany. Zapisać je i drukować?",
@@ -1814,7 +1809,7 @@ def _install_order_editor() -> None:
             self.print_work_order()
 
         def confirm_order_draft():
-            return not (edited(meta_fields) or edited(plan_fields) or auxiliary_dirty()) or messagebox.askyesno(
+            return not (edited(meta_fields) or edited(plan_fields) or target_edits() or auxiliary_dirty()) or messagebox.askyesno(
                 "Niezapisane zmiany",
                 "Odrzucić niezapisane zmiany zlecenia? Wybierz Nie, aby wrócić i zapisać.",
                 default=messagebox.NO, parent=dlg,
@@ -1846,15 +1841,14 @@ def _install_order_editor() -> None:
 
         def refresh_save_states(*_args):
             configure_dirty_style(dirty_style)
-            dirty = bool(edited(meta_fields) or edited(plan_fields))
+            dirty = bool(edited(meta_fields) or edited(plan_fields) or target_edits())
             save_button.configure(style=DIRTY_STYLE if dirty else "",
                                   state="normal" if dirty else "disabled")
             current = semi_edits.get(semi_form["code"], {})
-            target_save_button.configure(style=DIRTY_STYLE if "target" in current else "")
             manual_save_button.configure(style=DIRTY_STYLE if "done" in current else "")
             save_done_button.configure(style=DIRTY_STYLE if done_input.get() != done_base else "")
             save_feedback.set("Niezapisane zmiany" if dirty else
-                              "Niezapisana korekta lub wykonanie w Szczegółach" if auxiliary_dirty() else "")
+                              "Niepotwierdzone wykonanie w Szczegółach" if auxiliary_dirty() else "")
 
         def save_shortcut(_event=None):
             save_all()
@@ -1884,23 +1878,6 @@ def _install_order_editor() -> None:
 
     def build_orders(self, parent):
         old_build(self, parent)
-        frames = [child for child in parent.winfo_children() if isinstance(child, ttk.Frame)]
-        if not frames:
-            return
-        bar = getattr(self, "_orders_action_bar", frames[-1])
-
-        # Operacje na pojedynczym zleceniu są w jednym edytorze otwieranym dwuklikiem.
-        # Excel ma własny pasek i zostaje poza edycją pojedynczego zlecenia.
-        for child in list(bar.winfo_children()):
-            child.destroy()
-
-        ttk.Button(bar, text="Dodaj zlecenie", command=self.add_order).pack(side="left")
-        add_help_button(
-            bar,
-            "Tworzy nowe zlecenie na podstawie wybranego produktu i jego aktualnego BOM. Planista wyliczy półprodukty, surowce oraz rezerwacje.",
-            command_only=False,
-        ).pack(side="left", padx=(4, 0))
-
         self.tree.bind(
             "<Double-1>",
             lambda event: None

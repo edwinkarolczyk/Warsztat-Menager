@@ -857,21 +857,42 @@ class MagazynBOM(ttk.Frame):
             _msg_error(self, "Rodzaje surowców", "Zaznacz rodzaj do usunięcia.")
             return
         idx = int(selection[0])
+        if not 0 <= idx < len(self.model.raw_kinds):
+            _msg_error(self, "Rodzaje surowców", "Lista się zmieniła. Zaznacz rodzaj ponownie.")
+            return
         item = self.model.raw_kinds[idx]
         name = str(item.get("nazwa") or "")
         if any(str(rec.get("rodzaj") or "").casefold() == name.casefold() for rec in self.model.surowce.values()):
             _msg_error(self, "Rodzaje surowców", "Nie można usunąć rodzaju używanego przez surowce.")
+            return
+        draft = getattr(self, "raw_kind_draft", None)
+        note = "\n\nNiezapisane zmiany tego formularza zostaną odrzucone." if draft and draft.pending else ""
+        if not messagebox.askyesno("Usuń rodzaj surowca", f"Usunąć rodzaj „{name}”?{note}",
+                                   default=messagebox.NO, parent=self):
             return
         records = [rec for pos, rec in enumerate(self.model.raw_kinds) if pos != idx]
         self.model.save_raw_kinds(records)
         self._kind_dimension_modes.pop(name, None)
         self._kind_dimension_values.pop(name, None)
         self.s_kind_combo.configure(values=tuple(self._kind_dimension_modes))
+        if draft:
+            self._editing_raw_kind_original = ""
+            self.raw_kind_name.set("")
+            self.raw_kind_mode.set("Wymiar")
+            self.raw_kind_dimensions.set("")
+            draft.mark_clean()
         self._refresh_raw_kinds_tree()
 
     def _delete_surowiec(self) -> None:
         code = self.s_vars["kod"].get().strip()
-        if code and code in self.model.surowce and messagebox.askyesno("Potwierdź", f"Usunąć surowiec '{self.model.surowce[code].get('nazwa') or code}'?", parent=self):
+        if not code or code not in self.model.surowce:
+            messagebox.showinfo("Usuń surowiec", "Wybierz zapisany surowiec z listy.", parent=self)
+            return
+        name = self.model.surowce[code].get("nazwa") or code
+        draft = getattr(self, "raw_draft", None)
+        note = "\n\nNiezapisane zmiany tego formularza zostaną odrzucone." if draft and draft.pending else ""
+        if messagebox.askyesno("Usuń surowiec", f"Usunąć „{name}” [{code}]?{note}",
+                               default=messagebox.NO, parent=self):
             self.model.delete_surowiec(code)
             self._load_surowce()
             self._refresh_raw_selector()

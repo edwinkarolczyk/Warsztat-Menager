@@ -39,10 +39,7 @@ from planista_excel_import import PlanExcelError, load_production_plan
 from planista_excel_dual_runtime import inspect_dual_plans
 from planista_excel_mappings import load_manual_mappings, remember_manual_mapping
 from planista_excel_auto_runtime import (
-    DEFAULT_INTERVAL_MS,
-    interval_ms,
     load_auto_state,
-    normalize_interval_minutes,
     parse_from_detached_copy,
     save_auto_state,
 )
@@ -62,11 +59,8 @@ from planista_excel_match import (
 from planista_excel_orders import (
     ACTION_CREATE,
     ACTION_UPDATE,
-    ExcelOrderSyncError,
-    apply_order_sync,
     build_order_sync_plan,
 )
-from planista_auto_print_runtime import AutoPrintError, dispatch_work_order_print
 from planista_excel_sync_runtime import show_excel_sync_preview
 from ui_context_help import add_help_button
 from ui_theme import get_theme_color
@@ -85,19 +79,6 @@ _SYNC_HELP = (
     "Pokazuje, które pozycje mogą utworzyć lub zaktualizować zlecenia WM, a które wymagają wyjaśnienia. "
     "Samo otwarcie podglądu niczego nie zapisuje; zapis wymaga jawnego zaznaczenia i potwierdzenia."
 )
-
-
-def _auto_print_log(message: str) -> None:
-    """Zapisz diagnostykę automatu w stałym katalogu WM, także gdy EXE nie ma konsoli."""
-    try:
-        path = Path(ConfigManager().path_data()) / "planista" / "auto_print.log"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(
-                f"[{datetime.now().isoformat(timespec='seconds')}] {message}\\n"
-            )
-    except Exception:
-        pass
 
 
 def _match_with_current_catalog(payload: dict) -> dict:
@@ -794,9 +775,7 @@ def _remember_auto_source(owner, path: str, *, persist: bool = True) -> str:
             pass
     if persist:
         try:
-            enabled_var = getattr(owner, "_excel_auto_var", None)
-            enabled = bool(enabled_var.get()) if enabled_var is not None else False
-            save_auto_state(enabled=enabled, source_path=source)
+            save_auto_state(source_path=source)
         except Exception:
             pass
     return source
@@ -812,219 +791,6 @@ def _pending_sync_count(payload: dict) -> int:
         for item in list(plan.get("items") or [])
         if isinstance(item, dict) and item.get("action") in {ACTION_CREATE, ACTION_UPDATE}
     )
-
-
-def _auto_interval_minutes(owner) -> int:
-    var = getattr(owner, "_excel_auto_interval_var", None)
-    if var is not None:
-        try:
-            return normalize_interval_minutes(var.get())
-        except Exception:
-            pass
-    try:
-        return normalize_interval_minutes(load_auto_state().get("interval_minutes"))
-    except Exception:
-        return 1
-
-
-def _auto_interval_ms(owner) -> int:
-    return interval_ms(_auto_interval_minutes(owner))
-
-
-def _auto_accept_enabled(owner) -> bool:
-    var = getattr(owner, "_excel_auto_accept_var", None)
-    try:
-        return bool(var.get()) if var is not None else False
-    except Exception:
-        return False
-
-
-def _auto_print_enabled(owner) -> bool:
-    var = getattr(owner, "_excel_auto_print_var", None)
-    try:
-        return bool(var.get()) if var is not None else False
-    except Exception:
-        return False
-
-
-def _persist_auto_options(owner, *, pending_print_order_ids=None) -> dict:
-    auto_var = getattr(owner, "_excel_auto_var", None)
-    enabled = bool(auto_var.get()) if auto_var is not None else False
-    return save_auto_state(
-        enabled=enabled,
-        source_path=_auto_source_from_owner(owner),
-        interval_minutes=_auto_interval_minutes(owner),
-        auto_accept=_auto_accept_enabled(owner),
-        auto_print=_auto_print_enabled(owner),
-        pending_print_order_ids=pending_print_order_ids,
-    )
-
-
-def _auto_options_changed(owner, *_args) -> None:
-    var = getattr(owner, "_excel_auto_interval_var", None)
-    if var is not None:
-        try:
-            var.set(str(_auto_interval_minutes(owner)))
-        except Exception:
-            pass
-    _persist_auto_options(owner)
-    auto_var = getattr(owner, "_excel_auto_var", None)
-    if auto_var is not None and bool(auto_var.get()):
-        _set_auto_status(
-            owner,
-            f"Automat: interwał {_auto_interval_minutes(owner)} min",
-        )
-        _schedule_auto_tick(owner)
-
-
-def _find_order(order_id: str) -> dict | None:
-    import zlecenia_logika as ZL
-
-    wanted = str(order_id or "").strip()
-    if not wanted:
-        return None
-    for order in ZL.list_zlecenia():
-        if isinstance(order, dict) and str(order.get("id") or "").strip() == wanted:
-            return dict(order)
-    return None
-
-
-def _printable_excel_order(row: dict) -> dict:
-    """Zbuduj kartę wydruku z wiersza Excela, zanim powstanie zlecenie WM."""
-    order_id = str(row.get("nr_zlec") or row.get("zlec_wew") or row.get("source_row") or "").strip()
-    if not order_id:
-        order_id = f"EXCEL-{row.get('source_row', 'NOWE')}"
-    return {
-        "id": order_id,
-        "rodzaj": "Excel",
-        "status": "do akceptacji",
-        "utworzono": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "termin": str(row.get("data_wysylki") or row.get("termin") or "").strip(),
-        "produkt": str(row.get("produkt") or row.get("wm_symbol") or "").strip(),
-        "ilosc": row.get("ilosc", 0),
-        "opis": f"Nowe zlecenie z planu Excel | Proces: {row.get('proces') or '—'}",
-        "uwagi": str(row.get("excel_change_note") or row.get("match_note") or "").strip(),
-    }
-
-
-def _queue_unaccepted_new_prints(owner, payload: dict) -> tuple[int, list[str]]:
-    """Drukuj nowe pozycje Excela od razu, bez wymagania akceptacji WM."""
-    if not _auto_print_enabled(owner):
-        return 0, []
-
-    rows = [
-        row for row in list(payload.get("rows") or [])
-        if isinstance(row, dict)
-        and str(row.get("excel_change_status") or "").strip() == CHANGE_NEW_ORDER
-    ]
-    printed = 0
-    errors: list[str] = []
-    for row in rows:
-        order = _printable_excel_order(row)
-        try:
-            dispatch_work_order_print(
-                order, user="system", source="Excel przed akceptacją",
-            )
-            printed += 1
-        except AutoPrintError as exc:
-            errors.append(f"{order['id']}: {exc}")
-        except Exception as exc:
-            errors.append(f"{order['id']}: {exc}")
-    return printed, errors
-
-
-def _dispatch_pending_prints(owner) -> tuple[int, list[str]]:
-    state = load_auto_state()
-    pending = [
-        str(value).strip()
-        for value in list(state.get("pending_print_order_ids") or [])
-        if str(value).strip()
-    ]
-    if not pending or not _auto_print_enabled(owner):
-        return 0, []
-
-    printed = 0
-    errors: list[str] = []
-    remaining: list[str] = []
-    for order_id in pending:
-        order = _find_order(order_id)
-        if not isinstance(order, dict):
-            remaining.append(order_id)
-            errors.append(f"{order_id}: nie znaleziono zlecenia")
-            continue
-        try:
-            dispatch_work_order_print(order)
-            printed += 1
-        except AutoPrintError as exc:
-            remaining.append(order_id)
-            errors.append(str(exc))
-        except Exception as exc:
-            remaining.append(order_id)
-            errors.append(f"{order_id}: {exc}")
-
-    _persist_auto_options(owner, pending_print_order_ids=remaining)
-    return printed, errors
-
-
-def _queue_created_prints(owner, results: list[dict]) -> tuple[int, list[str]]:
-    if not _auto_print_enabled(owner):
-        return 0, []
-    state = load_auto_state()
-    pending = [
-        str(value).strip()
-        for value in list(state.get("pending_print_order_ids") or [])
-        if str(value).strip()
-    ]
-    for result in results:
-        if not isinstance(result, dict):
-            continue
-        if result.get("status") != "ok" or result.get("action") != ACTION_CREATE:
-            continue
-        order_id = str(result.get("order_id") or "").strip()
-        if order_id and order_id not in pending:
-            pending.append(order_id)
-    _persist_auto_options(owner, pending_print_order_ids=pending)
-    return _dispatch_pending_prints(owner)
-
-
-def _auto_apply_safe(owner, payload: dict) -> dict:
-    """Automatycznie wykonaj tylko pozycje, które silnik oznaczył Utwórz/Aktualizuj."""
-    try:
-        plan = build_order_sync_plan(payload)
-    except Exception as exc:
-        return {"results": [], "errors": [str(exc)]}
-
-    items = [
-        item
-        for item in list(plan.get("items") or [])
-        if isinstance(item, dict)
-        and item.get("action") in {ACTION_CREATE, ACTION_UPDATE}
-        and str(item.get("identity") or "").strip()
-    ]
-    autor = str(getattr(owner, "login", "") or "").strip() or "Planista Excel Auto"
-    results: list[dict] = []
-    errors: list[str] = []
-
-    for item in items:
-        identity = str(item.get("identity") or "").strip()
-        try:
-            outcome = apply_order_sync(
-                payload,
-                {"items": [item]},
-                approved_identities={identity},
-                autor=autor,
-            )
-            written = list(outcome.get("results") or [])
-            if outcome.get("written") == 1 and written:
-                results.extend(written)
-            else:
-                errors.append(f"{identity}: silnik nie potwierdził zapisu")
-        except ExcelOrderSyncError as exc:
-            errors.append(f"{identity}: {exc}")
-        except Exception as exc:
-            errors.append(f"{identity}: {exc}")
-
-    return {"results": results, "errors": errors}
 
 
 def _cancel_blink(owner) -> None:
@@ -1081,151 +847,11 @@ def _set_pending_count(owner, count: int) -> None:
 def _refresh_auto_pending(owner) -> None:
     payload = getattr(owner, "_excel_plan_import", None)
     if not isinstance(payload, dict):
-        _set_pending_count(owner, 0)
-        return
-    _set_pending_count(owner, _pending_sync_count(payload))
-
-
-def _set_manual_excel_controls(owner, *, enabled: bool) -> None:
-    state = "normal" if enabled else "disabled"
-    for button in list(getattr(owner, "_excel_manual_buttons", []) or []):
-        try:
-            button.configure(state=state)
-        except Exception:
-            pass
-
-
-def _set_auto_status(owner, text: str) -> None:
-    var = getattr(owner, "_excel_auto_status_var", None)
-    if var is not None:
-        try:
-            var.set(text)
-        except Exception:
-            pass
-
-
-def _cancel_auto_job(owner) -> None:
-    job = getattr(owner, "_excel_auto_job", None)
-    if job:
-        try:
-            owner.after_cancel(job)
-        except Exception:
-            pass
-    owner._excel_auto_job = None
-
-
-def _schedule_auto_tick(owner, delay_ms: int | None = None) -> None:
-    _cancel_auto_job(owner)
-    if delay_ms is None:
-        delay_ms = _auto_interval_ms(owner)
-    try:
-        owner._excel_auto_job = owner.after(
-            max(250, int(delay_ms or DEFAULT_INTERVAL_MS)),
-            lambda: _auto_tick(owner),
-        )
-    except Exception:
-        owner._excel_auto_job = None
-
-
-def _finish_auto_scan(owner, payload: dict | None, error: str, source: str) -> None:
-    owner._excel_auto_running = False
-    auto_var = getattr(owner, "_excel_auto_var", None)
-    if auto_var is None or not bool(auto_var.get()):
-        return
-    if error:
-        _set_auto_status(owner, f"Automat: błąd — {error}")
-        return
-    if not isinstance(payload, dict):
-        _set_auto_status(owner, "Automat: brak danych")
-        return
-
-    owner._excel_plan_import = payload
-    _remember_auto_source(owner, source, persist=True)
-    manager_window = getattr(getattr(owner, "root", None), "_wm_excel_sources_window", None)
-    if manager_window is not None:
-        try:
-            if manager_window.winfo_exists():
-                callback = getattr(manager_window, "_wm_dual_refresh", None)
-                if callable(callback):
-                    callback(payload)
-        except Exception:
-            pass
-    panel = getattr(getattr(owner, "root", None), "_wm_planista_excel_panel", None)
-    if panel is not None and panel is not owner:
-        try:
-            if panel.winfo_exists():
-                panel._excel_plan_import = payload
-                _refresh_auto_pending(panel)
-        except Exception:
-            pass
-
-    results: list[dict] = []
-    sync_errors: list[str] = []
-    if _auto_accept_enabled(owner):
-        outcome = _auto_apply_safe(owner, payload)
-        results = list(outcome.get("results") or [])
-        sync_errors = list(outcome.get("errors") or [])
-        try:
-            owner.refresh()
-        except Exception:
-            pass
-
-    printed = 0
-    print_errors: list[str] = []
-    _auto_print_log(
-        f"START auto_print={_auto_print_enabled(owner)} auto_accept={_auto_accept_enabled(owner)} source={source!r}"
-    )
-    if _auto_print_enabled(owner):
-        if _auto_accept_enabled(owner):
-            # Po automatycznej akceptacji drukujemy faktyczne zlecenie WM.
-            printed, print_errors = _queue_created_prints(owner, results)
-            _auto_print_log(f"accepted_print printed={printed} errors={print_errors!r}")
-        elif payload.get("dual_mode"):
-            # Dwa źródła mogą równolegle zgłosić tę samą pozycję.
-            # Zachowaj rejestr wydruków: w trybie A+B tylko po utworzeniu zlecenia WM.
-            printed, print_errors = _dispatch_pending_prints(owner)
-        else:
-            # Dla starego trybu jednego Excela zachowujemy dotychczasowy mechanizm.
-            printed, print_errors = _queue_unaccepted_new_prints(owner, payload)
-            _auto_print_log(f"new_order_print printed={printed} errors={print_errors!r}")
-            pending_printed, pending_errors = _dispatch_pending_prints(owner)
-            printed += pending_printed
-            print_errors.extend(pending_errors)
-            _auto_print_log(f"pending_print printed={pending_printed} errors={pending_errors!r}")
-
-    count = _pending_sync_count(payload)
-    _set_pending_count(owner, count)
-    if panel is not None and panel is not owner:
-        try:
-            if panel.winfo_exists():
-                _refresh_auto_pending(panel)
-        except Exception:
-            pass
-
-    stamp = datetime.now().strftime("%H:%M:%S")
-    created = sum(
-        1 for item in results
-        if isinstance(item, dict) and item.get("action") == ACTION_CREATE and item.get("status") == "ok"
-    )
-    updated = sum(
-        1 for item in results
-        if isinstance(item, dict) and item.get("action") == ACTION_UPDATE and item.get("status") == "ok"
-    )
-
-    if _auto_accept_enabled(owner):
-        status = (
-            f"Automat: {stamp} • utworzono {created} • zaktualizowano {updated} "
-            f"• do akceptacji {count}"
-        )
-        if _auto_print_enabled(owner):
-            status += f" • wydruk {printed}"
-        if sync_errors or print_errors:
-            status += f" • błędy {len(sync_errors) + len(print_errors)}"
-    else:
-        status = f"Automat: sprawdzono {stamp} • do akceptacji: {count}"
-
-    _auto_print_log(f"RESULT printed={printed} errors={print_errors!r} sync_errors={sync_errors!r} status={status!r}")
-    _set_auto_status(owner, status)
+        payload = {}
+    from planista_excel_dual_runtime import saved_dual_conflicts
+    state = load_auto_state()
+    conflicts = saved_dual_conflicts(state["source_path"], state["source_path_b"])
+    _set_pending_count(owner, _pending_sync_count(payload) + len(conflicts))
 
 
 def _load_auto_payload(owner, source: str) -> dict:
@@ -1234,95 +860,6 @@ def _load_auto_payload(owner, source: str) -> dict:
     if second:
         return inspect_dual_plans(source, second)
     return _load_match_and_compare(source)
-
-
-def _auto_scan_worker(owner, source: str) -> None:
-    payload = None
-    error = ""
-    try:
-        payload = _load_auto_payload(owner, source)
-    except Exception as exc:
-        error = str(exc)
-    try:
-        owner.after(
-            0,
-            lambda: _finish_auto_scan(owner, payload, error, source),
-        )
-    except Exception:
-        owner._excel_auto_running = False
-
-
-def _auto_tick(owner) -> None:
-    auto_var = getattr(owner, "_excel_auto_var", None)
-    if auto_var is None or not bool(auto_var.get()):
-        _cancel_auto_job(owner)
-        return
-    try:
-        if not owner.winfo_exists():
-            _cancel_auto_job(owner)
-            return
-    except Exception:
-        _cancel_auto_job(owner)
-        return
-
-    source = _auto_source_from_owner(owner)
-    if not source:
-        _set_auto_status(owner, "Automat: brak wybranego pliku")
-        _schedule_auto_tick(owner)
-        return
-    if not Path(source).is_file():
-        _set_auto_status(owner, "Automat: wybrany plik nie istnieje")
-        _schedule_auto_tick(owner)
-        return
-
-    if not bool(getattr(owner, "_excel_auto_running", False)):
-        owner._excel_auto_running = True
-        _set_auto_status(owner, "Automat: kopiowanie i sprawdzanie…")
-        threading.Thread(
-            target=_auto_scan_worker,
-            args=(owner, source),
-            daemon=True,
-            name="WM-Planista-Excel-Auto",
-        ).start()
-    _schedule_auto_tick(owner)
-
-
-def _toggle_auto_mode(owner) -> None:
-    auto_var = getattr(owner, "_excel_auto_var", None)
-    if auto_var is None:
-        return
-    enabled = bool(auto_var.get())
-    source = _auto_source_from_owner(owner)
-
-    if enabled and not source:
-        auto_var.set(False)
-        messagebox.showinfo(
-            "Automatyczny plan Excel",
-            "Najpierw wybierz plan przez „Wczytaj plan Excel…”.",
-            parent=getattr(owner, "root", owner),
-        )
-        return
-
-    if enabled and not Path(source).is_file():
-        auto_var.set(False)
-        messagebox.showerror(
-            "Automatyczny plan Excel",
-            f"Wybrany plik nie istnieje:\n{source}",
-            parent=getattr(owner, "root", owner),
-        )
-        return
-
-    _remember_auto_source(owner, source, persist=False)
-    _persist_auto_options(owner)
-    _set_manual_excel_controls(owner, enabled=not enabled)
-
-    if enabled:
-        _set_auto_status(owner, "Automat: uruchamianie…")
-        _auto_tick(owner)
-    else:
-        _cancel_auto_job(owner)
-        _set_auto_status(owner, "Automat wyłączony")
-        _refresh_auto_pending(owner)
 
 
 def _handle_analysis(owner, path: str) -> None:
@@ -1387,11 +924,6 @@ def _check_excel_changes(owner) -> None:
 
 def _open_excel_sync(owner, *, preselect_safe: bool = False) -> None:
     payload = getattr(owner, "_excel_plan_import", None)
-    watcher = getattr(getattr(owner, "root", None), "_wm_excel_watch_owner", None)
-    if not isinstance(payload, dict) and watcher is not None:
-        live = getattr(watcher, "_excel_plan_import", None)
-        if isinstance(live, dict):
-            payload = live
     if not isinstance(payload, dict) or not (
         list(payload.get("rows") or []) or list(payload.get("removed_rows") or [])
     ):
@@ -1404,68 +936,135 @@ def _open_excel_sync(owner, *, preselect_safe: bool = False) -> None:
     show_excel_sync_preview(owner, payload, preselect_safe=preselect_safe)
 
 
+def _approved_excel_order(order: dict) -> bool:
+    from planista_excel_orders import PROVENANCE_FIELD
+    meta = order.get(PROVENANCE_FIELD)
+    return (
+        isinstance(meta, dict) and meta.get("typ") == "plan_excel"
+        and not order.get("archiwum")
+        and str(order.get("status") or "").strip().casefold() not in {
+            "do akceptacji", "anulowane", "anulowany",
+        }
+    )
+
+
+def show_excel_print_picker(owner, *, parent) -> None:
+    """Ręczny wybór kart już zapisanych zleceń; bez drukowania szkiców."""
+    import zlecenia_logika as ZL
+    from planista_print_history import PRINT_PENDING, load_print_history, print_status
+
+    try:
+        registry = load_print_history()
+        orders = {
+            str(order["id"]): order for order in ZL.list_zlecenia()
+            if isinstance(order, dict) and order.get("id") and _approved_excel_order(order)
+        }
+    except Exception as exc:
+        messagebox.showerror("Drukuj zapisane", str(exc), parent=parent)
+        return
+    if not orders:
+        messagebox.showinfo("Drukuj zapisane", "Nie ma zatwierdzonych zleceń pochodzących z Excela.", parent=parent)
+        return
+
+    dlg = tk.Toplevel(parent)
+    dlg.title("Drukuj zapisane zlecenia z Excela")
+    dlg.transient(parent)
+    dlg.geometry("660x390")
+    dlg.grab_set()
+    area = ttk.Frame(dlg, padding=10)
+    area.pack(fill="both", expand=True)
+    area.rowconfigure(1, weight=1)
+    area.columnconfigure(0, weight=1)
+    ttk.Label(area, text="Zaznacz zlecenia do druku. Ctrl lub Shift pozwala zaznaczyć więcej.").grid(
+        row=0, column=0, sticky="w", pady=(0, 7)
+    )
+    tree = ttk.Treeview(area, columns=("order", "excel", "product", "status"),
+                        show="headings", selectmode="extended")
+    for col, heading, width in (
+        ("order", "Zlecenie WM", 110), ("excel", "Nr w Excelu", 130),
+        ("product", "Produkt", 190), ("status", "Wydruk", 120),
+    ):
+        tree.heading(col, text=heading)
+        tree.column(col, width=width)
+    tree.grid(row=1, column=0, sticky="nsew")
+    scroll = ttk.Scrollbar(area, command=tree.yview)
+    scroll.grid(row=1, column=1, sticky="ns")
+    tree.configure(yscrollcommand=scroll.set)
+    for oid, order in orders.items():
+        tree.insert("", "end", iid=oid, values=(
+            oid, order.get("zlec_wew", ""), order.get("produkt", ""), print_status(order, registry),
+        ))
+
+    def submit():
+        requested = set(tree.selection())
+        if not requested:
+            messagebox.showinfo("Drukuj zapisane", "Najpierw zaznacz zlecenia.", parent=dlg)
+            return
+        try:
+            registry_now = load_print_history()
+            fresh = {str(order.get("id")): order for order in ZL.list_zlecenia()
+                     if isinstance(order, dict) and _approved_excel_order(order)}
+            if any(oid not in fresh or print_status(fresh[oid], registry_now) == PRINT_PENDING
+                   for oid in requested):
+                messagebox.showwarning(
+                    "Drukuj zapisane", "Zlecenie zniknęło albo wydruk nadal jest w kolejce. Odśwież wybór.",
+                    parent=dlg,
+                )
+                return
+            ids = [oid for oid in tree.get_children() if oid in requested]
+            if not messagebox.askyesno("Potwierdź wydruk", f"Wysłać do druku {len(ids)} kart A4?",
+                                       parent=dlg, default=messagebox.NO):
+                return
+            dlg.destroy()
+            from planista_batch_print_runtime import dispatch_batch_print
+            from queue import Empty, Queue
+
+            results = Queue()
+            username = str(getattr(owner, "login", "") or "operator WM")
+
+            def send():
+                try:
+                    path = dispatch_batch_print([fresh[oid] for oid in ids], user=username,
+                                                source="Plan Excel – ręczny wybór")
+                    results.put((path, None))
+                except Exception as exc:
+                    results.put((None, str(exc)))
+
+            def poll():
+                try:
+                    path, error = results.get_nowait()
+                except Empty:
+                    owner.root.after(150, poll)
+                    return
+                owner.refresh()
+                if error:
+                    messagebox.showerror("Drukuj zapisane", error, parent=owner.root)
+                else:
+                    messagebox.showinfo("Drukuj zapisane",
+                                        f"Wysłano {len(ids)} kart do systemu drukowania.\n{path}",
+                                        parent=owner.root)
+
+            threading.Thread(target=send, name="WM-Excel-Wydruk", daemon=True).start()
+            owner.root.after(150, poll)
+        except Exception as exc:
+            messagebox.showerror("Drukuj zapisane", str(exc), parent=owner.root)
+
+    buttons = ttk.Frame(area)
+    buttons.grid(row=2, column=0, sticky="e", pady=(8, 0))
+    ttk.Button(buttons, text="Drukuj zaznaczone", command=submit).pack(side="left", padx=(0, 8))
+    ttk.Button(buttons, text="Zamknij", command=dlg.destroy).pack(side="left")
+
+
+
 def _open_excel_control(owner) -> None:
     """Jedno okno z zakładkami; istniejący silnik zleceń pozostaje bez zmian."""
     from planista_excel_dual_ui import show_excel_sources_window
     show_excel_sources_window(owner)
 
 
-def start_global_excel_watcher(root) -> None:
-    """Uruchom monitor podczas startu WM, bez wymagania wejścia do Planisty."""
-    if getattr(root, "_wm_excel_watch_owner", None) is not None:
-        return
-    state = load_auto_state()
-    if not state.get("enabled"):
-        return
-    watcher = tk.Frame(root)
-    watcher.root = root
-    watcher._excel_auto_var = tk.BooleanVar(master=root, value=True)
-    watcher._excel_auto_interval_var = tk.StringVar(
-        master=root, value=str(normalize_interval_minutes(state.get("interval_minutes")))
-    )
-    watcher._excel_auto_accept_var = tk.BooleanVar(
-        master=root, value=bool(state.get("auto_accept"))
-    )
-    watcher._excel_auto_print_var = tk.BooleanVar(
-        master=root, value=bool(state.get("auto_print"))
-    )
-    watcher._excel_auto_source_path = str(state.get("source_path") or "")
-    watcher._excel_auto_running = False
-    watcher._excel_auto_job = None
-    watcher._excel_auto_blink_job = None
-    watcher._excel_auto_accept_button = None
-    watcher._excel_auto_status_var = tk.StringVar(master=root, value="Automat: uruchamianie…")
-    watcher._excel_plan_import = None
-    root._wm_excel_watch_owner = watcher
-    panel = getattr(root, "_wm_planista_excel_panel", None)
-    if panel is not None:
-        _cancel_auto_job(panel)
-    root.after(250, lambda: _auto_tick(watcher))
-
-
-def sync_global_excel_watcher(root) -> None:
-    """Zastosuj konfigurację zakładek do działającego monitoringu."""
-    state = load_auto_state()
-    watcher = getattr(root, "_wm_excel_watch_owner", None)
-    if not state.get("enabled"):
-        if watcher is not None:
-            watcher._excel_auto_var.set(False)
-            _cancel_auto_job(watcher)
-            try:
-                watcher.destroy()
-            except Exception:
-                pass
-            root._wm_excel_watch_owner = None
-        return
-    if watcher is None:
-        start_global_excel_watcher(root)
-        return
-    watcher._excel_auto_var.set(True)
-    watcher._excel_auto_interval_var.set(str(normalize_interval_minutes(state.get("interval_minutes"))))
-    watcher._excel_auto_accept_var.set(bool(state.get("auto_accept")))
-    watcher._excel_auto_print_var.set(bool(state.get("auto_print")))
-    watcher._excel_auto_source_path = str(state.get("source_path") or "")
-    _schedule_auto_tick(watcher, 250)
+def start_global_excel_watcher(_root) -> None:
+    """Zgodność ze startem starszego panelu: Excel działa tylko jawnie."""
+    return None
 
 
 def install_planista_excel_runtime() -> None:
@@ -1482,19 +1081,9 @@ def install_planista_excel_runtime() -> None:
     def build_orders(self, parent):
         result = original_build_orders(self, parent)
 
-        state = load_auto_state()
-        self._excel_auto_var = tk.BooleanVar(value=bool(state.get("enabled")))
-        self._excel_auto_interval_var = tk.StringVar(
-            value=str(normalize_interval_minutes(state.get("interval_minutes")))
-        )
-        self._excel_auto_accept_var = tk.BooleanVar(value=bool(state.get("auto_accept")))
-        self._excel_auto_print_var = tk.BooleanVar(value=bool(state.get("auto_print")))
-        self._excel_auto_source_path = str(state.get("source_path") or "").strip()
-        self._excel_auto_running = False
+        self._excel_auto_source_path = str(load_auto_state().get("source_path") or "").strip()
         self._excel_auto_pending_count = 0
-        self._excel_auto_job = None
         self._excel_auto_blink_job = None
-        self._excel_manual_buttons = []
 
         excel_bar = getattr(self, "_orders_menu_bar", None)
         if excel_bar is None:
@@ -1513,39 +1102,9 @@ def install_planista_excel_runtime() -> None:
         self._excel_auto_source_label = None
         self._excel_ui_mode = "manager"
         self._excel_auto_accept_button = manager_button
-        self._excel_auto_status_var = tk.StringVar(
-            value="Automat: uruchamianie…" if self._excel_auto_var.get() else "Automat wyłączony"
-        )
-        self._excel_manual_buttons = []
-        try:
-            self.root._wm_planista_excel_panel = self
-            watcher = getattr(self.root, "_wm_excel_watch_owner", None)
-            if watcher is not None and isinstance(
-                getattr(watcher, "_excel_plan_import", None), dict
-            ):
-                self._excel_plan_import = watcher._excel_plan_import
-        except Exception:
-            pass
-
+        self.root._wm_planista_excel_panel = self
         self._excel_auto_recount = lambda: _refresh_auto_pending(self)
         _refresh_auto_pending(self)
-        _set_manual_excel_controls(self, enabled=not bool(self._excel_auto_var.get()))
-
-        if self._excel_auto_var.get():
-            if not self._excel_auto_source_path or not Path(self._excel_auto_source_path).is_file():
-                self._excel_auto_var.set(False)
-                save_auto_state(
-                    enabled=False,
-                    source_path=self._excel_auto_source_path,
-                    interval_minutes=_auto_interval_minutes(self),
-                    auto_accept=_auto_accept_enabled(self),
-                    auto_print=_auto_print_enabled(self),
-                )
-                _set_manual_excel_controls(self, enabled=True)
-                _set_auto_status(self, "Automat wyłączony — brak pliku")
-            else:
-                if not getattr(self.root, "_wm_excel_watch_owner", None):
-                    self.after(250, lambda: _auto_tick(self))
         return result
 
     cls._build_orders = build_orders

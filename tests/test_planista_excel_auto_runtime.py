@@ -47,6 +47,7 @@ def test_auto_state_is_persisted_under_planista_dir(monkeypatch, tmp_path):
     assert state == {
         "enabled": False,
         "source_path": r"C:\Plan\plan.xlsx",
+        "source_path_b": "",
         "interval_minutes": 5,
         "auto_accept": True,
         "auto_print": True,
@@ -72,17 +73,12 @@ def test_pending_count_counts_only_create_and_update(monkeypatch):
     assert RUNTIME._pending_sync_count({"rows": [{}]}) == 2
 
 
-def test_planista_auto_ui_disables_manual_controls_and_has_acceptance_button():
-    source = Path("planista_excel_runtime.py").read_text(encoding="utf-8")
-
-    assert "Niech WM pracuje automatycznie na pliku:" in source
-    assert "Do akceptacji (" in source
-    assert "_set_manual_excel_controls(self, enabled=not bool(self._excel_auto_var.get()))" in source
-    assert "preselect_safe=True" in source
-    assert "DEFAULT_INTERVAL_MS" in source
-    assert "Sprawdzaj co:" in source
-    assert "Automatycznie akceptuj bezpieczne pozycje" in source
-    assert "Drukuj nowe zlecenia" in source
+def test_excel_actions_are_explicit_and_monitoring_is_not_exposed():
+    source = Path("planista_excel_dual_ui.py").read_text(encoding="utf-8")
+    assert '"1. Sprawdź teraz"' in source
+    assert '"2. Zatwierdź wybrane…"' in source
+    assert '"3. Drukuj zapisane…"' in source
+    assert "Monitoruj wskazane pliki" not in source
 
 
 def test_manual_and_auto_analysis_use_same_detached_copy_path():
@@ -101,45 +97,22 @@ def test_auto_interval_is_clamped_to_one_through_sixty_minutes():
     assert AUTO.interval_ms(2) == 120_000
 
 
-def test_auto_accept_runs_only_create_and_update(monkeypatch):
-    monkeypatch.setattr(
-        RUNTIME,
-        "build_order_sync_plan",
-        lambda _payload: {
-            "items": [
-                {"identity": "1|P1", "action": "Utwórz"},
-                {"identity": "2|P2", "action": "Aktualizuj"},
-                {"identity": "3|P3", "action": "Chronione"},
-                {"identity": "4|P4", "action": "Wymaga decyzji"},
-            ]
-        },
-    )
-    calls = []
+def test_login_compatibility_hook_never_starts_an_excel_job():
+    class Root:
+        def after(self, *_args, **_kwargs):
+            raise AssertionError("Nie uruchamiaj automatu bez polecenia.")
 
-    def apply(_payload, plan, *, approved_identities, autor):
-        item = plan["items"][0]
-        calls.append((item["identity"], item["action"], set(approved_identities), autor))
-        return {
-            "written": 1,
-            "results": [{
-                "identity": item["identity"],
-                "action": item["action"],
-                "status": "ok",
-                "order_id": "000001",
-            }],
-        }
+    root = Root()
+    RUNTIME.start_global_excel_watcher(root)
+    assert not hasattr(root, "_wm_excel_watch_owner")
 
-    monkeypatch.setattr(RUNTIME, "apply_order_sync", apply)
 
-    class Owner:
-        login = "Edwin"
-
-    result = RUNTIME._auto_apply_safe(Owner(), {"rows": [{}]})
-
-    assert [call[1] for call in calls] == ["Utwórz", "Aktualizuj"]
-    assert all(call[3] == "Edwin" for call in calls)
-    assert len(result["results"]) == 2
-    assert result["errors"] == []
+def test_print_target_requires_saved_and_approved_excel_order():
+    approved = {"id": "0001", "status": "nowe", "planista_excel": {"typ": "plan_excel"}}
+    assert RUNTIME._approved_excel_order(approved)
+    assert not RUNTIME._approved_excel_order({"id": "0001", "status": "nowe"})
+    assert not RUNTIME._approved_excel_order({**approved, "status": "do akceptacji"})
+    assert not RUNTIME._approved_excel_order({**approved, "archiwum": {"kto": "WM"}})
 
 
 def test_auto_print_prepares_same_work_order_without_browser_print_script(monkeypatch, tmp_path):

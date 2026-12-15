@@ -66,9 +66,10 @@ def test_order_editor_shows_saved_parts_and_part_operations(monkeypatch, tmp_pat
         root.update()
         windows = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)]
         widgets = list(_widgets(windows[0]))
-        notebook = next(w for w in widgets if isinstance(w, ttk.Notebook))
-        tabs = {notebook.tab(w, "text"): w for w in notebook.tabs()}
-        assert {"Partie", "Realizacja", "Półprodukty"} <= tabs.keys()
+        notebook, details = [w for w in widgets if isinstance(w, ttk.Notebook)]
+        basic = {notebook.tab(w, "text"): w for w in notebook.tabs()}
+        tabs = {details.tab(w, "text"): w for w in details.tabs()}
+        assert {"Plan i partie", "Gotowy produkt", "Półprodukty"} <= tabs.keys()
         product_name = next(w for w in widgets if isinstance(w, ttk.Label)
                             and w.cget("text") == "Przykładowy detal [TEST]")
         button = next(w for w in product_name.master.winfo_children() if isinstance(w, ttk.Button))
@@ -79,24 +80,31 @@ def test_order_editor_shows_saved_parts_and_part_operations(monkeypatch, tmp_pat
         viewer = next(w for w in windows[0].winfo_children() if isinstance(w, tk.Toplevel))
         assert viewer.title().startswith("Zdjęcie produktu")
         viewer.destroy()
-        notebook.select(tabs["Realizacja"])
+        notebook.select(basic["Szczegóły"])
+        details.select(tabs["Gotowy produkt"])
         root.update()
         part_rows = next(w for w in widgets if isinstance(w, ttk.Treeview) and w["columns"] == ("part", "qty"))
         assert part_rows.winfo_ismapped()
         assert [tuple(map(str, part_rows.item(i, "values"))) for i in part_rows.get_children()] == [
             ("Partia 1/2", "90"), ("Partia 2/2", "410"),
         ]
-        notebook.select(tabs["Półprodukty"])
+        details.select(tabs["Półprodukty"])
         root.update()
         selector = next(w for w in widgets if isinstance(w, ttk.Combobox) and "Całe zlecenie" in w["values"])
         operations = next(w for w in widgets if isinstance(w, ttk.Treeview) and "operacja" in w["columns"])
         assert selector.winfo_ismapped()
+        selector.current(0)
+        selector.event_generate("<<ComboboxSelected>>")
+        root.update()
         assert tuple(map(str, operations.item("0", "values"))) == ("Cięcie", "500", "22", "478")
         for index, qty in [(1, "90"), (2, "410")]:
             selector.current(index)
             selector.event_generate("<<ComboboxSelected>>")
             root.update()
-            assert tuple(map(str, operations.item("0", "values"))) == ("Cięcie", qty, "—", "—")
+            # Starszy zapis 22 szt. nie wskazuje fizycznej partii i nie może
+            # pojawić się jako 22 szt. wykonania w żadnej z nich.
+            for row in operations.get_children():
+                assert str(operations.item(row, "values")[2]) != "22"
         assert order["postep_operacji_polproduktow"]["P01"]["Cięcie"] == 22
     finally:
         root.destroy()

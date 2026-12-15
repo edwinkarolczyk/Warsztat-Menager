@@ -154,6 +154,7 @@ def _should_show_summary(snapshot: Mapping[str, Any]) -> bool:
         or snapshot.get("activity")
         or snapshot.get("tool_tasks_changed")
         or snapshot.get("planista_reminders")
+        or snapshot.get("planista_excel_conflicts")
     )
 
 
@@ -351,6 +352,24 @@ def summary_sections(snapshot):
             item["target"] = (module, str(oid))
         return item
 
+    conflicts = snapshot.get("planista_excel_conflicts", [])
+    if conflicts:
+        from planista_excel_dual_runtime import describe_conflict_side
+
+        entries = [row("Sprawdź teraz / Zatwierdź wybrane / Drukuj zapisane",
+                       "warning", "excel_work", "excel")]
+        for item in conflicts:
+            key = str(item.get("key") or "")
+            order, _, product = key.partition("|")
+            product = product.partition(":")[2] or product
+            entries.append(row(
+                f"Konflikt {order} · {product}\n"
+                f"A: {describe_conflict_side(item.get('A'))}\n"
+                f"B: {describe_conflict_side(item.get('B'))}",
+                "urgent", "excel_conflict", key,
+            ))
+        sections.append((f"Planista · konflikty Excel A/B ({len(conflicts)})", entries))
+
     reminders = snapshot.get("planista_reminders", [])
     if reminders:
         sections.append(("Planista · przypomnienia", [
@@ -443,6 +462,19 @@ def show_login_summary(root, login: str) -> bool:
         # Awaria rejestru nie blokuje logowania ani pozostałych podsumowań.
         import logging
         logging.getLogger(__name__).exception("Nie można odczytać przypomnień Planisty")
+
+    try:
+        can_view = getattr(root, "_wm_planista_reminders_allowed", None)
+        if callable(can_view) and can_view():
+            from planista_excel_auto_runtime import load_auto_state
+            from planista_excel_dual_runtime import saved_dual_conflicts
+            sources = load_auto_state()
+            snapshot["planista_excel_conflicts"] = saved_dual_conflicts(
+                sources["source_path"], sources["source_path_b"],
+            )
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Nie można odczytać konfliktów Excel Planisty")
 
     if not _should_show_summary(snapshot):
         return False
@@ -564,6 +596,19 @@ def show_login_summary(root, login: str) -> bool:
             elif target == "history":
                 show_details(win, "Zmiana konta", entry["text"], entry.get("details", ""))
                 return
+            elif target in {"excel_conflict", "excel_work"}:
+                can_view = getattr(root, "_wm_planista_reminders_allowed", None)
+                opener = getattr(root, "_wm_open_module", None)
+                if callable(can_view) and can_view() and callable(opener) and opener("planowanie"):
+                    owner = getattr(root, "_wm_planista_excel_panel", None)
+                    if owner is not None and owner.winfo_exists():
+                        from planista_excel_dual_ui import show_excel_sources_window
+                        show_excel_sources_window(
+                            owner, conflict_key=object_id if target == "excel_conflict" else "",
+                            show_work=target == "excel_work",
+                        )
+                        win.destroy()
+                        return
             elif target:
                 opener = getattr(root, "_wm_open_module", None)
                 if callable(opener) and opener(target, object_id, exact=True):

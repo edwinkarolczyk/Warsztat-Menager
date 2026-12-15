@@ -314,6 +314,14 @@ def _sync_material_dispositions(order, kto="system"):
     ZL._sync_material_dispositions(order, autor=kto)
 
 
+def semi_target_save_state(order, code, *, target):
+    """Stan pola planu, który widział użytkownik w chwili rozpoczęcia edycji."""
+    return (
+        order.get("produkt"), order.get("version"), order.get("ilosc"),
+        (order.get("korekty_polproduktow") or {}).get(code), float(target),
+    )
+
+
 def update_zlecenie(
     zlec_id,
     *,
@@ -328,6 +336,7 @@ def update_zlecenie(
     partie=None,
     expected_fields=None,
     version_change=None,
+    semi_target_patch=None,
     kto="system",
 ):
     from math import isfinite
@@ -336,6 +345,18 @@ def update_zlecenie(
     order = ZL._read_json(p)
     if expected_fields and any(order.get(key) != value for key, value in expected_fields.items()):
         raise ValueError("Inny użytkownik zapisał zmianę w edytowanych polach. Otwórz ponownie edycję i porównaj dane.")
+    if semi_target_patch:
+        import planista_semi_progress_runtime as PS
+
+        if korekty_polproduktow is not None or version_change is not None:
+            raise ValueError("Korekty półproduktów nie można łączyć z nadpisaniem całego składu.")
+        targets = PS._full_semi_targets(order)
+        korekty_polproduktow = dict(order.get("korekty_polproduktow") or {})
+        for code, (expected, value) in semi_target_patch.items():
+            row = targets.get(code)
+            if not row or semi_target_save_state(order, code, target=row["potrzeba"]) != expected:
+                raise ValueError(f"{code}: plan zmienił się podczas edycji. Otwórz ponownie zlecenie.")
+            korekty_polproduktow[code] = value
     previous_layout = dict(order)
     old_qty = _f(order.get("ilosc"))
     changed, replan = [], False

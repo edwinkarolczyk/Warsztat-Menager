@@ -2,7 +2,8 @@
 from datetime import date, datetime, time, timedelta, timezone
 
 from planista_print_history import (
-    PRINT_CHANGED, PRINT_ERROR, PRINT_NEW, PRINT_SENT, print_events, print_status,
+    PRINT_CHANGED, PRINT_ERROR, PRINT_NEW, PRINT_SENT, PRINT_UNCONFIRMED,
+    print_events, print_status,
 )
 
 SETTINGS_KEY = "planista.reminders"
@@ -79,7 +80,7 @@ def collect_reminders(orders, registry, options, *, now=None):
         if qty <= 0 or done >= qty:
             continue
 
-        state = print_status(order, registry)
+        state = print_status(order, registry, now=now)
         deadline = _deadline(order.get("termin"))
         events = print_events(oid, registry)
         created = _timestamp(order.get("utworzono"))
@@ -103,7 +104,9 @@ def collect_reminders(orders, registry, options, *, now=None):
             f" · termin minął {_duration(-left)} temu" if left is not None and left <= timedelta()
             else f" · do terminu {_duration(left)}" if left is not None else ""
         )
-        if no_print and state == PRINT_ERROR:
+        if state == PRINT_UNCONFIRMED:
+            label = "nie potwierdzono wysłania · sprawdź drukarkę lub kolejkę Windows"
+        elif no_print and state == PRINT_ERROR:
             label = "błąd wysłania do druku"
         elif no_print and state == PRINT_CHANGED:
             label = "zmieniono po wysłaniu · wyślij aktualną kartę"
@@ -127,7 +130,7 @@ def collect_reminders(orders, registry, options, *, now=None):
             if len(parts) > 4:
                 amounts += " + …"
             part_text = f" · partie ({len(parts)}): {amounts} szt."
-        severity = "urgent" if priority[0] == 0 or state == PRINT_ERROR else "warning"
+        severity = "urgent" if priority[0] == 0 or state in {PRINT_ERROR, PRINT_UNCONFIRMED} else "warning"
         alerts.append((priority, {
             "id": oid, "severity": severity, "text": f"{prefix}: {label}{due_text}{part_text}",
         }))
@@ -140,8 +143,6 @@ def login_reminders():
     from zlecenia_logika import list_zlecenia
 
     options = read_options(ConfigManager())
-    if not any(options.values()):
-        return []
     orders = list_zlecenia()
     if not orders:
         return []
@@ -169,7 +170,8 @@ def mount_settings(parent, cfg):
         inputs[key] = value
     ttk.Label(
         box, text="0 wyłącza daną regułę. Liczymy godziny kalendarzowe.\n"
-        "Pierwsza reguła pokazuje też błędy wysłania i zmianę karty po wysłaniu.",
+        "Pierwsza reguła pokazuje też błędy wysłania i zmianę karty po wysłaniu.\n"
+        "Wysyłka bez potwierdzenia po 15 min pojawia się niezależnie od tych ustawień.",
     ).grid(row=2, column=0, columnspan=2, sticky="w", pady=8)
     feedback = ttk.Label(box, text="")
     feedback.grid(row=3, column=1, sticky="w")
