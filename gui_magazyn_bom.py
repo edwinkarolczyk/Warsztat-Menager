@@ -973,28 +973,25 @@ class MagazynBOM(ttk.Frame):
                 ttk.Entry(form, textvariable=self.pp_vars[key], state="readonly" if key == "sr_jednostka" else "normal").grid(row=row, column=1, sticky="ew", padx=4, pady=2)
             self._help(form, row, help_text)
         ttk.Label(form, text="Operacje").grid(row=4, column=0, sticky="nw", padx=4, pady=2)
-        self.pp_lb = tk.Listbox(form, selectmode="multiple", exportselection=False, height=4)
-        for op in self.pp_ops:
-            self.pp_lb.insert(tk.END, op)
-        self.pp_lb.grid(row=4, column=1, sticky="ew", padx=4, pady=2)
+        from planista_operations_grid import OperationsGrid
+        self.pp_operation_grid = OperationsGrid(form)
+        self.pp_operation_grid.set_choices(self.pp_ops)
+        self.pp_operation_grid.grid(row=4, column=1, sticky="ew", padx=4, pady=2)
         self._help(form, 4, HELP["ops"])
         def add_sized_to_card():
             from planista_operations_runtime import _add_sized_dialog
 
-            cursor = self.pp_lb.get(tk.ACTIVE) if self.pp_lb.size() else ""
+            cursor = self.pp_operation_grid.active_label()
             kind = "Gwintowanie" if cursor.casefold().startswith("gwintowanie") else "Wiercenie"
 
             def add(label):
                 # An optional per-card operation; do not modify the global dictionary.
                 base = label.partition(" (")[0].casefold()
-                current = [self.pp_lb.get(index) for index in self.pp_lb.curselection()
-                           if self.pp_lb.get(index).casefold() != base]
+                current = [name for name in self.pp_operation_grid.selected() if name.casefold() != base]
                 if label.casefold() not in {item.casefold() for item in current}:
                     current.append(label)
                 self._refresh_pp_operations(current)
-                index = next(i for i, item in enumerate(self.pp_ops) if item.casefold() == label.casefold())
-                self.pp_lb.see(index)
-                self.pp_lb.activate(index)
+                self.pp_operation_grid.reveal(label)
 
             _add_sized_dialog(form, add, kind=kind)
 
@@ -1016,14 +1013,14 @@ class MagazynBOM(ttk.Frame):
             self.pp_vars["nazwa"], self.pp_vars["sr_ilosc"],
             self.pp_vars["norma_strat"], self.pp_raw_choice,
         )
-        self.pp_lb.bind("<<ListboxSelect>>", self.pp_draft.refresh, add="+")
+        self.pp_operation_grid.bind("<<OperationsChanged>>", self.pp_draft.refresh, add="+")
         self._new_polprodukt()
 
     def _snapshot_semiproduct(self):
         return (
             *(self.pp_vars[key].get().strip() for key in ("nazwa", "sr_ilosc", "norma_strat")),
             self.pp_raw_choice.get().strip(),
-            tuple(self.pp_lb.get(index) for index in self.pp_lb.curselection()),
+            tuple(self.pp_operation_grid.selected()),
         )
 
     def _new_polprodukt(self) -> None:
@@ -1036,7 +1033,7 @@ class MagazynBOM(ttk.Frame):
         self.pp_vars["kod"].set(_next_code(self.model.polprodukty.keys(), "POL"))
         self.pp_vars["norma_strat"].set("0")
         self.pp_raw_choice.set("")
-        self.pp_lb.selection_clear(0, tk.END)
+        self.pp_operation_grid.set_selection(())
         self._update_pp_quantity_label()
         self.pp_draft.mark_clean()
 
@@ -1089,11 +1086,7 @@ class MagazynBOM(ttk.Frame):
         self.pp_vars["sr_jednostka"].set(_raw_unit_display(raw.get("jednostka", "")))
         self._update_pp_quantity_label(self._raw_by_id.get(raw_id, {}))
         self.pp_vars["norma_strat"].set(_fmt_num(rec.get("norma_strat_procent", 0)))
-        selected = set(rec.get("czynnosci", []) or [])
-        self.pp_lb.selection_clear(0, tk.END)
-        for idx, op in enumerate(self.pp_ops):
-            if op in selected:
-                self.pp_lb.selection_set(idx)
+        self.pp_operation_grid.set_selection(rec.get("czynnosci", []) or [])
         self.pp_draft.mark_clean(code)
 
     def _save_polprodukt(self) -> None:
@@ -1110,7 +1103,7 @@ class MagazynBOM(ttk.Frame):
         rec = {
             "kod": code, "nazwa": name,
             "surowiec": {"kod": raw_id, "ilosc_na_szt": qty, "jednostka": unit},
-            "czynnosci": [self.pp_lb.get(i) for i in self.pp_lb.curselection()],
+            "czynnosci": self.pp_operation_grid.selected(),
             "norma_strat_procent": max(0, _num(self.pp_vars["norma_strat"].get())),
         }
         if not self.pp_photo.save_with(

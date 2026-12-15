@@ -30,3 +30,21 @@ def test_local_variant_keeps_technology_sequence():
         "Cięcie", "Wiercenie", variant, "Gwintowanie", "Szlifowanie"
     ]
     assert ops == ["Cięcie", "Wiercenie", "Gwintowanie", "Szlifowanie"]
+
+
+
+def test_operation_grid_uses_two_columns_until_all_three_labels_fit():
+    from planista_operations_grid import operation_columns
+
+    assert operation_columns(350, [50, 60, 170], 40) == 2
+    assert operation_columns(629, [50, 60, 170], 40) == 2
+    assert operation_columns(630, [50, 60, 170], 40) == 3
+
+
+def test_grid_wraps_dimensions_without_changing_label_data():
+    from planista_operations_grid import _wrap_pixels
+
+    label = "Wiercenie (Ø6,5 mm, 4 otwory)"
+    lines = _wrap_pixels(label, 14, len).splitlines()
+    assert all(len(line) <= 14 for line in lines)
+    assert " ".join(lines) == label

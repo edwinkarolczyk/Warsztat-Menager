@@ -1,5 +1,8 @@
 # Changelog
 
+## WM 1.10.1
+- Operacje na karcie półproduktu są widoczne w dwóch lub trzech kolumnach dopasowanych do szerokości.
+
 ## WM 1.10.0
 - Wiercenie i gwintowanie: średnica lub rozmiar gwintu oraz opcjonalna liczba otworów na sztukę. Wariant można dodać do słownika albo tylko do wybranego półproduktu.
 

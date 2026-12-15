@@ -219,12 +219,11 @@ def install_planista_operations_runtime() -> None:
             self.tree_operations.insert("", "end", iid=str(idx), values=(name,))
 
     def refresh_pp_operations(self, selected=None):
-        if not hasattr(self, "pp_lb"):
+        if not hasattr(self, "pp_operation_grid"):
             return
         if selected is None:
-            selected = [self.pp_lb.get(index) for index in self.pp_lb.curselection()]
+            selected = self.pp_operation_grid.selected()
         selected = list(dict.fromkeys(selected))
-        selected_keys = {name.casefold() for name in selected}
         operations = _load_operations()
         # Zachowaj starsze operacje używane już przez kartę, nawet jeśli słownik był pusty.
         for name in selected:
@@ -234,12 +233,7 @@ def install_planista_operations_runtime() -> None:
                 else:
                     operations.append(name)
         self.pp_ops = operations
-        self.pp_lb.delete(0, tk.END)
-        for op in operations:
-            self.pp_lb.insert(tk.END, op)
-        for idx, op in enumerate(operations):
-            if op.casefold() in selected_keys:
-                self.pp_lb.selection_set(idx)
+        self.pp_operation_grid.set_choices(operations, selected)
         self.pp_draft.refresh()
 
     def add_operation(self):

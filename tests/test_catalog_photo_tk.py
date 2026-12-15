@@ -140,13 +140,15 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
             assert_yellow()
             editor.pp_raw_choice.set(previous_raw)
             assert not draft.pending
-            editor.pp_lb.selection_set(1)
-            editor.pp_lb.event_generate("<<ListboxSelect>>")
+            operations_grid = editor.pp_operation_grid
+            # The real click toggles the dirty draft, not a simulated Listbox event.
+            drill_check = operations_grid._choices["Wiercenie"][1]
+            drill_check.invoke()
             assert_yellow()
-            editor.pp_lb.selection_clear(1)
-            editor.pp_lb.event_generate("<<ListboxSelect>>")
+            assert operations_grid.selected() == ["Wiercenie"]
+            drill_check.invoke()
             assert not draft.pending
-            form = editor.pp_lb.master
+            form = operations_grid.master
             add_variant = next(w for w in form.winfo_children() if isinstance(w, ttk.Button)
                                and w.cget("text") == "Dodaj operację z wymiarem…")
 
@@ -174,9 +176,14 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
             assert submitted == [True]
             assert_yellow()
             assert not read_record().get("czynnosci")
-            assert [editor.pp_lb.get(i) for i in editor.pp_lb.curselection()] == [
-                "Wiercenie (Ø6,5 mm, 4 otwory)"
-            ]
+            sized = "Wiercenie (Ø6,5 mm, 4 otwory)"
+            assert operations_grid.selected() == [sized]
+            operations_grid._layout(350)
+            assert operations_grid.columns == 2
+            operations_grid._layout(1200)
+            assert operations_grid.columns == 3
+            assert operations_grid.selected() == [sized]
+            assert_yellow()
         else:
             editor.pr_semi_choice.set(editor._semi_id_to_display["POL-010"])
             editor.pr_semi_qty.set("2")
