@@ -329,6 +329,32 @@ def test_one_save_from_all_tabs_keeps_invalid_plan_and_saves_valid_changes(case,
         assert "podział na partie" in combined["historia"][-1]["co"]
         assert "uwagi" in combined["historia"][-1]["co"]
         assert button.instate(["disabled"])
+
+        next(w for w in nodes if isinstance(w, ttk.Button) and w.cget("text") == "Półprodukty →").invoke()
+        root.update()
+        next(w for w in nodes if isinstance(w, ttk.Button) and w.cget("text") == "Korekty półproduktu ▾").invoke()
+        correction = next(w for w in nodes if isinstance(w, ttk.Button) and w.cget("text") == "Zastosuj korektę planu")
+        target = next(w for w in correction.master.winfo_children() if isinstance(w, ttk.Entry))
+        original_target = target.get()
+        target.delete(0, "end")
+        target.insert(0, "31")
+        assert "CatalogDirty" in correction.cget("style")
+        semi_tree = next(w for w in nodes if isinstance(w, ttk.Treeview) and "nazwa" in w["columns"])
+        initial = semi_tree.selection()[0]
+        other = next(code for code in semi_tree.get_children() if code != initial)
+        semi_tree.selection_set(other)
+        root.update()
+        assert "CatalogDirty" not in correction.cget("style")
+        semi_tree.selection_set(initial)
+        root.update()
+        assert target.get() == "31"
+        decisions.append(False)
+        next(w for w in nodes if isinstance(w, ttk.Button) and w.cget("text") == "Zamknij").invoke()
+        assert window.winfo_exists()
+        assert "Odrzucić niezapisane zmiany" in warnings[-1]
+        target.delete(0, "end")
+        target.insert(0, original_target)
+        assert "CatalogDirty" not in correction.cget("style")
     finally:
         root.destroy()
 

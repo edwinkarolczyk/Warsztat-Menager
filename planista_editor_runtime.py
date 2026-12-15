@@ -29,6 +29,7 @@ def _install_order_editor() -> None:
     import zlecenia_progress as ZP
     from planista_order_parts import parse_parts, saved_parts, split_evenly
     from ui_context_help import SearchableCombobox, add_help_button
+    from planista_catalog_draft import CatalogDraft
 
     Panel = GPP.PlanistaPanel
     old_build = Panel._build_orders
@@ -166,8 +167,18 @@ def _install_order_editor() -> None:
 
         buttons = ttk.Frame(frm)
         buttons.grid(row=9, column=0, columnspan=3, sticky="e", pady=(10, 0))
-        ttk.Button(buttons, text="Anuluj", command=dlg.destroy).pack(side="right")
-        ttk.Button(buttons, text="Dodaj zlecenie", command=save).pack(side="right", padx=(0, 6))
+        def close_new_order():
+            if draft.confirm_discard():
+                dlg.destroy()
+
+        ttk.Button(buttons, text="Anuluj", command=close_new_order).pack(side="right")
+        submit = ttk.Button(buttons, text="Dodaj zlecenie", command=save)
+        submit.pack(side="right", padx=(0, 6))
+        editable = (product, qty, term, cut, internal, notes, reserve, allow_overproduction, part_values)
+        draft = CatalogDraft(submit, lambda: tuple(var.get() for var in editable))
+        draft.watch(*editable)
+        dlg._wm_confirm_order_draft = draft.confirm_discard
+        dlg.protocol("WM_DELETE_WINDOW", close_new_order)
         frm.columnconfigure(1, weight=1)
 
     def edit_order(self):
@@ -266,6 +277,7 @@ def _install_order_editor() -> None:
         done_total_var = tk.StringVar()
         remaining_var = tk.StringVar()
         done_input = tk.StringVar()
+        done_base = ""
         allow_overproduction = tk.BooleanVar(value=False)
 
         summary = ttk.Frame(header)
@@ -598,10 +610,36 @@ def _install_order_editor() -> None:
         semi_edit = ttk.Frame(semis_tab)
         semi_target = tk.StringVar()
         semi_done = tk.StringVar()
+        semi_form = {"code": "", "loading": False, "base": {}}
+        semi_edits = {}
+        semi_fields = {"target": semi_target, "done": semi_done}
+
+        def capture_semi_edits(*_args):
+            if semi_form["loading"]:
+                return
+            code = semi_form["code"]
+            if code:
+                changes = {key: var.get() for key, var in semi_fields.items()
+                           if var.get() != semi_form["base"].get(key, "")}
+                if changes:
+                    semi_edits[code] = changes
+                else:
+                    semi_edits.pop(code, None)
+            refresh_save_states()
+
+        def auxiliary_dirty():
+            return bool(semi_edits) or done_input.get() != done_base
+
+        def clear_semi_edit(code, key):
+            changes = semi_edits.get(code, {})
+            changes.pop(key, None)
+            if not changes:
+                semi_edits.pop(code, None)
         ttk.Label(semi_edit, text="Plan półproduktu (całe zlecenie):").pack(side="left")
         ttk.Entry(semi_edit, textvariable=semi_target, width=10).pack(side="left", padx=(6, 14))
         ttk.Label(semi_edit, text="Wykonano łącznie:").pack(side="left")
-        ttk.Entry(semi_edit, textvariable=semi_done, width=10).pack(side="left", padx=(6, 6))
+        semi_done_entry = ttk.Entry(semi_edit, textvariable=semi_done, width=10)
+        semi_done_entry.pack(side="left", padx=(6, 6))
 
         # Postęp operacji zgłaszany bezpośrednio w tabeli.
 
@@ -700,8 +738,8 @@ def _install_order_editor() -> None:
         def edited(fields):
             return {key: var.get() for key, var in fields.items() if form_base.get(key) != var.get()}
 
-        def refresh_editor(*, reset_inputs=False, reset_group=None):
-            nonlocal order
+        def refresh_editor(*, reset_inputs=False, reset_group=None, reset_done=False):
+            nonlocal order, done_base
             try:
                 order = load_order()
             except Exception:
@@ -747,7 +785,9 @@ def _install_order_editor() -> None:
             ordered_var.set(_fmt(qty_value))
             done_total_var.set(_fmt(done_value))
             remaining_var.set(_fmt(max(0.0, qty_value - done_value)))
-            done_input.set(_fmt(done_value))
+            if reset_done or done_input.get() == done_base:
+                done_base = _fmt(done_value)
+                done_input.set(done_base)
             from planista_batch_progress import batch_progress_rows, first_incomplete_part
             from planista_order_parts import order_parts_for_mobile
 
@@ -871,7 +911,8 @@ def _install_order_editor() -> None:
 
             refresh_main_selection()
             refresh_editor(reset_inputs=True)
-            save_feedback.set("Zapisano zmiany.")
+            if not auxiliary_dirty():
+                save_feedback.set("Zapisano zmiany.")
             return True
 
         def offer_optional_settlement():
@@ -945,12 +986,11 @@ def _install_order_editor() -> None:
                 messagebox.showerror("Rozliczenie", str(exc), parent=dlg)
                 return
             refresh_main_selection()
-            refresh_editor(reset_inputs=False)
+            refresh_editor(reset_inputs=False, reset_done=True)
             offer_optional_settlement()
 
-        ttk.Button(realization_tab, text="Potwierdź wykonanie produktu", command=save_done).grid(
-            row=3, column=3, sticky="w", padx=(10, 0)
-        )
+        save_done_button = ttk.Button(realization_tab, text="Potwierdź wykonanie produktu", command=save_done)
+        save_done_button.grid(row=3, column=3, sticky="w", padx=(10, 0))
         def settle_material():
             nonlocal order
             # Ponownie odczytaj dane: inne okno mogło zapisać wykonanie.
@@ -1282,8 +1322,7 @@ def _install_order_editor() -> None:
                                       who=self.login or "system", expected=fresh)
                 except (OSError, ValueError, RuntimeError) as exc:
                     messagebox.showerror("Dopisz sztuki", str(exc), parent=report)
-                    cancel()
-                    refresh_editor(reset_inputs=False)
+                    entry.focus_set()
                     return "break"
                 cancel()
                 if number is not None and number < len(part_mode.cget("values")):
@@ -1296,11 +1335,20 @@ def _install_order_editor() -> None:
             update_explanation()
             buttons = ttk.Frame(form)
             buttons.pack(fill="x")
-            ttk.Button(buttons, text="Anuluj", command=cancel).pack(side="right")
-            ttk.Button(buttons, text="Zapisz sztuki", command=commit).pack(side="right", padx=(0, 6))
+            def close_progress(_event=None):
+                if draft.confirm_discard():
+                    return cancel()
+                return "break"
+
+            ttk.Button(buttons, text="Anuluj", command=close_progress).pack(side="right")
+            submit = ttk.Button(buttons, text="Zapisz sztuki", command=commit)
+            submit.pack(side="right", padx=(0, 6))
+            draft = CatalogDraft(submit, lambda: (op.get(), value.get()))
+            draft.watch(op, value)
+            report._wm_confirm_order_draft = draft.confirm_discard
             entry.bind("<Return>", commit)
-            report.bind("<Escape>", cancel)
-            report.protocol("WM_DELETE_WINDOW", cancel)
+            report.bind("<Escape>", close_progress)
+            report.protocol("WM_DELETE_WINDOW", close_progress)
             entry.focus_set()
             entry.selection_range(0, "end")
 
@@ -1389,11 +1437,20 @@ def _install_order_editor() -> None:
                 refresh_editor(reset_inputs=False)
                 return "break"
 
-            ttk.Button(actions, text="Anuluj", command=cancel_report).pack(side="right")
-            ttk.Button(actions, text="Zapisz", command=save_report).pack(side="right", padx=(0, 6))
+            def close_progress(_event=None):
+                if draft.confirm_discard():
+                    return cancel_report()
+                return "break"
+
+            ttk.Button(actions, text="Anuluj", command=close_progress).pack(side="right")
+            submit = ttk.Button(actions, text="Zapisz", command=save_report)
+            submit.pack(side="right", padx=(0, 6))
+            draft = CatalogDraft(submit, lambda: value_var.get())
+            draft.watch(value_var)
+            report_dlg._wm_confirm_order_draft = draft.confirm_discard
             value_entry.bind("<Return>", save_report)
-            value_entry.bind("<Escape>", cancel_report)
-            report_dlg.protocol("WM_DELETE_WINDOW", cancel_report)
+            value_entry.bind("<Escape>", close_progress)
+            report_dlg.protocol("WM_DELETE_WINDOW", close_progress)
             report_dlg.update_idletasks()
             width = report_dlg.winfo_reqwidth()
             height = report_dlg.winfo_reqheight()
@@ -1405,19 +1462,16 @@ def _install_order_editor() -> None:
 
         def on_semi_select(_event=None):
             selection = semi_tree.selection()
-            if not selection:
-                semi_target.set("")
-                semi_done.set("")
-                refresh_operation_rows("")
-                update_semi_controls()
-                return
-            code = selection[0]
+            code = selection[0] if selection else ""
             row = next((item for item in semi_rows(order) if item["kod"] == code), None)
-            if row:
-                semi_target.set(_fmt(row["potrzeba"]))
-                semi_done.set(_fmt(row["wykonano"]))
+            baseline = {"target": _fmt(row["potrzeba"]), "done": _fmt(row["wykonano"])} if row else {}
+            semi_form.update(code=code, loading=True, base=baseline)
+            for key, var in semi_fields.items():
+                var.set(semi_edits.get(code, {}).get(key, baseline.get(key, "")))
+            semi_form["loading"] = False
             refresh_operation_rows(code)
             update_semi_controls()
+            refresh_save_states()
 
         def save_semi_target():
             nonlocal order
@@ -1431,7 +1485,8 @@ def _install_order_editor() -> None:
                 rows = semi_rows(order)
                 overrides = {row["kod"]: float(row["potrzeba"]) for row in rows}
                 overrides[selected_code] = new_target
-                if any(value < 0 for value in overrides.values()):
+                from math import isfinite
+                if any(not isfinite(value) or value < 0 for value in overrides.values()):
                     raise ValueError("Ilość półproduktu nie może być ujemna.")
                 order = ZP.update_zlecenie(
                     order["id"],
@@ -1441,6 +1496,7 @@ def _install_order_editor() -> None:
             except Exception as exc:
                 messagebox.showerror("Półprodukty", str(exc), parent=dlg)
                 return
+            clear_semi_edit(selected_code, "target")
             refresh_main_selection()
             refresh_editor(reset_inputs=False)
 
@@ -1480,6 +1536,7 @@ def _install_order_editor() -> None:
             except Exception as exc:
                 messagebox.showerror("Postęp półproduktów", str(exc), parent=dlg)
                 return
+            clear_semi_edit(selection[0], "done")
             refresh_main_selection()
             refresh_editor(reset_inputs=False)
 
@@ -1513,7 +1570,8 @@ def _install_order_editor() -> None:
 
         semi_tree.bind("<<TreeviewSelect>>", on_semi_select)
         part_mode.bind("<<ComboboxSelected>>", refresh_semiproduct_table)
-        ttk.Button(semi_edit, text="Zastosuj korektę planu", command=save_semi_target).pack(side="left", padx=(6, 4))
+        target_save_button = ttk.Button(semi_edit, text="Zastosuj korektę planu", command=save_semi_target)
+        target_save_button.pack(side="left", padx=(6, 4))
         add_help_button(
             semi_edit,
             "Zmienia docelową ilość zaznaczonego półproduktu i ponownie przelicza zapotrzebowanie.",
@@ -1557,7 +1615,9 @@ def _install_order_editor() -> None:
                 surplus_button.pack(side="left", padx=(6, 4))
             else:
                 surplus_button.pack_forget()
-            manual_save_button.configure(state="disabled" if operations or saved_parts(order) else "normal")
+            can_edit_done = bool(code and not operations and not saved_parts(order))
+            manual_save_button.configure(state="normal" if can_edit_done else "disabled")
+            semi_done_entry.configure(state="normal" if can_edit_done else "disabled")
             if advanced_open.get():
                 semi_edit.pack(fill="x", pady=(6, 0), after=advanced_toggle)
             else:
@@ -1641,6 +1701,9 @@ def _install_order_editor() -> None:
             refresh_editor(reset_inputs=False)
 
         def print_current():
+            if auxiliary_dirty():
+                messagebox.showwarning("Drukuj zlecenie", "Najpierw zapisz korekty półproduktów lub potwierdź wpisane wykonanie.", parent=dlg)
+                return
             if edited(meta_fields) or edited(plan_fields):
                 if not messagebox.askyesno(
                     "Drukuj zlecenie",
@@ -1654,14 +1717,18 @@ def _install_order_editor() -> None:
                 self.tree.focus(oid)
             self.print_work_order()
 
-        def close_editor():
-            if (edited(meta_fields) or edited(plan_fields)) and not messagebox.askyesno(
+        def confirm_order_draft():
+            return not (edited(meta_fields) or edited(plan_fields) or auxiliary_dirty()) or messagebox.askyesno(
                 "Niezapisane zmiany",
-                "Odrzucić niezapisane zmiany danych lub planu zlecenia?",
+                "Odrzucić niezapisane zmiany zlecenia? Wybierz Nie, aby wrócić i zapisać.",
                 default=messagebox.NO, parent=dlg,
-            ):
-                return
-            dlg.destroy()
+            )
+
+        def close_editor():
+            if confirm_order_draft():
+                dlg.destroy()
+
+        dlg._wm_confirm_order_draft = confirm_order_draft
 
         more = ttk.Menubutton(footer, text="Więcej")
         more_menu = tk.Menu(more, tearoff=False)
@@ -1686,7 +1753,12 @@ def _install_order_editor() -> None:
             dirty = bool(edited(meta_fields) or edited(plan_fields))
             save_button.configure(style=DIRTY_STYLE if dirty else "",
                                   state="normal" if dirty else "disabled")
-            save_feedback.set("Niezapisane zmiany" if dirty else "")
+            current = semi_edits.get(semi_form["code"], {})
+            target_save_button.configure(style=DIRTY_STYLE if "target" in current else "")
+            manual_save_button.configure(style=DIRTY_STYLE if "done" in current else "")
+            save_done_button.configure(style=DIRTY_STYLE if done_input.get() != done_base else "")
+            save_feedback.set("Niezapisane zmiany" if dirty else
+                              "Niezapisana korekta lub wykonanie w Szczegółach" if auxiliary_dirty() else "")
 
         def save_shortcut(_event=None):
             save_all()
@@ -1699,7 +1771,8 @@ def _install_order_editor() -> None:
             if not scope_cache.get("semis") and not order.get("postep_operacji_partii"):
                 notebook.select(basic_tab)
             traces = [(var, var.trace_add("write", refresh_save_states))
-                      for var in (*meta_fields.values(), *plan_fields.values())]
+                      for var in (*meta_fields.values(), *plan_fields.values(), done_input)]
+            traces.extend((var, var.trace_add("write", capture_semi_edits)) for var in semi_fields.values())
 
             def cleanup_save_traces(event):
                 if event.widget is dlg:
@@ -1750,6 +1823,7 @@ def _install_operations_editor() -> None:
     import gui_magazyn_bom as GMB
     import planista_operations_runtime as POR
     from ui_context_help import add_help_button
+    from planista_catalog_draft import CatalogDraft
 
     UI = GMB.MagazynBOM
     old_build = UI._build_operations_dictionary
@@ -1765,6 +1839,7 @@ def _install_operations_editor() -> None:
         if 0 <= idx < len(values):
             self._editing_operation_original = values[idx]
             self.operation_name.set(values[idx])
+            self.operation_draft.mark_clean(values[idx])
 
     def edit_operation(self):
         old_name = str(getattr(self, "_editing_operation_original", "") or "").strip()
@@ -1801,6 +1876,7 @@ def _install_operations_editor() -> None:
         self.model.polprodukty = fresh.polprodukty
         self._editing_operation_original = ""
         self.operation_name.set("")
+        self.operation_draft.mark_clean()
         self._refresh_operations_tree()
         self._refresh_pp_operations()
         if hasattr(self, "_load_polprodukty"):
@@ -1809,11 +1885,34 @@ def _install_operations_editor() -> None:
     def build_operations(self, parent):
         old_build(self, parent)
         self._editing_operation_original = ""
-        self.tree_operations.bind("<<TreeviewSelect>>", self._select_operation_for_edit, add="+")
         top = next((child for child in parent.winfo_children() if isinstance(child, ttk.Frame)), None)
-        if top is not None:
-            ttk.Button(top, text="Zapisz zmianę", command=self._edit_operation).grid(row=1, column=3, padx=(8, 0))
-            add_help_button(top, "Zmienia nazwę zaznaczonej operacji i aktualizuje wszystkie półprodukty, które jej używają. Powiązania technologiczne nie zostaną utracone.", row=1, column=4, padx=(4, 0))
+        if top is None:
+            return
+
+        def reset():
+            self._editing_operation_original = ""
+            self.tree_operations.selection_remove(*self.tree_operations.selection())
+            self.operation_name.set("")
+            self.operation_draft.mark_clean()
+
+        def apply():
+            if not self.operation_draft.pending:
+                return
+            if self._editing_operation_original:
+                self._edit_operation()
+            else:
+                if self._add_operation():
+                    reset()
+
+        save = next(w for w in top.winfo_children() if isinstance(w, ttk.Button) and w.cget("text") == "Dodaj")
+        save.configure(text="Zapisz", command=apply)
+        self.operation_draft = CatalogDraft(save, lambda: self.operation_name.get().strip())
+        self.operation_draft.watch(self.operation_name)
+        ttk.Button(top, text="Nowa", command=lambda: self._start_catalog_card(self.operation_draft, reset)).grid(row=1, column=3, padx=(8, 0))
+        add_help_button(top, "Nowa zaczyna pusty formularz. Zapisz dodaje nową operację albo zmienia zaznaczoną.", row=1, column=4, padx=(4, 0))
+        self.tree_operations.bind("<<TreeviewSelect>>", lambda event: self._select_catalog_card(
+            self.tree_operations, self.operation_draft, 0, self._select_operation_for_edit, event,
+        ))
 
     UI._select_operation_for_edit = select_operation
     UI._edit_operation = edit_operation
@@ -1824,6 +1923,7 @@ def _install_operations_editor() -> None:
 def _install_raw_kind_editor() -> None:
     import gui_magazyn_bom as GMB
     from ui_context_help import add_help_button
+    from planista_catalog_draft import CatalogDraft
 
     UI = GMB.MagazynBOM
     old_build = UI._build_raw_kinds
@@ -1849,6 +1949,7 @@ def _install_raw_kind_editor() -> None:
             else "Brak" if raw_mode == "brak"
             else "Wymiar"
         )
+        self.raw_kind_draft.mark_clean(self._editing_raw_kind_original)
 
     def edit_kind(self):
         old_name = str(getattr(self, "_editing_raw_kind_original", "") or "").strip()
@@ -1928,6 +2029,8 @@ def _install_raw_kind_editor() -> None:
         self._editing_raw_kind_original = ""
         self.raw_kind_name.set("")
         self.raw_kind_dimensions.set("")
+        self.raw_kind_mode.set("Wymiar")
+        self.raw_kind_draft.mark_clean()
         self._update_raw_dimension_label()
         self._refresh_raw_kinds_tree()
         self._load_surowce()
@@ -1936,11 +2039,37 @@ def _install_raw_kind_editor() -> None:
     def build_raw_kinds(self, parent):
         old_build(self, parent)
         self._editing_raw_kind_original = ""
-        self.tree_raw_kinds.bind("<<TreeviewSelect>>", self._select_raw_kind_for_edit, add="+")
         top = next((child for child in parent.winfo_children() if isinstance(child, ttk.Frame)), None)
-        if top is not None:
-            ttk.Button(top, text="Zapisz zmianę", command=self._edit_raw_kind).grid(row=1, column=5, padx=(8, 0))
-            add_help_button(top, "Zmienia nazwę, typ pola i katalog rozmiarów zaznaczonego rodzaju. Dotychczasowe wymiary surowców pozostają zachowane.", row=1, column=6, padx=(4, 0))
+        if top is None:
+            return
+
+        def reset():
+            self._editing_raw_kind_original = ""
+            self.tree_raw_kinds.selection_remove(*self.tree_raw_kinds.selection())
+            self.raw_kind_name.set("")
+            self.raw_kind_dimensions.set("")
+            self.raw_kind_mode.set("Wymiar")
+            self.raw_kind_draft.mark_clean()
+
+        def apply():
+            if not self.raw_kind_draft.pending:
+                return
+            if self._editing_raw_kind_original:
+                self._edit_raw_kind()
+            else:
+                if self._add_raw_kind():
+                    reset()
+
+        save = next(w for w in top.winfo_children() if isinstance(w, ttk.Button) and w.cget("text") == "Dodaj")
+        save.configure(text="Zapisz", command=apply)
+        fields = (self.raw_kind_name, self.raw_kind_mode, self.raw_kind_dimensions)
+        self.raw_kind_draft = CatalogDraft(save, lambda: tuple(var.get().strip() for var in fields))
+        self.raw_kind_draft.watch(*fields)
+        ttk.Button(top, text="Nowy", command=lambda: self._start_catalog_card(self.raw_kind_draft, reset)).grid(row=1, column=5, padx=(8, 0))
+        add_help_button(top, "Nowy zaczyna pusty formularz. Zapisz dodaje rodzaj albo zmienia zaznaczony.", row=1, column=6, padx=(4, 0))
+        self.tree_raw_kinds.bind("<<TreeviewSelect>>", lambda event: self._select_catalog_card(
+            self.tree_raw_kinds, self.raw_kind_draft, 0, self._select_raw_kind_for_edit, event,
+        ))
 
     UI._select_raw_kind_for_edit = select_kind
     UI._edit_raw_kind = edit_kind

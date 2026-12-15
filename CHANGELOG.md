@@ -1,5 +1,8 @@
 # Changelog
 
+## WM 1.10.6
+- Wersja, rewizja i zdjęcie wypełniają prawą stronę szerszej karty produktu. Planista wyróżnia niezapisane formularze na żółto, chroni wyjście i zachowuje szkice między zakładkami.
+
 ## WM 1.10.5
 - Zdjęcie produktu na wydruku zlecenia i partii ma 40 × 36 mm zamiast 20 × 18 mm. Bez obwódki i pustego pola, gdy nie ma zdjęcia.
 

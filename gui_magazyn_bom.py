@@ -849,6 +849,7 @@ class MagazynBOM(ttk.Frame):
         self.s_kind_combo.configure(values=tuple(self._kind_dimension_modes))
         self.raw_kind_name.set("")
         self._refresh_raw_kinds_tree()
+        return True
 
     def _delete_raw_kind(self) -> None:
         selection = self.tree_raw_kinds.selection()
@@ -925,11 +926,17 @@ class MagazynBOM(ttk.Frame):
                 return
         select_card(event)
 
+    def _catalog_drafts(self):
+        for name in ("pr_draft", "pp_draft", "raw_draft", "raw_kind_draft", "operation_draft"):
+            draft = getattr(self, name, None)
+            if draft is not None:
+                yield draft
+
     def has_pending_catalog_changes(self) -> bool:
-        return self.pr_draft.pending or self.pp_draft.pending
+        return any(draft.pending for draft in self._catalog_drafts())
 
     def confirm_leave_catalog(self) -> bool:
-        return self.pr_draft.confirm_discard() and self.pp_draft.confirm_discard()
+        return all(draft.confirm_discard() for draft in self._catalog_drafts())
 
     def _build_polprodukty(self, parent) -> None:
         bar = ttk.Frame(parent)
@@ -1245,7 +1252,27 @@ class MagazynBOM(ttk.Frame):
         self._help(form, 1, HELP["product_name"])
 
         self.pr_photo = CatalogPhoto(form, self.model.data_dir)
-        self.pr_photo.grid(row=3, column=0, columnspan=4, sticky="ew", padx=4, pady=(2, 4))
+
+        # Na szerokim ekranie zdjęcie i metryka mieszczą się po prawej,
+        # w wąskim oknie wracają pod podstawowe pola.
+        def layout_product_header(width):
+            identity_width = sum(form.grid_bbox(col, 1)[2] for col in range(3))
+            details = getattr(self, "pr_version_fields", None)
+            details_width = details.winfo_reqwidth() if details is not None else 0
+            media_width = self.pr_photo.winfo_reqwidth()
+            compact = width < max(400, identity_width) + max(details_width, media_width) + 32
+            if compact:
+                if details is not None:
+                    details.grid(row=2, column=0, columnspan=4, sticky="w", padx=4, pady=1)
+                self.pr_photo.grid(row=3, column=0, columnspan=4, sticky="w", padx=4, pady=(2, 4))
+            else:
+                if details is not None:
+                    details.grid(row=0, column=3, columnspan=1, sticky="w", padx=(16, 4), pady=1)
+                self.pr_photo.grid(row=1, column=3, columnspan=1, sticky="w", padx=(16, 4), pady=2)
+
+        self.pr_layout_header = layout_product_header
+        self.pr_photo.grid(row=3, column=0, columnspan=4, sticky="w", padx=4, pady=(2, 4))
+        form.bind("<Configure>", lambda event: layout_product_header(event.width), add="+")
         self.pr_draft = CatalogDraft(save_button, self._snapshot_product, self.pr_photo)
         self.pr_draft.watch(*self.pr_vars.values())
         bom_box = ttk.LabelFrame(form, text="Półprodukty w produkcie", padding=6)

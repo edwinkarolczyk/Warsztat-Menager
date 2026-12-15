@@ -75,6 +75,11 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
         tree = editor.tree_pp if semi else editor.tree_pr
         photo = editor.pp_photo if semi else editor.pr_photo
         draft = editor.pp_draft if semi else editor.pr_draft
+        if not semi:
+            editor.pr_layout_header(1700)
+            assert photo.grid_info()["column"] == 3
+            assert editor.pr_version_fields.grid_info()["column"] == 3
+            editor.pr_layout_header(700)
         expected_row = 7 if semi else 3
         assert photo.grid_info()["row"] == expected_row
         peers_on_row = [
@@ -371,8 +376,79 @@ def test_raw_details_expand_above_footer_without_losing_edits(tmp_path, monkeypa
         monkeypatch.setattr(editor.model, "add_or_update_surowiec", saved.append)
         editor.s_vars["rodzaj"].set("Testowy pręt")
         editor.s_vars["rozmiar"].set("12")
-        bar = next(child for child in editor.tree_sr.master.winfo_children() if isinstance(child, ttk.Frame))
-        next(w for w in bar.winfo_children() if isinstance(w, ttk.Button) and w.cget("text") == "Zapisz").invoke()
+        from planista_catalog_draft import DIRTY_STYLE, confirm_planista_exit
+        assert editor.raw_draft.button.cget("style") == DIRTY_STYLE
+        monkeypatch.setattr(catalog.messagebox, "askyesno", lambda *args, **kwargs: False)
+        panel.nb.select(panel.orders_tab)
+        root.update()
+        assert not confirm_planista_exit(root, content=root)
+        root.update()
+        assert panel.nb.select() == str(host)
+        assert host.winfo_children()[0] is editor and alert.get() == "17"
+        editor.raw_draft.button.invoke()
         assert saved and saved[0]["prog_alertu"] == 17
+        assert not editor.raw_draft.pending
+    finally:
+        root.destroy()
+
+
+def test_dictionary_drafts_keep_tab_state_and_block_module_exit(tmp_path, monkeypatch):
+    import gui_planowanie  # noqa: F401
+    import gui_magazyn_bom as catalog
+    import planista_operations_runtime as operations
+    from gui_planista_panel import PlanistaPanel
+    from planista_catalog_draft import DIRTY_STYLE, confirm_planista_exit
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(str(exc))
+    root.withdraw()
+    try:
+        data = tmp_path / "data"
+        monkeypatch.setattr(catalog, "_data_dir", lambda: data)
+        monkeypatch.setattr(catalog, "get_path", lambda name: None)
+        monkeypatch.setattr(operations, "_ops_path", lambda: data / "operacje.json")
+        monkeypatch.setattr(PlanistaPanel, "refresh", lambda self: None)
+        monkeypatch.setattr(PlanistaPanel, "_update_clock", lambda self: None)
+        prompts = []
+        monkeypatch.setattr(catalog.messagebox, "askyesno",
+                            lambda *args, **kwargs: prompts.append(kwargs) and False)
+        panel = PlanistaPanel(root)
+        panel.pack(fill="both", expand=True)
+        root.deiconify()
+        root.update()
+        first = panel._catalog_hosts["Operacje technologiczne"]
+        second = panel._catalog_hosts["Rodzaje surowców"]
+        panel.nb.select(first)
+        root.update()
+        operation = first.winfo_children()[0]
+        operation.operation_name.set("Nowa próbna operacja")
+        assert operation.operation_draft.button.cget("style") == DIRTY_STYLE
+        panel.nb.select(second)
+        root.update()
+        kind = second.winfo_children()[0]
+        kind.raw_kind_name.set("Rodzaj testowy")
+        assert kind.raw_kind_draft.button.cget("style") == DIRTY_STYLE
+        assert not prompts
+        assert not confirm_planista_exit(root, content=root)
+        root.update()
+        assert len(prompts) == 1 and prompts[0]["default"] == "no"
+
+        panel.nb.select(first)
+        root.update()
+        assert first.winfo_children()[0] is operation
+        assert operation.operation_name.get() == "Nowa próbna operacja"
+        operation.operation_draft.button.invoke()
+        assert "Nowa próbna operacja" in operations._load_operations()
+        assert not operation.operation_draft.pending
+
+        panel.nb.select(second)
+        root.update()
+        assert second.winfo_children()[0] is kind
+        assert kind.raw_kind_name.get() == "Rodzaj testowy"
+        kind.raw_kind_draft.button.invoke()
+        assert not kind.raw_kind_draft.pending
+        assert confirm_planista_exit(root, content=root)
     finally:
         root.destroy()

@@ -189,8 +189,8 @@ class WmTrayRuntime:
             except queue.Empty:
                 break
             if event == "exit":
-                self.exit_app()
-                return
+                if self.exit_app() is not False:
+                    return
             if event == "show":
                 self.show_window()
         self._presence_tick()
@@ -254,6 +254,10 @@ class WmTrayRuntime:
                 logger.exception("[WM-TRAY] Zatrzymanie usług WM nieudane")
 
     def exit_app(self):
+        from planista_catalog_draft import confirm_planista_exit
+        if not confirm_planista_exit(self.root):
+            self.show_window()
+            return False
         self.shutdown()
         try:
             self.root.destroy()

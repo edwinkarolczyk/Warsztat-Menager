@@ -960,15 +960,20 @@ def uruchom_panel(root, login, rola):
     setattr(root, "current_user", login)
     setattr(root, "username", login)
 
+    from planista_catalog_draft import confirm_planista_exit
+
     # prawa część: stałe przyciski
     def _logout():
         """Wylogowanie do trybu gościa."""
+        if not confirm_planista_exit(root, content):
+            return False
         try:
             from presence import heartbeat
             heartbeat(login, rola, logout=True)
         except Exception:
             pass
         uruchom_panel(root, login="Gość", rola="guest")
+        return True
 
     def _open_login_popup():
         try:
@@ -1083,7 +1088,9 @@ def uruchom_panel(root, login, rola):
         if remaining <= 0:
             logout_label.config(text="Automatyczne wylogowanie za: 0 min")
             logout_job["id"] = None
-            _logout()
+            if _logout() is False and logout_label.winfo_exists():
+                logout_label.config(text="Wylogowanie wstrzymane: niezapisane zmiany")
+                logout_job["id"] = root.after(60_000, _logout_tick)
             return
         minutes = max(0, remaining // 60)
         logout_label.config(
@@ -1137,10 +1144,8 @@ def uruchom_panel(root, login, rola):
 
     # nawigacja
     def wyczysc_content():
-        for child in content.winfo_children():
-            confirm = getattr(child, "confirm_leave_catalog", None)
-            if callable(confirm) and not confirm():
-                return False
+        if not confirm_planista_exit(root, content):
+            return False
         clear_frame(content)
         return True
 

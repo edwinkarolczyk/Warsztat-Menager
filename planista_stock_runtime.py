@@ -535,11 +535,12 @@ def _install_planista_raw_ui() -> None:
     def build_surowce(self, parent):
         bar = ttk.Frame(parent)
         bar.pack(fill="x", padx=6, pady=4)
-        ttk.Button(bar, text="Nowy", command=self._new_surowiec).pack(side="left")
+        ttk.Button(bar, text="Nowy", command=lambda: self._start_catalog_card(self.raw_draft, self._new_surowiec)).pack(side="left")
         GMB.add_help_button(bar, GMB.HELP["new_raw"], command_only=False).pack(
             side="left", padx=(4, 0)
         )
-        ttk.Button(bar, text="Zapisz", command=self._save_surowiec).pack(side="right", padx=4)
+        save_button = ttk.Button(bar, text="Zapisz", command=self._save_surowiec)
+        save_button.pack(side="right", padx=4)
         GMB.add_help_button(bar, GMB.HELP["save"]).pack(side="right", padx=(0, 4))
         ttk.Button(bar, text="Usuń", command=self._delete_surowiec).pack(side="right", padx=4)
         GMB.add_help_button(bar, GMB.HELP["delete"]).pack(side="right", padx=(0, 4))
@@ -570,7 +571,9 @@ def _install_planista_raw_ui() -> None:
                 width = 115
             self.tree_sr.column(key, width=width, anchor="w")
         self.tree_sr.pack(fill="both", expand=True, padx=6, pady=4)
-        self.tree_sr.bind("<<TreeviewSelect>>", self._on_sr_select)
+        self.tree_sr.bind("<<TreeviewSelect>>", lambda event: self._select_catalog_card(
+            self.tree_sr, self.raw_draft, -1, self._on_sr_select, event,
+        ))
 
         form = ttk.LabelFrame(parent, text="Karta surowca", padding=8)
         form.pack(fill="x", padx=6, pady=(2, 6))
@@ -665,6 +668,11 @@ def _install_planista_raw_ui() -> None:
             "write", lambda *_: self._update_raw_dimension_label()
         )
         form.columnconfigure(1, weight=1)
+        from planista_catalog_draft import CatalogDraft
+
+        editable = tuple(self.s_vars[key] for key in ("rodzaj", "rozmiar", "dlugosc_sztangi_mm", "prog_alertu"))
+        self.raw_draft = CatalogDraft(save_button, lambda: tuple(var.get().strip() for var in editable))
+        self.raw_draft.watch(*editable)
         self._new_surowiec()
 
     def refresh_raw_stock_fields(self, states=None):
@@ -709,6 +717,7 @@ def _install_planista_raw_ui() -> None:
         if hasattr(self, "tree_sr"):
             self.tree_sr.selection_remove(self.tree_sr.selection())
         self._refresh_raw_stock_fields()
+        self.raw_draft.mark_clean()
 
     def on_sr_select(self, _event=None):
         sel = self.tree_sr.selection()
@@ -726,6 +735,7 @@ def _install_planista_raw_ui() -> None:
         self.s_vars["dlugosc_sztangi_mm"].set(_fmt_num(length or 0))
         self.s_vars["prog_alertu"].set(_fmt_num(rec.get("prog_alertu", 0)))
         self._refresh_raw_stock_fields()
+        self.raw_draft.mark_clean(code)
 
     def save_surowiec(self):
         code = self.s_vars["kod"].get().strip() or GMB._next_code(

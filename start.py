@@ -320,7 +320,9 @@ class _InactivityMonitor:
 
     def _tick(self):
         if datetime.now() >= self._deadline:
-            self.callback()
+            if self.callback() is False:
+                self._deadline = datetime.now() + timedelta(seconds=60)
+                self._job = self.root.after(1000, self._tick)
             return
         self._job = self.root.after(1000, self._tick)
 
@@ -338,6 +340,9 @@ def logout():
     _info(f"[{SESSION_ID}] Wylogowanie z powodu bezczynności")
     try:
         if tk._default_root:
+            from planista_catalog_draft import confirm_planista_exit
+            if not confirm_planista_exit(tk._default_root):
+                return False
             tk._default_root.destroy()
     except Exception:  # pragma: no cover - defensywne
         pass
@@ -1202,6 +1207,9 @@ def main():
             pass
 
         def _on_root_close() -> None:
+            from planista_catalog_draft import confirm_planista_exit
+            if not confirm_planista_exit(root):
+                return
             try:
                 if jarvis_stop_fn:
                     jarvis_stop_fn()

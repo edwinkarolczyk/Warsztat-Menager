@@ -250,6 +250,7 @@ def install_planista_operations_runtime() -> None:
         self.operation_name.set("")
         self._refresh_operations_tree()
         self._refresh_pp_operations()
+        return True
 
     def delete_operation(self):
         selection = self.tree_operations.selection()

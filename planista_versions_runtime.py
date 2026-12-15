@@ -204,7 +204,7 @@ def install_planista_versions_runtime() -> None:
         self.pr_vars.setdefault("version", tk.StringVar(master=self, value="1.0"))
         self.pr_vars.setdefault("revision", tk.StringVar(master=self, value="1"))
         self.pr_draft.watch(self.pr_vars["version"], self.pr_vars["revision"])
-        versions = ttk.Frame(form)
+        self.pr_version_fields = versions = ttk.Frame(form)
         versions.grid(row=2, column=0, columnspan=3, sticky="w", pady=1)
         ttk.Label(versions, text="Wersja").grid(row=0, column=0, sticky="w", padx=4, pady=1)
         ttk.Entry(versions, textvariable=self.pr_vars["version"], width=9).grid(
@@ -222,6 +222,7 @@ def install_planista_versions_runtime() -> None:
             from ui_context_help import add_help_button
             add_help_button(bar, "Tworzy nową wersję na bazie aktualnego produktu. Po zapisie poprzednia wersja pozostaje dostępna dla zleceń, które ją wskazują.", command_only=False).pack(side="left", padx=(2, 0))
         new_product(self)
+        self.pr_layout_header(form.winfo_width())
 
     UI._new_produkt = new_product
     UI._on_pr_select = select_product

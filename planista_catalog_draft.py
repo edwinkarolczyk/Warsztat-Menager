@@ -1,5 +1,5 @@
 """Stan zapisu całej karty w Planiscie."""
-from tkinter import TclError, messagebox, ttk
+from tkinter import TclError, Toplevel, messagebox, ttk
 
 DIRTY_STYLE = "WM.CatalogDirty.TButton"
 DIRTY_YELLOW = "#ffeb00"
@@ -22,7 +22,7 @@ def configure_dirty_style(style):
 class CatalogDraft:
     """Porównuje aktualny formularz z ostatnim wczytanym lub pustym stanem."""
 
-    def __init__(self, save_button, snapshot, photo):
+    def __init__(self, save_button, snapshot, photo=None):
         self.button = save_button
         self.snapshot = snapshot
         self.photo = photo
@@ -33,7 +33,8 @@ class CatalogDraft:
         self.style = ttk.Style(save_button)
         self.traces = []
         save_button.bind("<Destroy>", self._unwatch, add="+")
-        photo.on_change = self.refresh
+        if photo is not None:
+            photo.on_change = self.refresh
 
     def watch(self, *variables):
         for variable in variables:
@@ -46,11 +47,12 @@ class CatalogDraft:
             except TclError:
                 pass
         self.traces.clear()
-        self.photo.on_change = None
+        if self.photo is not None:
+            self.photo.on_change = None
 
     @property
     def pending(self):
-        return self.photo.pending or self.snapshot() != self.saved_fields
+        return bool(self.photo is not None and self.photo.pending) or self.snapshot() != self.saved_fields
 
     def mark_clean(self, identity=""):
         self.identity = identity
@@ -72,3 +74,26 @@ class CatalogDraft:
             default=messagebox.NO,
             parent=self.button,
         )
+
+
+
+def confirm_planista_exit(root, content=None):
+    """Wspólna bramka przy zmianie modułu, wylogowaniu i kończeniu WM."""
+    content = content if content is not None else getattr(root, "main_content", None)
+    if content is not None and content.winfo_exists():
+        for child in content.winfo_children():
+            confirm = getattr(child, "confirm_leave_catalog", None)
+            if callable(confirm) and not confirm():
+                return False
+    def confirm_dialogs(parent):
+        for child in getattr(parent, "winfo_children", lambda: ())():
+            if not isinstance(child, Toplevel):
+                continue
+            if not confirm_dialogs(child):
+                return False
+            confirm = getattr(child, "_wm_confirm_order_draft", None)
+            if callable(confirm) and not confirm():
+                return False
+        return True
+
+    return confirm_dialogs(root)
