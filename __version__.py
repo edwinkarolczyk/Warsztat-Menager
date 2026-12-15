@@ -1,3 +1,4 @@
+# 9.1: WM 1.13.1 - kompletna nawigacja Kartotek również w nowym układzie.
 # 9.0: WM 1.13.0 - nowy, odwracalny układ Planisty bez zmiany danych ani logiki.
 # 8.9: WM 1.12.2 - edycja ilości przypisanego półproduktu w karcie produktu.
 # 8.8: WM 1.12.1 - skrót z Profilu i kompaktowe konflikty Excel.
@@ -74,7 +75,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.13.0"
+__version__ = "1.13.1"
 
 
 def get_version() -> str:

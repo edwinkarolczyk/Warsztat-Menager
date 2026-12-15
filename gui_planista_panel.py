@@ -290,6 +290,8 @@ class PlanistaPanel(ttk.Frame):
         self._modern_layout = modern_ui.load_modern_preference()
         self.root._wm_planista_modern = self._modern_layout
         self._build()
+        # Dodatkowe zakładki runtime (słownik operacji) pojawiają się po bazowym _build.
+        self._build_modern_navigation()
         self._set_modern_layout(self._modern_layout, remember=False)
         self.refresh()
         self._update_clock()
@@ -329,7 +331,6 @@ class PlanistaPanel(ttk.Frame):
 
         self.nb.bind("<<NotebookTabChanged>>", self._on_tab_changed)
         self._build_orders(self.orders_tab)
-        self._build_modern_navigation()
 
     def _build_modern_navigation(self):
         self._modern_navigation = ttk.Frame(self)
@@ -420,6 +421,15 @@ class PlanistaPanel(ttk.Frame):
             if callable(setter):
                 setter(self._modern_layout)
             modern_ui.apply_styles(editor, self._modern_layout)
+            inner = getattr(editor, "nb", None)
+            if isinstance(inner, ttk.Notebook):
+                if not hasattr(inner, "_wm_planista_inner_style"):
+                    current = str(inner.cget("style") or "")
+                    inner._wm_planista_inner_style = (
+                        "" if current.startswith(modern_ui.PREFIX) else current
+                    )
+                inner.configure(style=(modern_ui.HIDDEN_NOTEBOOK if self._modern_layout
+                                       else inner._wm_planista_inner_style))
 
     def _update_clock(self):
         """Pokazuj bieżącą datę i godzinę na górze Planisty."""
@@ -1026,8 +1036,9 @@ class PlanistaPanel(ttk.Frame):
     def _fit_order_columns(self):
         """Dopasuj kolumny do nagłówków i najdłuższych wartości w całym widocznym widoku."""
         style = ttk.Style(self)
-        body_name = style.lookup("Treeview", "font") or "TkDefaultFont"
-        heading_name = style.lookup("Treeview.Heading", "font") or body_name
+        tree_style = self.tree.cget("style") or "Treeview"
+        body_name = style.lookup(tree_style, "font") or "TkDefaultFont"
+        heading_name = style.lookup(tree_style + ".Heading", "font") or body_name
         try:
             body_font = tkfont.Font(self.tree, font=body_name)
             heading_font = tkfont.Font(self.tree, font=heading_name)

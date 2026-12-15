@@ -46,12 +46,25 @@ def test_switching_layout_reuses_widgets_and_preserves_catalog_draft(tmp_path, m
         assert panel.nb.cget("style") == presentation.HIDDEN_NOTEBOOK
         assert panel._modern_navigation.winfo_ismapped()
         assert panel._order_preview.winfo_ismapped()
+        assert set(panel._catalog_buttons) == {
+            "Produkty", "Półprodukty", "Surowce", "Rodzaje surowców", "Operacje technologiczne",
+        }
+        panel._catalog_buttons["Operacje technologiczne"].invoke()
+        root.update()
+        assert panel.nb.tab(panel.nb.select(), "text") == "Operacje technologiczne"
+        operations = panel._catalog_hosts["Operacje technologiczne"].winfo_children()[0]
+        assert operations.tree_operations.winfo_ismapped()
+        panel._orders_nav.invoke()
+        root.update()
         assert "wydruk" in panel.tree.cget("displaycolumns")
         panel._columns_mode.set("all")
         panel._set_order_columns()
         assert tuple(panel.tree.cget("displaycolumns")) == ("#all",)
 
         panel._catalog_nav.invoke()
+        root.update()
+        assert panel.nb.tab(panel.nb.select(), "text") == "Operacje technologiczne"
+        panel._catalog_buttons["Produkty"].invoke()
         root.update()
         host = panel._catalog_hosts["Produkty"]
         editor = host.winfo_children()[0]
