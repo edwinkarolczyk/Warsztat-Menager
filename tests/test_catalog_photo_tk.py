@@ -373,7 +373,6 @@ def test_raw_details_expand_above_footer_without_losing_edits(tmp_path, monkeypa
         assert alert.get() == "17"
 
         saved = []
-        monkeypatch.setattr(editor.model, "add_or_update_surowiec", saved.append)
         editor.s_vars["rodzaj"].set("Testowy pręt")
         editor.s_vars["rozmiar"].set("12")
         from planista_catalog_draft import DIRTY_STYLE, confirm_planista_exit
@@ -385,6 +384,8 @@ def test_raw_details_expand_above_footer_without_losing_edits(tmp_path, monkeypa
         root.update()
         assert panel.nb.select() == str(host)
         assert host.winfo_children()[0] is editor and alert.get() == "17"
+        # Re-entering the tab refreshes the model, not the dirty widgets.
+        monkeypatch.setattr(editor.model, "add_or_update_surowiec", saved.append)
         editor.raw_draft.button.invoke()
         assert saved and saved[0]["prog_alertu"] == 17
         assert not editor.raw_draft.pending
