@@ -115,8 +115,6 @@ def test_order_editor_applies_new_version_only_from_comparison(case, monkeypatch
     from gui_planista_panel import PlanistaPanel
 
     _, create = case
-    old = create()
-    path = ZL._order_path(old["id"])
     try:
         root = tk.Tk()
     except tk.TclError as exc:
@@ -126,6 +124,8 @@ def test_order_editor_applies_new_version_only_from_comparison(case, monkeypatch
         pytest.skip(str(exc))
     root.geometry("1280x820")
     try:
+        old = create()
+        path = ZL._order_path(old["id"])
         monkeypatch.setattr(PlanistaPanel, "_selected", lambda self: old)
         monkeypatch.setattr(PlanistaPanel, "refresh", lambda self: None)
         monkeypatch.setattr(PlanistaPanel, "_update_clock", lambda self: None)
