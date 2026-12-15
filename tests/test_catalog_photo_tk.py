@@ -84,15 +84,26 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
         assert peers_on_row == []  # nie przykrywa pól wersji/rewizji ani BOM
         if not semi:
             form = photo.master
-            main_entries = [w for w in form.grid_slaves(row=0) if isinstance(w, ttk.Entry)]
-            assert set(str(w.cget("textvariable")) for w in main_entries) == {
-                str(editor.pr_vars["symbol"]), str(editor.pr_vars["nazwa"]),
-            }
-            versions = next(w for w in form.grid_slaves(row=1) if isinstance(w, ttk.Frame))
+            for key, row in (("symbol", 0), ("nazwa", 1)):
+                main_entry, = [w for w in form.grid_slaves(row=row) if isinstance(w, ttk.Entry)]
+                assert str(main_entry.cget("textvariable")) == str(editor.pr_vars[key])
+            versions = next(w for w in form.grid_slaves(row=2) if isinstance(w, ttk.Frame))
             version_entries = [w for w in versions.grid_slaves(row=0) if isinstance(w, ttk.Entry)]
             assert set(str(w.cget("textvariable")) for w in version_entries) == {
                 str(editor.pr_vars["version"]), str(editor.pr_vars["revision"]),
             }
+            assert editor.pr_semi_unassigned_only.get()
+            assert not editor.pr_unassigned_only.get()
+
+        combo = editor.pp_raw_combo if semi else editor.pr_semi_combo
+        combo.event_generate("<ButtonPress-1>", x=12, y=8)
+        combo.event_generate("<ButtonRelease-1>", x=12, y=8)
+        root.update()
+        popup = combo.tk.call("ttk::combobox::PopdownWindow", combo._w)
+        assert combo.tk.call("winfo", "ismapped", popup)
+        combo.tk.call("ttk::combobox::Unpost", combo._w)
+        root.update()
+
         bar = next(child for child in tree.master.winfo_children() if isinstance(child, ttk.Frame))
         save = next(w for w in bar.winfo_children()
                     if isinstance(w, ttk.Button) and w.cget("text") == ("Zapisz" if semi else "Zapisz produkt"))

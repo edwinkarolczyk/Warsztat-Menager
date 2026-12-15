@@ -966,7 +966,7 @@ class MagazynBOM(ttk.Frame):
             if key == "sr_ilosc":
                 self.pp_qty_label = label_widget
             if key == "sr_kod":
-                self.pp_raw_combo = SearchableCombobox(form, textvariable=self.pp_raw_choice, state="normal")
+                self.pp_raw_combo = SearchableCombobox(form, textvariable=self.pp_raw_choice, state="normal", open_on_click=True)
                 self.pp_raw_combo.grid(row=row, column=1, sticky="ew", padx=4, pady=2)
                 self.pp_raw_combo.bind("<<ComboboxSelected>>", self._on_raw_selected, add="+")
             else:
@@ -1234,38 +1234,42 @@ class MagazynBOM(ttk.Frame):
         form.pack(fill="x", padx=6, pady=(2, 6))
         self.pr_vars = {"symbol": tk.StringVar(), "nazwa": tk.StringVar()}
         ttk.Label(form, text="Oznaczenie produktu").grid(row=0, column=0, sticky="w", padx=4, pady=2)
-        ttk.Entry(form, textvariable=self.pr_vars["symbol"], width=20).grid(
-            row=0, column=1, sticky="ew", padx=4, pady=2,
+        ttk.Entry(form, textvariable=self.pr_vars["symbol"], width=26).grid(
+            row=0, column=1, sticky="w", padx=4, pady=2,
         )
         self._help(form, 0, HELP["product_code"])
-        ttk.Label(form, text="Nazwa").grid(row=0, column=3, sticky="w", padx=(12, 4), pady=2)
-        ttk.Entry(form, textvariable=self.pr_vars["nazwa"]).grid(row=0, column=4, sticky="ew", padx=4, pady=2)
-        self._help(form, 0, HELP["product_name"], column=5)
+        ttk.Label(form, text="Nazwa").grid(row=1, column=0, sticky="w", padx=4, pady=2)
+        ttk.Entry(form, textvariable=self.pr_vars["nazwa"], width=54).grid(
+            row=1, column=1, sticky="w", padx=4, pady=2,
+        )
+        self._help(form, 1, HELP["product_name"])
 
         self.pr_photo = CatalogPhoto(form, self.model.data_dir)
-        self.pr_photo.grid(row=2, column=0, columnspan=6, sticky="ew", padx=4, pady=(2, 4))
+        self.pr_photo.grid(row=3, column=0, columnspan=4, sticky="ew", padx=4, pady=(2, 4))
         self.pr_draft = CatalogDraft(save_button, self._snapshot_product, self.pr_photo)
         self.pr_draft.watch(*self.pr_vars.values())
         bom_box = ttk.LabelFrame(form, text="Półprodukty w produkcie", padding=6)
-        bom_box.grid(row=3, column=0, columnspan=6, sticky="ew", padx=4, pady=(2, 0))
+        bom_box.grid(row=4, column=0, columnspan=4, sticky="ew", padx=4, pady=(2, 0))
         self.pr_semi_choice = tk.StringVar()
         self.pr_semi_qty = tk.StringVar(value="1")
-        self.pr_semi_unassigned_only = tk.BooleanVar(value=False)
-        self.pr_semi_combo = SearchableCombobox(bom_box, textvariable=self.pr_semi_choice, state="normal")
+        self.pr_semi_unassigned_only = tk.BooleanVar(value=True)
+        self.pr_semi_combo = SearchableCombobox(bom_box, textvariable=self.pr_semi_choice, state="normal", open_on_click=True)
         self.pr_semi_combo.grid(row=0, column=0, sticky="ew", padx=(0, 6))
         ttk.Entry(bom_box, textvariable=self.pr_semi_qty, width=8).grid(row=0, column=1, padx=(0, 6))
         ttk.Button(bom_box, text="Dodaj / zmień", command=self._add_bom_row).grid(row=0, column=2, padx=(0, 6))
         ttk.Button(bom_box, text="Usuń ze składu", command=self._remove_bom_row).grid(row=0, column=3)
+        picker_filter = ttk.Frame(bom_box)
+        picker_filter.grid(row=1, column=0, columnspan=4, sticky="w", pady=(2, 0))
         ttk.Checkbutton(
-            bom_box,
+            picker_filter,
             text="Tylko nieprzypisane",
             variable=self.pr_semi_unassigned_only,
             command=self._refresh_semi_selector,
-        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        ).pack(side="left")
         ttk.Label(
-            bom_box,
+            picker_filter,
             text="(nieużyte jeszcze w żadnym produkcie)",
-        ).grid(row=1, column=2, columnspan=2, sticky="w", pady=(4, 0))
+        ).pack(side="left", padx=(5, 0))
         self.pr_bom_tree = ttk.Treeview(bom_box, columns=("nazwa", "wymiar", "ilosc", "id"), show="headings", height=5)
         self.pr_bom_tree.heading("nazwa", text="Półprodukt")
         self.pr_bom_tree.heading("wymiar", text="Długość / surowiec na 1 szt.")
@@ -1277,7 +1281,7 @@ class MagazynBOM(ttk.Frame):
         self.pr_bom_tree.column("id", width=100)
         self.pr_bom_tree.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(6, 0))
         bom_box.columnconfigure(0, weight=1)
-        form.columnconfigure(4, weight=1)
+        form.columnconfigure(3, weight=1)
         self._refresh_semi_selector()
 
     def _snapshot_product(self):

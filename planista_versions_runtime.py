@@ -205,7 +205,7 @@ def install_planista_versions_runtime() -> None:
         self.pr_vars.setdefault("revision", tk.StringVar(master=self, value="1"))
         self.pr_draft.watch(self.pr_vars["version"], self.pr_vars["revision"])
         versions = ttk.Frame(form)
-        versions.grid(row=1, column=0, columnspan=6, sticky="w", pady=1)
+        versions.grid(row=2, column=0, columnspan=3, sticky="w", pady=1)
         ttk.Label(versions, text="Wersja").grid(row=0, column=0, sticky="w", padx=4, pady=1)
         ttk.Entry(versions, textvariable=self.pr_vars["version"], width=9).grid(
             row=0, column=1, sticky="w", padx=4, pady=1,

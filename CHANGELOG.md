@@ -1,5 +1,8 @@
 # Changelog
 
+## WM 1.10.4
+- Kliknięcie w pole surowca lub półproduktu rozwija listę. W składzie produktu filtr „Tylko nieprzypisane” jest domyślnie włączony.
+
 ## WM 1.10.3
 - W Surowcach dodatkowe pola są w zwijanym panelu nad stopką; w Produktach oznaczenie i nazwa, a także wersja i rewizja, są obok siebie.
 
