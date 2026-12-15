@@ -448,7 +448,9 @@ def install_guest_login_card(root) -> bool:
 
     _install_login_summary_hook()
     try:
-        setattr(root, "_wm_login_summary_shown", "")
+        from login_summary_runtime import reset_login_summary_session
+
+        reset_login_summary_session(root)
     except Exception:
         pass
 

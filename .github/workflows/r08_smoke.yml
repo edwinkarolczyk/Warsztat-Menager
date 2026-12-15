@@ -29,7 +29,7 @@ jobs:
             tests/test_dyspozycje_creator_tk.py \
             tests/test_dyspozycje_permissions_runtime_tk.py
       - name: Run real login summary link checks under Xvfb
-        run: xvfb-run -a pytest -q tests/test_login_summary_runtime.py tests/test_wm_exe_updates.py
+        run: xvfb-run -a pytest -q tests/test_login_summary_runtime.py tests/test_wm_exe_updates.py tests/test_profile_own_edit_tk.py
       - name: Run product and semiproduct photo card checks under Xvfb
         run: xvfb-run -a pytest -q tests/test_product_media_runtime.py tests/test_catalog_photo_tk.py
       - name: Run exact Disposition source and duplicate checks under Xvfb

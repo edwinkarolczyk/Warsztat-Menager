@@ -157,6 +157,61 @@ def saved_dual_conflicts(source_a: str, source_b: str) -> list[dict]:
     ))["conflicts"]
 
 
+_COMPACT_CONFLICT_LABELS = {
+    "produkt": "Produkt", "ilosc": "Ilość", "data_wysylki": "Termin", "proces": "Proces",
+}
+
+
+def _qty_text(value) -> str:
+    if value in ("", None):
+        return "—"
+    try:
+        return f"{float(value):g} szt."
+    except (TypeError, ValueError):
+        return f"{value} szt."
+
+
+def compact_conflict_fields(conflict: dict) -> tuple[str, str, str]:
+    """Krótkie zestawienie do tabeli bez długich opisów w komórkach."""
+    sides = [conflict.get(key) or [] for key in ("A", "B")]
+    if any(len(side) > 1 for side in sides):
+        return "Partie", *tuple(f"Wiersze: {len(side)}" if side else "Brak" for side in sides)
+    if not all(sides):
+        return "Brak w źródle", *tuple("Jest" if side else "Brak" for side in sides)
+    left, right = (side[0] for side in sides)
+    fields = _difference_fields(left, right)
+    if not fields:
+        return "Sprawdź dane", "—", "—"
+    change = ", ".join(_COMPACT_CONFLICT_LABELS[key].lower() for key in fields).capitalize()
+    main = next((key for key in ("ilosc", "data_wysylki", "proces", "produkt") if key in fields), fields[0])
+    def value(row):
+        if main == "ilosc":
+            return _qty_text(row.get(main))
+        if main == "produkt":
+            return str(row.get("excel_oznaczenie") or row.get("wm_symbol") or "Inny wariant")
+        return str(row.get(main) or "—")
+    return change, value(left), value(right)
+
+
+def conflict_side_details(items: list[dict] | None) -> str:
+    """Pełna treść do pola z zawijaniem i przewijaniem."""
+    if not items:
+        return "Brak pozycji w tym pliku."
+    blocks = []
+    for row in items:
+        product = str(row.get("produkt") or "—")
+        code = str(row.get("excel_oznaczenie") or "").strip()
+        if code and code not in product:
+            product += f"  [{code}]"
+        source_row = row.get("source_row_original") or row.get("source_row") or "—"
+        blocks.append(
+            f"{product}\n"
+            f"Ilość: {_qty_text(row.get('ilosc'))}    Termin: {row.get('data_wysylki') or '—'}\n"
+            f"Proces: {row.get('proces') or '—'}    Wiersz: {source_row}"
+        )
+    return "\n\n".join(blocks)
+
+
 def describe_conflict_side(items: list[dict] | None) -> str:
     if not items:
         return "Brak pozycji"

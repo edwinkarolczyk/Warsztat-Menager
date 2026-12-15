@@ -285,9 +285,39 @@ def test_login_opens_exact_cached_excel_conflict_without_reading_workbooks(monke
         assert nb.tab(nb.select(), "text") == "Konflikty A ↔ B"
         conflict_tree = next(w for w in widgets(nb.nametowidget(nb.select()))
                              if isinstance(w, ttk.Treeview))
-        assert conflict_tree.item(conflict_tree.selection()[0], "values")[0] == "741"
+        selected = conflict_tree.selection()[0]
+        assert conflict_tree.item(selected, "values")[0] == "741"
+        assert conflict_tree.item(selected, "values")[2:] == ("Ilość", "100 szt.", "120 szt.")
+        window.geometry("720x500")
+        root.update()
+        left, _, width, _ = conflict_tree.bbox(selected, "b")
+        assert left + width <= conflict_tree.winfo_width()
+        panel_widgets = list(widgets(nb.nametowidget(nb.select())))
+        panels = [w for w in panel_widgets if isinstance(w, tk.Text)]
+        assert len(panels) == 2 and all(w.cget("wrap") == "word" and not w.winfo_ismapped() for w in panels)
+        toggle = next(w for w in panel_widgets if isinstance(w, ttk.Button) and w.cget("text") == "Szczegóły A/B ▸")
+        toggle.invoke()
+        root.update()
+        assert all(w.winfo_ismapped() for w in panels)
+        assert "Ilość: 100 szt." in panels[0].get("1.0", "end")
+        assert "Ilość: 120 szt." in panels[1].get("1.0", "end")
         assert not reads  # nawet gdy poprzednia wersja miała aktywne automaty
         assert auto.load_auto_state()["source_path"] == a
         assert len(dual.saved_dual_conflicts(a, b)) == 2
     finally:
         root.destroy()
+
+
+def test_compact_conflict_keeps_amounts_and_full_long_names_in_details():
+    label = "Szafa hydrantowa z bardzo długim opisem technicznym " * 4
+    a = {**_row(80, source_row=104), "produkt": label}
+    b = {**_row(100, source_row=122), "produkt": label}
+    conflict = {"A": [a], "B": [b]}
+    assert dual.compact_conflict_fields(conflict) == ("Ilość", "80 szt.", "100 szt.")
+    details = dual.conflict_side_details([b])
+    assert label.strip() in details
+    assert "Wiersz: 122" in details and "Ilość: 100 szt." in details
+    duplicate = {"A": [a, b], "B": []}
+    assert dual.compact_conflict_fields(duplicate) == ("Partie", "Wiersze: 2", "Brak")
+    assert "Wiersz: 104" in dual.conflict_side_details(duplicate["A"])
+    assert "Wiersz: 122" in dual.conflict_side_details(duplicate["A"])

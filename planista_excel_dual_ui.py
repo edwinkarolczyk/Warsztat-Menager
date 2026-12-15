@@ -11,7 +11,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from planista_excel_auto_runtime import load_auto_state, save_auto_state
 from planista_excel_dual_runtime import (
-    describe_conflict_side, load_dual_state, resolve_dual_conflict, saved_dual_conflicts,
+    compact_conflict_fields, conflict_side_details, load_dual_state, resolve_dual_conflict, saved_dual_conflicts,
 )
 
 
@@ -33,8 +33,8 @@ def show_excel_sources_window(owner, *, conflict_key: str = "", show_work: bool 
     state = load_auto_state()
     window = tk.Toplevel(owner.root)
     window.title("Planista — źródła Excel, zmiany i akceptacja")
-    window.geometry("1210x740")
-    window.minsize(920, 560)
+    window.geometry(f"{min(1080, window.winfo_screenwidth() - 70)}x{min(660, window.winfo_screenheight() - 95)}")
+    window.minsize(680, 460)
     window.transient(owner.root)
     owner.root._wm_excel_sources_window = window
 
@@ -136,40 +136,84 @@ def show_excel_sources_window(owner, *, conflict_key: str = "", show_work: bool 
     tree.configure(yscrollcommand=yscroll.set, xscrollcommand=xscroll.set)
     ttk.Label(changes_tab, textvariable=change_summary).grid(row=2, column=0, sticky="w", pady=(8, 0))
 
-    conflicts_tab.rowconfigure(1, weight=1)
+    conflicts_tab.rowconfigure(0, weight=1)
     conflicts_tab.columnconfigure(0, weight=1)
-    conflict_detail = tk.StringVar(window, value="Wybierz pozycję, aby zobaczyć pełne wartości A/B.")
-    ttk.Label(conflicts_tab, textvariable=conflict_detail, wraplength=825, justify="left").grid(
-        row=0, column=0, sticky="ew"
-    )
+    conflict_list = ttk.Frame(conflicts_tab)
+    conflict_list.grid(row=0, column=0, sticky="nsew", pady=(0, 7))
+    conflict_list.rowconfigure(0, weight=1)
+    conflict_list.columnconfigure(0, weight=1)
     conflict_tree = ttk.Treeview(
-        conflicts_tab, columns=("order", "source", "product", "a", "b", "reason"), show="headings", height=11
+        conflict_list, columns=("order", "product", "change", "a", "b"),
+        show="headings", height=5, selectmode="browse",
     )
-    for col, label, width in (
-        ("order", "Nr zlec.", 65),
-        ("source", "Źródło", 60),
-        ("product", "Produkt", 150),
-        ("a", "Excel A", 270),
-        ("b", "Excel B", 270),
-        ("reason", "Przyczyna", 350),
+    for col, label, width, minimum in (
+        ("order", "Nr zlec.", 78, 64),
+        ("product", "Produkt", 260, 100),
+        ("change", "Co się różni", 160, 105),
+        ("a", "Excel A", 93, 73),
+        ("b", "Excel B", 93, 73),
     ):
         conflict_tree.heading(col, text=label)
-        conflict_tree.column(col, width=width, stretch=col in {"a", "b", "reason"},
-                             anchor="center" if col in {"order", "source"} else "w")
-    conflict_tree.grid(row=1, column=0, sticky="nsew", pady=(8, 8))
+        conflict_tree.column(col, width=width, minwidth=minimum, stretch=col in {"product", "change"},
+                             anchor="center" if col in {"order", "a", "b"} else "w")
+    conflict_tree.grid(row=0, column=0, sticky="nsew")
+    conflict_scroll = ttk.Scrollbar(conflict_list, orient="vertical", command=conflict_tree.yview)
+    conflict_scroll.grid(row=0, column=1, sticky="ns")
+    conflict_tree.configure(yscrollcommand=conflict_scroll.set)
     conflict_records = {}
+    decision_buttons = []
+
+    detail = ttk.LabelFrame(conflicts_tab, text="Porównanie zaznaczonej pozycji", padding=(7, 5))
+    detail.grid(row=1, column=0, sticky="ew", pady=(0, 6))
+    detail.grid_remove()  # Pełne dane nie zajmują miejsca, dopóki użytkownik ich nie otworzy.
+    detail.columnconfigure(0, weight=1, uniform="excel-side")
+    detail.columnconfigure(1, weight=1, uniform="excel-side")
+    conflict_detail = tk.StringVar(window)
+    detail_label = ttk.Label(detail, textvariable=conflict_detail, justify="left")
+    detail_label.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 5))
+    detail.bind("<Configure>", lambda event: detail_label.configure(wraplength=max(200, event.width - 22)))
+    from ui_theme import get_theme_color
+
+    details_by_source = {}
+    for index, key in enumerate(("A", "B")):
+        card = ttk.LabelFrame(detail, text=f"Excel {key}", padding=3)
+        card.grid(row=1, column=index, sticky="nsew", padx=(0, 5) if index == 0 else (5, 0))
+        data_box = tk.Text(
+            card, height=5, width=12, wrap="word", padx=5, pady=4,
+            state="disabled", bg=get_theme_color("bg", fallback="#171a1f"),
+            fg=get_theme_color("fg", fallback="#e9eef3"),
+        )
+        bar = ttk.Scrollbar(card, orient="vertical", command=data_box.yview)
+        bar.pack(side="right", fill="y")
+        data_box.configure(yscrollcommand=bar.set)
+        data_box.pack(side="left", fill="both", expand=True)
+        details_by_source[key] = data_box
 
     def show_conflict_details(_event=None):
         iid = next(iter(conflict_tree.selection()), "")
         conflict = conflict_records.get(iid)
+        for button in decision_buttons:
+            button.configure(state="normal" if conflict and conflict.get("signature") else "disabled")
+        details_toggle.configure(state="normal" if conflict else "disabled")
         if not conflict:
-            conflict_detail.set("Wybierz pozycję, aby zobaczyć pełne wartości A/B.")
-            return
-        hint = conflict.get("hint")
-        guidance = (f"\nPodpowiedź: wybierano Excel {hint['source']} "
-                    f"w {hint['count']} podobnych przypadkach. Decyzja należy do Ciebie.") if hint else ""
-        conflict_detail.set(f"A: {describe_conflict_side(conflict.get('A'))}\n"
-                            f"B: {describe_conflict_side(conflict.get('B'))}{guidance}")
+            hide_details()
+            conflict_detail.set("Wybierz pozycję z listy albo uruchom „Sprawdź teraz”.")
+        else:
+            change, _, _ = compact_conflict_fields(conflict)
+            ident = str(conflict.get("key") or "").partition("|")[0]
+            text = f"Zlecenie {ident} · {change}"
+            if not conflict.get("signature"):
+                text += " · Rozróżnij powtarzające się partie w źródle."
+            hint = conflict.get("hint")
+            if hint:
+                text += f" · Wcześniej wybierano Excel {hint['source']} ({hint['count']} podobne decyzje)."
+            conflict_detail.set(text)
+        for key, box in details_by_source.items():
+            box.configure(state="normal")
+            box.delete("1.0", "end")
+            if conflict:
+                box.insert("1.0", conflict_side_details(conflict.get(key)))
+            box.configure(state="disabled")
 
     conflict_tree.bind("<<TreeviewSelect>>", show_conflict_details)
 
@@ -211,18 +255,15 @@ def show_excel_sources_window(owner, *, conflict_key: str = "", show_work: bool 
                 order, product_key = "", key
             source, separator, product = product_key.partition(":")
             if not separator or source not in {"WM", "EXCEL"}:
-                source, product = "", product_key
-            reason = conflict.get("reason", "")
-            hint = conflict.get("hint")
-            if hint:
-                reason += f"  Podpowiedź: {hint['source']} ({hint['count']} wcześniejsze zgodne decyzje)."
-            conflict_tree.insert("", "end", iid=iid, values=(
-                order, source, product, describe_conflict_side(conflict.get("A")),
-                describe_conflict_side(conflict.get("B")), reason,
-            ))
+                product = product_key
+            change, a_value, b_value = compact_conflict_fields(conflict)
+            original = next(iter((conflict.get("A") or []) + (conflict.get("B") or [])), {})
+            heading = str(original.get("produkt") or product)
+            conflict_tree.insert("", "end", iid=iid, values=(order, heading, change, a_value, b_value))
             if key == selected_conflict:
                 conflict_tree.selection_set(iid)
                 conflict_tree.see(iid)
+        show_conflict_details()
         counts = data.get("match_summary") or {}
         change_summary.set(
             f"Pozycje: {len(data.get('rows') or [])}   |   "
@@ -371,14 +412,30 @@ def show_excel_sources_window(owner, *, conflict_key: str = "", show_work: bool 
 
     decision_bar = ttk.Frame(conflicts_tab)
     decision_bar.grid(row=2, column=0, sticky="ew")
+
+    def hide_details():
+        detail.grid_remove()
+        details_toggle.configure(text="Szczegóły A/B ▸")
+
+    def toggle_details():
+        if detail.winfo_manager():
+            hide_details()
+        else:
+            detail.grid()
+            details_toggle.configure(text="Ukryj szczegóły ▾")
+
+    details_toggle = ttk.Button(decision_bar, text="Szczegóły A/B ▸", state="disabled", command=toggle_details)
+    details_toggle.pack(side="right")
     for label, action in (
         ("Przyjmij Excel A", "A"), ("Przyjmij Excel B", "B"),
         ("Własne wartości…", "Własne"),
     ):
-        ttk.Button(
-            decision_bar, text=label,
+        button = ttk.Button(
+            decision_bar, text=label, state="disabled",
             command=lambda decision=action: choose_conflict(decision)
-        ).pack(side="left", padx=(0, 8))
+        )
+        button.pack(side="left", padx=(0, 8))
+        decision_buttons.append(button)
     ttk.Button(
         decision_bar, text="Odłóż", command=lambda: feedback.set(
             "Konflikt pozostaje do wyjaśnienia — niczego nie zapisano."
@@ -410,6 +467,7 @@ def show_excel_sources_window(owner, *, conflict_key: str = "", show_work: bool 
                 conflict_tree.focus(iid)
                 conflict_tree.see(iid)
                 conflict_tree.focus_set()
+                show_conflict_details()
             else:
                 feedback.set("Ten konflikt już nie figuruje w kolejce.")
         elif not source_a.get().strip():

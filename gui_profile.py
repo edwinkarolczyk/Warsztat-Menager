@@ -383,6 +383,21 @@ class ProfileView(_BaseProfileView):
             except Exception:
                 pass
 
+    def _mount_login_summary_shortcut(self, parent) -> None:
+        from login_summary_runtime import is_own_login_summary, show_login_summary
+
+        root = parent.winfo_toplevel()
+        if not is_own_login_summary(root, getattr(self, "login", "")):
+            return
+
+        def open_summary():
+            if is_own_login_summary(root, self.login) and not show_login_summary(root, self.login, from_profile=True):
+                from tkinter import messagebox
+                messagebox.showwarning("Podsumowanie logowania", "Nie udało się otworzyć podsumowania.", parent=self)
+
+        ttk.Button(parent, text="Podsumowanie logowania", command=open_summary,
+                   style="WM.Button.TButton").pack(side="right", padx=(0, 6))
+
     def _render_simple_profile(self, parent) -> None:
         """Zwykły Profil zawsze daje dostęp do edycji własnych danych."""
         flow = PerfFlow("PROFILE_RENDER_SIMPLE")
@@ -395,17 +410,19 @@ class ProfileView(_BaseProfileView):
                     padding=10,
                 )
                 account.pack(fill="x", pady=(0, 10))
-                ttk.Label(
-                    account,
-                    text="Dane własnego profilu i pola udostępnione do samodzielnej edycji.",
-                    style="WM.Muted.TLabel",
-                ).pack(side="left")
                 ttk.Button(
                     account,
                     text="Edytuj mój profil",
                     command=self._open_edit_profile,
                     style="WM.Button.TButton",
                 ).pack(side="right")
+                self._mount_login_summary_shortcut(account)
+                caption = ttk.Label(
+                    account, text="Dane własnego profilu i pola udostępnione do samodzielnej edycji.",
+                    style="WM.Muted.TLabel", justify="left",
+                )
+                caption.pack(side="left", fill="x", expand=True)
+                caption.bind("<Configure>", lambda event: caption.configure(wraplength=max(100, event.width - 4)))
             with perf_span("PROFILE_RENDER_SIMPLE:base_profile"):
                 super()._render_simple_profile(parent)
             try:
@@ -460,17 +477,19 @@ class ProfileView(_BaseProfileView):
                         padding=12,
                     )
                     box.pack(fill="x", padx=12, pady=12)
-                    ttk.Label(
-                        box,
-                        text="Karta Profil jest wyłączona w Ustawienia → Profile.",
-                        style="WM.Muted.TLabel",
-                    ).pack(side="left")
                     ttk.Button(
                         box,
                         text="Edytuj mój profil",
                         command=self._open_edit_profile,
                         style="WM.Button.TButton",
                     ).pack(side="right")
+                    self._mount_login_summary_shortcut(box)
+                    caption = ttk.Label(
+                        box, text="Karta Profil jest wyłączona w Ustawienia → Profile.",
+                        style="WM.Muted.TLabel", justify="left",
+                    )
+                    caption.pack(side="left", fill="x", expand=True)
+                    caption.bind("<Configure>", lambda event: caption.configure(wraplength=max(100, event.width - 4)))
             flow.mark("profile_tab_ready")
 
             foreman_tab = None

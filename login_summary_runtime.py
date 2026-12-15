@@ -303,15 +303,18 @@ def _short_event(row: Mapping[str, Any]) -> str:
     return event
 
 
-def build_login_summary(login: str) -> dict[str, Any]:
-    """Zbuduj snapshot podsumowania i ustaw nowy marker logowania."""
+def build_login_summary(login: str, *, save_marker: bool = True, baseline=None) -> dict[str, Any]:
+    """Zbierz aktualne dane; marker zapisuj tylko po prawdziwym logowaniu."""
 
     now = _now_utc()
-    previous = _last_login(login)
+    if baseline is None:
+        previous = _last_login(login)
+        previous_tool_tasks = _previous_tool_task_keys(login)
+    else:
+        previous, previous_tool_tasks = baseline
     unread = _unread_pm(login)
     dysp_active, _all_dysp = _active_user_dysp(login)
     tool_tasks = _active_tool_tasks(login)
-    previous_tool_tasks = _previous_tool_task_keys(login)
     current_tool_tasks = _tool_task_keys(tool_tasks)
     tool_tasks_changed = (
         previous is not None and current_tool_tasks != previous_tool_tasks
@@ -330,6 +333,7 @@ def build_login_summary(login: str) -> dict[str, Any]:
         "login": login,
         "now": now,
         "previous": previous,
+        "_previous_tool_tasks": previous_tool_tasks,
         "unread_pm": unread,
         "new_pm": new_pm,
         "active_dysp": dysp_active,
@@ -338,7 +342,8 @@ def build_login_summary(login: str) -> dict[str, Any]:
         "tool_tasks_changed": tool_tasks_changed,
         "activity": activity,
     }
-    _save_login_marker(login, now, tool_tasks=tool_tasks)
+    if save_marker:
+        _save_login_marker(login, now, tool_tasks=tool_tasks)
     return result
 
 
@@ -433,23 +438,69 @@ def _center_window(win, root) -> None:
         pass
 
 
-def show_login_summary(root, login: str) -> bool:
-    """Pokaż jedno zwarte okno „co zmieniło się od ostatniego logowania”."""
+def is_own_login_summary(root, login: str) -> bool:
+    key = _login_key(login)
+    return root is not None and key not in _GUESTS and _login_key(
+        getattr(root, "active_login", ""),
+    ) == key
+
+
+def reset_login_summary_session(root) -> None:
+    """Nie zostawiaj poprzedniego podsumowania widocznego po zmianie sesji."""
+    existing = getattr(root, "_wm_login_summary_window", None)
+    if existing is not None:
+        try:
+            if existing.winfo_exists():
+                existing.destroy()
+        except Exception:
+            pass
+    root._wm_login_summary_window = None
+    root._wm_login_summary_baseline = None
+    root._wm_login_summary_shown = ""
+
+
+def show_login_summary(root, login: str, *, from_profile: bool = False) -> bool:
+    """Pokaż jednym oknem podsumowanie logowania lub otwórz je ręcznie."""
 
     login = str(login or "").strip()
-    if _login_key(login) in _GUESTS or root is None:
+    key = _login_key(login)
+    if key in _GUESTS or root is None:
         return False
 
-    # Jedno podsumowanie na jedno wejście do zalogowanego panelu. Tryb Gościa
-    # zeruje ten znacznik, więc ponowne logowanie w tej samej aplikacji pokaże
-    # świeży snapshot.
+    current = getattr(root, "active_login", None)
+    if (from_profile or current is not None) and not is_own_login_summary(root, login):
+        return False
+    existing = getattr(root, "_wm_login_summary_window", None)
+    if existing is not None:
+        try:
+            if existing.winfo_exists():
+                if getattr(existing, "_wm_summary_login", "") != key:
+                    reset_login_summary_session(root)
+                elif from_profile:
+                    existing.deiconify()
+                    existing.lift()
+                    existing.focus_set()
+                    return True
+        except Exception:
+            root._wm_login_summary_window = None
+
+    # Automatyczna wersja jest pojedyncza na sesję. Profil nie zmienia znacznika.
     marker = str(getattr(root, "_wm_login_summary_shown", "") or "")
-    if marker == _login_key(login):
+    if not from_profile and marker == key:
         return False
-    setattr(root, "_wm_login_summary_shown", _login_key(login))
-
     try:
-        snapshot = build_login_summary(login)
+        if from_profile:
+            cached = getattr(root, "_wm_login_summary_baseline", None)
+            baseline = cached[1:] if cached and cached[0] == key else None
+            snapshot = build_login_summary(login, save_marker=False, baseline=baseline)
+        else:
+            snapshot = build_login_summary(login)
+            root._wm_login_summary_shown = key
+            root._wm_login_summary_baseline = (
+                key, snapshot.get("previous"), snapshot.get("_previous_tool_tasks", []),
+            )
+            if existing is not None and existing.winfo_exists():
+                return True
     except Exception:
         return False
 
@@ -476,7 +527,7 @@ def show_login_summary(root, login: str) -> bool:
         import logging
         logging.getLogger(__name__).exception("Nie można odczytać konfliktów Excel Planisty")
 
-    if not _should_show_summary(snapshot):
+    if not from_profile and not _should_show_summary(snapshot):
         return False
 
     try:
@@ -491,6 +542,8 @@ def show_login_summary(root, login: str) -> bool:
         win.title("Co zmieniło się od ostatniego logowania")
         win.transient(root)
         ensure_theme_applied(win)
+        win._wm_summary_login = key
+        root._wm_login_summary_window = win
     except Exception:
         return False
 
@@ -507,7 +560,8 @@ def show_login_summary(root, login: str) -> bool:
     if isinstance(previous, datetime):
         since_text = "Zmiany od ostatniego logowania: " + previous.astimezone().strftime("%d-%m-%y %H:%M")
     else:
-        since_text = "Pierwsze podsumowanie — pokazuję bieżące sprawy związane z Twoim kontem."
+        since_text = ("Bieżące sprawy związane z Twoim kontem." if from_profile else
+                      "Pierwsze podsumowanie — pokazuję bieżące sprawy związane z Twoim kontem.")
     ttk.Label(outer, text=since_text, style="WM.Muted.TLabel").pack(anchor="w", pady=(2, 12))
 
     stats = ttk.Frame(outer, style="WM.TFrame")

@@ -1,3 +1,4 @@
+# 8.8: WM 1.12.1 - skrót z Profilu i kompaktowe konflikty Excel.
 # 8.7: WM 1.12.0 - jawny Excel, wspólny zapis Planisty i bezpieczne ponawianie druku.
 # 8.6: WM 1.11.0 - porównanie i zmiana wersji BOM w zleceniu przed produkcją.
 # 8.5: WM 1.10.7 - lista półproduktów i komunikat pustego filtra.
@@ -71,7 +72,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.12.0"
+__version__ = "1.12.1"
 
 
 def get_version() -> str:

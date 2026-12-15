@@ -1916,7 +1916,9 @@ def uruchom_panel(root, login, rola):
     guest_keys = {"", "guest", "gość", "gosc", "niezalogowany"}
     if login_key in guest_keys or role_key in guest_keys:
         try:
-            setattr(root, "_wm_login_summary_shown", "")
+            from login_summary_runtime import reset_login_summary_session
+
+            reset_login_summary_session(root)
         except Exception:
             pass
     else:
