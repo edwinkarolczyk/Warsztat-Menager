@@ -167,8 +167,10 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
                     if dialog.winfo_exists():
                         dialog.destroy()
 
-            root.after(100, fill_variant)
             add_variant.invoke()
+            variant_dialog, = [w for w in form.winfo_children() if isinstance(w, tk.Toplevel)]
+            root.after_idle(fill_variant)
+            root.wait_window(variant_dialog)
             assert submitted == [True]
             assert_yellow()
             assert not read_record().get("czynnosci")
