@@ -36,3 +36,8 @@ jobs:
         run: xvfb-run -a pytest -q tests/test_dyspozycje_exact_source.py tests/test_dyspozycje_store_write_guard.py
       - name: Run Planista batch sequencing and undo checks under Xvfb
         run: xvfb-run -a pytest -q tests/test_planista_operation_undo.py tests/test_planista_wmm_consistency.py tests/test_planista_sized_operations.py
+
+      - name: Verify the Planista order version change through its editor
+        env:
+          WM_REQUIRE_TK_TESTS: "1"
+        run: xvfb-run -a pytest -q tests/test_planista_order_version.py
