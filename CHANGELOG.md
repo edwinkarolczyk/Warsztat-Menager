@@ -1,5 +1,8 @@
 # Changelog
 
+## WM 1.10.2
+- Karta półproduktu mieści maksymalnie pięć kolumn operacji; na węższym ekranie zmniejsza ich liczbę.
+
 ## WM 1.10.1
 - Operacje na karcie półproduktu są widoczne w dwóch lub trzech kolumnach dopasowanych do szerokości.
 

@@ -3,11 +3,14 @@ import tkinter as tk
 from tkinter import font as tkfont, ttk
 
 
+MAX_COLUMNS = 5
+
+
 def operation_columns(width: int, label_widths: list[int], chrome: int) -> int:
-    if len(label_widths) < 3:
-        return 2
-    cell = max(120, max(label_widths) + chrome)
-    return 3 if width >= cell * 3 else 2
+    # Very long descriptions may wrap; they must not force all the other
+    # operations back into two columns on a wide window.
+    cell = max(150, min(210, max(label_widths, default=0) + chrome))
+    return max(2, min(MAX_COLUMNS, len(label_widths), width // cell))
 
 
 def _wrap_pixels(text, width, measure):
@@ -81,7 +84,7 @@ class OperationsGrid(ttk.Frame):
             width, [self.label_font.measure(label) for label in self._choices], self.chrome,
         )
         self.columns = columns
-        for column in range(3):
+        for column in range(MAX_COLUMNS):
             self.checks.columnconfigure(
                 column, weight=int(column < columns), uniform="ops" if column < columns else "",
             )

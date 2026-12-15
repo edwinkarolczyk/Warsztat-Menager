@@ -1,3 +1,4 @@
+# 8.0: WM 1.10.2 - do pięciu kolumn operacji na szerokim ekranie.
 # 7.9: WM 1.10.1 - operacje półproduktu w dwóch lub trzech kolumnach.
 # 7.8: WM 1.10.0 - rozmiary wiercenia i gwintowania w Planiscie.
 # 7.7: WM 1.9.0 - Ogólne/Szczegóły, wspólny zapis i odhaczanie półproduktu.
@@ -63,7 +64,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.10.1"
+__version__ = "1.10.2"
 
 
 def get_version() -> str:

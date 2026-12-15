@@ -25,7 +25,7 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
         data = tmp_path / "data"
         monkeypatch.setattr(catalog, "_data_dir", lambda: data)
         monkeypatch.setattr(catalog, "get_path", lambda name: None)
-        monkeypatch.setattr(operations, "_load_operations", lambda: ["Cięcie", "Wiercenie"])
+        monkeypatch.setattr(operations, "_load_operations", lambda: ["Cięcie", "Wiercenie", "Gwintowanie", "Szlifowanie", "Gratowanie"])
         monkeypatch.setattr(PlanistaPanel, "refresh", lambda self: None)
         monkeypatch.setattr(PlanistaPanel, "_update_clock", lambda self: None)
         errors = []
@@ -181,7 +181,12 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
             operations_grid._layout(350)
             assert operations_grid.columns == 2
             operations_grid._layout(1200)
-            assert operations_grid.columns == 3
+            assert operations_grid.columns == 5
+            first_row = [
+                button for _, button in operations_grid._choices.values()
+                if button.grid_info()["row"] == 0
+            ]
+            assert [button.grid_info()["column"] for button in first_row] == list(range(5))
             assert operations_grid.selected() == [sized]
             assert_yellow()
         else:

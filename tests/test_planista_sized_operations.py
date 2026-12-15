@@ -33,12 +33,17 @@ def test_local_variant_keeps_technology_sequence():
 
 
 
-def test_operation_grid_uses_two_columns_until_all_three_labels_fit():
+def test_operation_grid_uses_available_space_up_to_five_columns():
     from planista_operations_grid import operation_columns
 
-    assert operation_columns(350, [50, 60, 170], 40) == 2
-    assert operation_columns(629, [50, 60, 170], 40) == 2
-    assert operation_columns(630, [50, 60, 170], 40) == 3
+    widths = [50, 60, 170, 80, 90, 110]
+    assert operation_columns(350, widths, 40) == 2
+    assert operation_columns(630, widths, 40) == 3
+    assert operation_columns(840, widths, 40) == 4
+    assert operation_columns(1050, widths, 40) == 5
+    assert operation_columns(1800, widths, 40) == 5
+    assert operation_columns(1050, [40, 50, 60, 420, 40], 40) == 5
+    assert operation_columns(1050, [40, 50, 60], 40) == 3
 
 
 def test_grid_wraps_dimensions_without_changing_label_data():
