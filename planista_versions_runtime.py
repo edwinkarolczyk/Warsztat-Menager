@@ -204,20 +204,18 @@ def install_planista_versions_runtime() -> None:
         self.pr_vars.setdefault("version", tk.StringVar(master=self, value="1.0"))
         self.pr_vars.setdefault("revision", tk.StringVar(master=self, value="1"))
         self.pr_draft.watch(self.pr_vars["version"], self.pr_vars["revision"])
-        self.pr_photo.grid_configure(row=4)
-        for child in form.winfo_children():
-            try:
-                if isinstance(child, ttk.LabelFrame) and str(child.cget("text")) == "Półprodukty w produkcie":
-                    child.grid_configure(row=5)
-                    break
-            except Exception:
-                continue
-        ttk.Label(form, text="Wersja").grid(row=2, column=0, sticky="w", padx=4, pady=2)
-        ttk.Entry(form, textvariable=self.pr_vars["version"], width=16).grid(row=2, column=1, sticky="w", padx=4, pady=2)
-        self._help(form, 2, "Numer wersji produktu, np. 1.0 lub 2.0. Zmiana wersji zachowuje poprzednią definicję BOM dla istniejących zleceń.")
-        ttk.Label(form, text="Rewizja składu").grid(row=3, column=0, sticky="w", padx=4, pady=2)
-        ttk.Entry(form, textvariable=self.pr_vars["revision"], width=16).grid(row=3, column=1, sticky="w", padx=4, pady=2)
-        self._help(form, 3, "Rewizja opisuje kolejną korektę składu w obrębie wersji. Gdy wersja została już użyta w zleceniu, zmiana jej BOM wymaga użycia „Nowa wersja”, aby nie zmienić historycznego zlecenia.")
+        versions = ttk.Frame(form)
+        versions.grid(row=1, column=0, columnspan=6, sticky="w", pady=1)
+        ttk.Label(versions, text="Wersja").grid(row=0, column=0, sticky="w", padx=4, pady=1)
+        ttk.Entry(versions, textvariable=self.pr_vars["version"], width=9).grid(
+            row=0, column=1, sticky="w", padx=4, pady=1,
+        )
+        self._help(versions, 0, "Numer wersji produktu, np. 1.0 lub 2.0. Zmiana wersji zachowuje poprzednią definicję BOM dla istniejących zleceń.")
+        ttk.Label(versions, text="Rewizja składu").grid(row=0, column=3, sticky="w", padx=(12, 4), pady=1)
+        ttk.Entry(versions, textvariable=self.pr_vars["revision"], width=9).grid(
+            row=0, column=4, sticky="w", padx=4, pady=1,
+        )
+        self._help(versions, 0, "Rewizja opisuje kolejną korektę składu w obrębie wersji. Gdy wersja została już użyta w zleceniu, zmiana jej BOM wymaga użycia „Nowa wersja”, aby nie zmienić historycznego zlecenia.", column=5)
         bar = next((child for child in parent.winfo_children() if isinstance(child, ttk.Frame)), None)
         if bar is not None:
             ttk.Button(bar, text="Nowa wersja", command=prepare_new_version.__get__(self, UI)).pack(side="left", padx=(6, 0))

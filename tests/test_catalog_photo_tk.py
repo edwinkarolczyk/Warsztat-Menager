@@ -75,13 +75,24 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
         tree = editor.tree_pp if semi else editor.tree_pr
         photo = editor.pp_photo if semi else editor.pr_photo
         draft = editor.pp_draft if semi else editor.pr_draft
-        expected_row = 7 if semi else 4
+        expected_row = 7 if semi else 2
         assert photo.grid_info()["row"] == expected_row
         peers_on_row = [
             child for child in photo.master.grid_slaves(row=expected_row)
             if child is not photo
         ]
         assert peers_on_row == []  # nie przykrywa pól wersji/rewizji ani BOM
+        if not semi:
+            form = photo.master
+            main_entries = [w for w in form.grid_slaves(row=0) if isinstance(w, ttk.Entry)]
+            assert set(str(w.cget("textvariable")) for w in main_entries) == {
+                str(editor.pr_vars["symbol"]), str(editor.pr_vars["nazwa"]),
+            }
+            versions = next(w for w in form.grid_slaves(row=1) if isinstance(w, ttk.Frame))
+            version_entries = [w for w in versions.grid_slaves(row=0) if isinstance(w, ttk.Entry)]
+            assert set(str(w.cget("textvariable")) for w in version_entries) == {
+                str(editor.pr_vars["version"]), str(editor.pr_vars["revision"]),
+            }
         bar = next(child for child in tree.master.winfo_children() if isinstance(child, ttk.Frame))
         save = next(w for w in bar.winfo_children()
                     if isinstance(w, ttk.Button) and w.cget("text") == ("Zapisz" if semi else "Zapisz produkt"))
@@ -288,5 +299,69 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
         assert read_record()["zdjecie"] == read_record()["zdjecie_miniatura"] == ""
         assert original.is_file() and second_path.is_file()
         assert not errors
+    finally:
+        root.destroy()
+
+
+def test_raw_details_expand_above_footer_without_losing_edits(tmp_path, monkeypatch):
+    import gui_planowanie  # noqa: F401
+    import gui_magazyn_bom as catalog
+    import planista_stock_runtime as stock_ui
+    from gui_planista_panel import PlanistaPanel
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(str(exc))
+    root.withdraw()
+    try:
+        data = tmp_path / "data"
+        monkeypatch.setattr(catalog, "_data_dir", lambda: data)
+        monkeypatch.setattr(catalog, "get_path", lambda name: None)
+        monkeypatch.setattr(stock_ui, "sync_raw_material_cards", lambda: None)
+        monkeypatch.setattr(stock_ui, "physical_raw_states", lambda: {})
+        monkeypatch.setattr(PlanistaPanel, "refresh", lambda self: None)
+        monkeypatch.setattr(PlanistaPanel, "_update_clock", lambda self: None)
+        panel = PlanistaPanel(root)
+        panel.pack(fill="both", expand=True)
+        root.deiconify()
+        root.update()
+        host = panel._catalog_hosts["Surowce"]
+        panel.nb.select(host)
+        root.update()
+        editor = host.winfo_children()[0]
+        details = editor.raw_details_panel
+        toggle = editor.raw_details_toggle
+        assert not details.winfo_ismapped()
+        assert editor.s_kind_combo.winfo_ismapped()
+
+        toggle.invoke()
+        root.update()
+        assert details.winfo_ismapped()
+        assert details.winfo_rooty() > editor.s_kind_combo.winfo_rooty()
+        entries = {
+            str(w.cget("textvariable")): w
+            for w in details.winfo_children() if isinstance(w, ttk.Entry)
+        }
+        assert len(entries) == 8
+        alert = entries[str(editor.s_vars["prog_alertu"])]
+        assert alert.instate(["!readonly"])
+        assert entries[str(editor.s_vars["dostepne"])].instate(["readonly"])
+        alert.delete(0, tk.END)
+        alert.insert(0, "17")
+        toggle.invoke()
+        root.update()
+        assert not details.winfo_ismapped()
+        toggle.invoke()
+        root.update()
+        assert alert.get() == "17"
+
+        saved = []
+        monkeypatch.setattr(editor.model, "add_or_update_surowiec", saved.append)
+        editor.s_vars["rodzaj"].set("Testowy pręt")
+        editor.s_vars["rozmiar"].set("12")
+        bar = next(child for child in editor.tree_sr.master.winfo_children() if isinstance(child, ttk.Frame))
+        next(w for w in bar.winfo_children() if isinstance(w, ttk.Button) and w.cget("text") == "Zapisz").invoke()
+        assert saved and saved[0]["prog_alertu"] == 17
     finally:
         root.destroy()

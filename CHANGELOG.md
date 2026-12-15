@@ -1,5 +1,8 @@
 # Changelog
 
+## WM 1.10.3
+- W Surowcach dodatkowe pola są w zwijanym panelu nad stopką; w Produktach oznaczenie i nazwa, a także wersja i rewizja, są obok siebie.
+
 ## WM 1.10.2
 - Karta półproduktu mieści maksymalnie pięć kolumn operacji; na węższym ekranie zmniejsza ich liczbę.
 

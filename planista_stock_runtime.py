@@ -603,8 +603,20 @@ def _install_planista_raw_ui() -> None:
         self.s_size_entry.grid(row=1, column=1, sticky="ew", padx=4, pady=2)
         self.s_size_help = self._help(form, 1, GMB.HELP["raw_size"])
 
+        ttk.Label(form, text="Standardowa długość sztangi [mm]").grid(
+            row=2, column=0, sticky="w", padx=4, pady=2,
+        )
+        ttk.Entry(form, textvariable=self.s_vars["dlugosc_sztangi_mm"]).grid(
+            row=2, column=1, sticky="ew", padx=4, pady=2,
+        )
+        self._help(form, 2, help_text["bar_length"])
+
+        bottom = ttk.Frame(parent)
+        bottom.pack(fill="x", padx=6, pady=(0, 6))
+        self.raw_details_panel = details = ttk.LabelFrame(
+            bottom, text="Szczegóły surowca", padding=(8, 3),
+        )
         fields = (
-            ("dlugosc_sztangi_mm", "Standardowa długość sztangi [mm]", help_text["bar_length"], False),
             ("liczba_sztang", "Liczba sztang z Magazynu", help_text["bars"], True),
             ("stan", "Stan magazynowy", help_text["stock"], True),
             ("rezerwacje", "Zarezerwowane", help_text["reserved"], True),
@@ -614,14 +626,37 @@ def _install_planista_raw_ui() -> None:
             ("kod", "ID techniczne", GMB.HELP["raw_id"], True),
             ("powiazanie", "Karta Magazynu", help_text["link"], True),
         )
-        for row, (key, label, field_help, readonly) in enumerate(fields, start=2):
-            ttk.Label(form, text=label).grid(row=row, column=0, sticky="w", padx=4, pady=2)
-            ttk.Entry(
-                form,
-                textvariable=self.s_vars[key],
-                state="readonly" if readonly else "normal",
-            ).grid(row=row, column=1, sticky="ew", padx=4, pady=2)
-            self._help(form, row, field_help)
+
+        def dismiss_details(_event=None):
+            details.pack_forget()
+            toggle.configure(text="Pokaż szczegóły surowca ▴")
+            toggle.focus_set()
+            return "break"
+
+        def toggle_details():
+            if details.winfo_manager():
+                dismiss_details()
+            else:
+                details.pack(fill="x", before=button_row, pady=(0, 4))
+                toggle.configure(text="Ukryj szczegóły surowca ▾")
+
+        button_row = ttk.Frame(bottom)
+        button_row.pack(fill="x")
+        self.raw_details_toggle = toggle = ttk.Button(
+            button_row, text="Pokaż szczegóły surowca ▴", command=toggle_details,
+        )
+        toggle.pack(side="left")
+        for index, (key, label, field_help, readonly) in enumerate(fields):
+            row, col = index % 4, (index // 4) * 3
+            ttk.Label(details, text=label).grid(row=row, column=col, sticky="w", padx=4, pady=1)
+            entry = ttk.Entry(
+                details, textvariable=self.s_vars[key], state="readonly" if readonly else "normal",
+            )
+            entry.grid(row=row, column=col + 1, sticky="ew", padx=4, pady=1)
+            entry.bind("<Escape>", dismiss_details)
+            self._help(details, row, field_help, column=col + 2)
+        details.columnconfigure(1, weight=1)
+        details.columnconfigure(4, weight=1)
 
         self.s_vars["dlugosc_sztangi_mm"].trace_add(
             "write", lambda *_: self._refresh_raw_stock_fields()

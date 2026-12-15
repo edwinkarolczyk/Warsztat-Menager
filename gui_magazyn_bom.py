@@ -1234,18 +1234,20 @@ class MagazynBOM(ttk.Frame):
         form.pack(fill="x", padx=6, pady=(2, 6))
         self.pr_vars = {"symbol": tk.StringVar(), "nazwa": tk.StringVar()}
         ttk.Label(form, text="Oznaczenie produktu").grid(row=0, column=0, sticky="w", padx=4, pady=2)
-        ttk.Entry(form, textvariable=self.pr_vars["symbol"]).grid(row=0, column=1, sticky="ew", padx=4, pady=2)
+        ttk.Entry(form, textvariable=self.pr_vars["symbol"], width=20).grid(
+            row=0, column=1, sticky="ew", padx=4, pady=2,
+        )
         self._help(form, 0, HELP["product_code"])
-        ttk.Label(form, text="Nazwa").grid(row=1, column=0, sticky="w", padx=4, pady=2)
-        ttk.Entry(form, textvariable=self.pr_vars["nazwa"]).grid(row=1, column=1, sticky="ew", padx=4, pady=2)
-        self._help(form, 1, HELP["product_name"])
+        ttk.Label(form, text="Nazwa").grid(row=0, column=3, sticky="w", padx=(12, 4), pady=2)
+        ttk.Entry(form, textvariable=self.pr_vars["nazwa"]).grid(row=0, column=4, sticky="ew", padx=4, pady=2)
+        self._help(form, 0, HELP["product_name"], column=5)
 
         self.pr_photo = CatalogPhoto(form, self.model.data_dir)
-        self.pr_photo.grid(row=2, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
+        self.pr_photo.grid(row=2, column=0, columnspan=6, sticky="ew", padx=4, pady=(2, 4))
         self.pr_draft = CatalogDraft(save_button, self._snapshot_product, self.pr_photo)
         self.pr_draft.watch(*self.pr_vars.values())
         bom_box = ttk.LabelFrame(form, text="Półprodukty w produkcie", padding=6)
-        bom_box.grid(row=3, column=0, columnspan=3, sticky="ew", padx=4, pady=(8, 2))
+        bom_box.grid(row=3, column=0, columnspan=6, sticky="ew", padx=4, pady=(2, 0))
         self.pr_semi_choice = tk.StringVar()
         self.pr_semi_qty = tk.StringVar(value="1")
         self.pr_semi_unassigned_only = tk.BooleanVar(value=False)
@@ -1275,7 +1277,7 @@ class MagazynBOM(ttk.Frame):
         self.pr_bom_tree.column("id", width=100)
         self.pr_bom_tree.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(6, 0))
         bom_box.columnconfigure(0, weight=1)
-        form.columnconfigure(1, weight=1)
+        form.columnconfigure(4, weight=1)
         self._refresh_semi_selector()
 
     def _snapshot_product(self):
