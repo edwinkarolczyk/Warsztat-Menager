@@ -528,3 +528,105 @@ def test_product_semi_picker_opens_from_field_and_explains_empty_filter(tmp_path
         assert not editor.pr_draft.pending
     finally:
         root.destroy()
+
+
+def test_edit_assigned_semiproduct_quantity_keeps_filter_and_old_version(tmp_path, monkeypatch):
+    import os
+    from types import SimpleNamespace
+    import gui_magazyn_bom as catalog
+    from config_manager import ConfigManager
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        if os.environ.get("WM_REQUIRE_TK_TESTS"):
+            raise
+        pytest.skip(str(exc))
+    root.geometry("1250x830")
+    try:
+        import gui_planowanie  # rejestruje ochronę wersji kartoteki
+        from gui_planista_panel import PlanistaPanel
+        import planista_catalog_photo as media
+        import zlecenia_logika as orders
+
+        data = tmp_path / "data"
+        monkeypatch.setattr(catalog, "_data_dir", lambda: data)
+        monkeypatch.setattr(catalog, "get_path", lambda name: None)
+        monkeypatch.setattr(ConfigManager, "path_data", lambda self: str(data))
+        monkeypatch.setattr(PlanistaPanel, "refresh", lambda self: None)
+        monkeypatch.setattr(PlanistaPanel, "_update_clock", lambda self: None)
+        errors = []
+        monkeypatch.setattr(catalog, "_msg_error", lambda parent, title, text: errors.append(str(text)))
+        monkeypatch.setattr(media, "_msg_error", lambda parent, title, text: errors.append(str(text)))
+        model = catalog.WarehouseModel()
+        model.add_or_update_surowiec({"kod": "SUR-001", "nazwa": "Profil", "jednostka": "mm"})
+        for code in ("POL-010", "POL-011"):
+            model.add_or_update_polprodukt({
+                "kod": code, "nazwa": f"Uchwyt {code}",
+                "surowiec": {"kod": "SUR-001", "jednostka": "mm", "ilosc_na_szt": 50},
+            })
+        model.add_or_update_produkt({
+            "symbol": "PR-55", "nazwa": "Wózek", "version": "1.0", "revision": "1",
+            "BOM": [{"kod": "POL-010", "ilosc_na_sztuke": 2}],
+        })
+        order_path = orders._order_path("0042")
+        orders._write_json(order_path, {"id": "0042", "produkt": "PR-55", "version": "1.0",
+                                        "plan_polprodukty": {"POL-010": {"potrzeba": 20}}})
+        order_before = order_path.read_bytes()
+        card_path = data / "produkty" / "PR-55.json"
+        previous_card = card_path.read_bytes()
+
+        panel = PlanistaPanel(root)
+        panel.pack(fill="both", expand=True)
+        host = panel._catalog_hosts["Produkty"]
+        panel.nb.select(host)
+        root.update()
+        editor = host.winfo_children()[0]
+        editor.tree_pr.selection_set(editor.tree_pr.get_children()[0])
+        root.update()
+        assert editor.pr_bom_edit_qty.instate(["disabled"])
+        assert editor.pr_semi_unassigned_only.get()
+        assert len(editor.pr_semi_combo.cget("values")) == 1
+        assert "POL-011" in str(editor.pr_semi_combo.cget("values"))
+        tree = editor.pr_bom_tree
+        tree.selection_set(tree.get_children()[0])
+        root.update()
+        assert not editor.pr_bom_edit_qty.instate(["disabled"])
+
+        answers = iter([None, "nan", "3,5", "1.1"])
+        initial = []
+        def ask(title, prompt, **kw):
+            initial.append(kw["initialvalue"])
+            return next(answers)
+        monkeypatch.setattr(catalog.simpledialog, "askstring", ask)
+        editor.pr_bom_edit_qty.invoke()
+        assert not editor.pr_draft.pending
+        editor.pr_bom_edit_qty.invoke()
+        assert "większą od zera" in errors[-1]
+        assert not editor.pr_draft.pending
+        x, y, w, h = tree.bbox(tree.selection()[0], "ilosc")
+        assert editor._edit_bom_qty_cell(SimpleNamespace(x=x + w // 2, y=y + h // 2)) == "break"
+        assert initial == ["2.0", "2.0", "2.0"]
+        assert editor.pr_draft.pending
+        assert str(tree.item(tree.selection()[0], "values")[2]) == "3.5"
+        assert editor.pr_semi_unassigned_only.get()
+        assert "POL-010" not in str(editor.pr_semi_combo.cget("values"))
+        assert card_path.read_bytes() == previous_card
+        editor._save_produkt()
+        assert "Nowa wersja" in errors[-1]
+        assert card_path.read_bytes() == previous_card
+
+        bar = next(
+            widget for widget in editor.tree_pr.master.winfo_children()
+            if isinstance(widget, ttk.Frame)
+            and any(isinstance(c, ttk.Button) and c.cget("text") == "Nowa wersja" for c in widget.winfo_children())
+        )
+        next(c for c in bar.winfo_children() if isinstance(c, ttk.Button) and c.cget("text") == "Nowa wersja").invoke()
+        editor._save_produkt()
+        saved = json.loads(card_path.read_text(encoding="utf-8"))
+        archived = json.loads(card_path.with_name("PR-55__v1.0.json").read_text(encoding="utf-8"))
+        assert saved["version"] == "1.1" and saved["BOM"][0]["ilosc_na_sztuke"] == 3.5
+        assert archived["BOM"][0]["ilosc_na_sztuke"] == 2
+        assert order_path.read_bytes() == order_before
+    finally:
+        root.destroy()

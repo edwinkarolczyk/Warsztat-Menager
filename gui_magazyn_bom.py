@@ -9,11 +9,12 @@
 from __future__ import annotations
 
 import json
+from math import isfinite
 import re
 from tempfile import NamedTemporaryFile
 from pathlib import Path
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import messagebox, simpledialog, ttk
 
 from config.paths import get_path
 from config_manager import ConfigManager
@@ -1324,7 +1325,13 @@ class MagazynBOM(ttk.Frame):
         self.pr_semi_combo.grid(row=0, column=0, sticky="ew", padx=(0, 6))
         ttk.Entry(bom_box, textvariable=self.pr_semi_qty, width=8).grid(row=0, column=1, padx=(0, 6))
         ttk.Button(bom_box, text="Dodaj / zmień", command=self._add_bom_row).grid(row=0, column=2, padx=(0, 6))
-        ttk.Button(bom_box, text="Usuń ze składu", command=self._remove_bom_row).grid(row=0, column=3)
+        row_actions = ttk.Frame(bom_box)
+        row_actions.grid(row=0, column=3, sticky="e")
+        self.pr_bom_edit_qty = ttk.Button(
+            row_actions, text="Zmień ilość…", command=self._edit_bom_qty, state="disabled",
+        )
+        self.pr_bom_edit_qty.pack(side="left", padx=(0, 6))
+        ttk.Button(row_actions, text="Usuń ze składu", command=self._remove_bom_row).pack(side="left")
         picker_filter = ttk.Frame(bom_box)
         picker_filter.grid(row=1, column=0, columnspan=4, sticky="w", pady=(2, 0))
         ttk.Checkbutton(
@@ -1338,7 +1345,7 @@ class MagazynBOM(ttk.Frame):
         self.pr_semi_show_all = ttk.Button(
             picker_filter, text="Pokaż wszystkie", command=self._show_all_semi_choices,
         )
-        self.pr_bom_tree = ttk.Treeview(bom_box, columns=("nazwa", "wymiar", "ilosc", "id"), show="headings", height=5)
+        self.pr_bom_tree = ttk.Treeview(bom_box, columns=("nazwa", "wymiar", "ilosc", "id"), show="headings", height=5, selectmode="browse")
         self.pr_bom_tree.heading("nazwa", text="Półprodukt")
         self.pr_bom_tree.heading("wymiar", text="Długość / surowiec na 1 szt.")
         self.pr_bom_tree.heading("ilosc", text="Ilość na produkt")
@@ -1348,6 +1355,8 @@ class MagazynBOM(ttk.Frame):
         self.pr_bom_tree.column("ilosc", width=120)
         self.pr_bom_tree.column("id", width=100)
         self.pr_bom_tree.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(6, 0))
+        self.pr_bom_tree.bind("<<TreeviewSelect>>", lambda _event: self._update_bom_qty_button(), add="+")
+        self.pr_bom_tree.bind("<Double-1>", self._edit_bom_qty_cell, add="+")
         bom_box.columnconfigure(0, weight=1)
         form.columnconfigure(3, weight=1)
         self._refresh_semi_selector()
@@ -1375,7 +1384,7 @@ class MagazynBOM(ttk.Frame):
     def _add_bom_row(self) -> None:
         code = self._semi_display_to_id.get(self.pr_semi_choice.get().strip())
         qty = _num(self.pr_semi_qty.get())
-        if not code or code not in self.model.polprodukty or qty <= 0:
+        if not code or code not in self.model.polprodukty or not isfinite(qty) or qty <= 0:
             _msg_error(self, "Produkty", "Wybierz półprodukt i podaj ilość większą od zera.")
             return
         updated = False
@@ -1389,6 +1398,54 @@ class MagazynBOM(ttk.Frame):
         self._render_bom_rows()
         self.pr_semi_choice.set("")
         self._refresh_semi_selector()
+
+    def _update_bom_qty_button(self) -> None:
+        self.pr_bom_edit_qty.configure(state="normal" if self.pr_bom_tree.selection() else "disabled")
+
+    def _edit_bom_qty_cell(self, event):
+        tree = self.pr_bom_tree
+        if tree.identify_region(event.x, event.y) != "cell":
+            return None
+        column = tree.identify_column(event.x)
+        iid = tree.identify_row(event.y)
+        if iid and column and tree.column(column, "id") == "ilosc":
+            tree.selection_set(iid)
+            self._edit_bom_qty()
+            return "break"
+        return None
+
+    def _edit_bom_qty(self) -> None:
+        tree = self.pr_bom_tree
+        selected = tree.selection()
+        if len(selected) != 1:
+            return
+        index = tree.index(selected[0])
+        if not 0 <= index < len(self._product_bom_rows):
+            return
+        row = self._product_bom_rows[index]
+        values = tree.item(selected[0], "values")
+        entered = simpledialog.askstring(
+            "Zmień ilość półproduktu",
+            f"{values[0]} [{row['kod']}]\nIlość na jeden produkt:",
+            initialvalue=str(row["ilosc_na_sztuke"]), parent=self,
+        )
+        if entered is None:
+            return
+        qty = _num(entered)
+        if not isfinite(qty) or qty <= 0:
+            _msg_error(self, "Produkty", "Podaj ilość większą od zera.")
+            return
+        if not 0 <= index < len(self._product_bom_rows) or self._product_bom_rows[index] is not row:
+            return
+        if qty == row["ilosc_na_sztuke"]:
+            return
+        row["ilosc_na_sztuke"] = qty
+        self._render_bom_rows()
+        iid = tree.get_children()[index]
+        tree.selection_set(iid)
+        tree.focus(iid)
+        tree.see(iid)
+        self._update_bom_qty_button()
 
     def _remove_bom_row(self) -> None:
         sel = self.pr_bom_tree.selection()
@@ -1410,6 +1467,7 @@ class MagazynBOM(ttk.Frame):
             measure = self._semi_measure_for_display(rec)
             self.pr_bom_tree.insert("", "end", values=(name, measure, _fmt_num(row.get("ilosc_na_sztuke", 1)), code))
         self.pr_draft.refresh()
+        self._update_bom_qty_button()
 
     def _on_pr_select(self, _event=None) -> None:
         sel = self.tree_pr.selection()
