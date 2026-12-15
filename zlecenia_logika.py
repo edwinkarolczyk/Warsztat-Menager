@@ -290,7 +290,7 @@ def _raw_need_for_pp(kod_pp: str, qty: float, cut_mm: float):
     return {raw_code: {"ilosc": per_piece * float(qty) * (1.0 + loss / 100.0), "jednostka": unit}}
 
 
-def build_production_plan(kod_produktu, ilosc, *, cut_mm=DEFAULT_CUT_MM, version=None, overrides=None):
+def build_production_plan(kod_produktu, ilosc, *, cut_mm=DEFAULT_CUT_MM, version=None, overrides=None, released_semis=None):
     raw_pp = bom.compute_bom_for_prd(kod_produktu, float(ilosc), version=version)
     overrides = overrides or {}
     raw_definitions = _raw_definitions()
@@ -299,6 +299,11 @@ def build_production_plan(kod_produktu, ilosc, *, cut_mm=DEFAULT_CUT_MM, version
         calculated = float(rec.get("ilosc", 0) or 0)
         target = float(overrides.get(code, calculated) or 0)
         stock = _semi_stock(code)
+        if released_semis:
+            # Podgląd przeliczenia bez faktycznego zdejmowania rezerwacji.
+            credit = min(stock["rezerwacje"], float(released_semis.get(code, 0) or 0))
+            booked = max(0.0, stock["rezerwacje"] - credit)
+            stock = {**stock, "rezerwacje": booked, "dostepne": max(0.0, stock["stan"] - booked)}
         from_stock = min(target, stock["dostepne"])
         to_make = max(0.0, target - from_stock)
         raw_ref = dict(rec.get("surowiec") or {})

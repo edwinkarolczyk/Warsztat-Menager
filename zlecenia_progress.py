@@ -327,6 +327,7 @@ def update_zlecenie(
     przelicz_bom=False,
     partie=None,
     expected_fields=None,
+    version_change=None,
     kto="system",
 ):
     from math import isfinite
@@ -339,6 +340,26 @@ def update_zlecenie(
     old_qty = _f(order.get("ilosc"))
     changed, replan = [], False
     pending_snapshot = None
+
+    if version_change is not None:
+        from planista_order_version import preview_change
+
+        if przelicz_bom or any(value is not None for value in (
+            ilosc, uwagi, zlec_wew, termin, rzaz_mm, korekty_polproduktow, allow_overproduction, partie,
+        )):
+            raise ValueError("Zmianę wersji zapisz osobno, po potwierdzeniu porównania.")
+        target, token = version_change
+        preview = preview_change(order, target)
+        if preview["blocked"]:
+            raise ValueError(preview["blocked"])
+        if token != preview["token"]:
+            raise ValueError("Zlecenie, kartoteka lub zapasy zmieniły się po podglądzie. Porównaj ponownie.")
+        order["version"] = target
+        if order.pop("korekty_polproduktow", None):
+            changed.append("wyzerowano ręczne korekty półproduktów")
+        order.pop("brak_bom", None)
+        changed.append(f"wersja produktu: {preview['previous']} → {target}")
+        replan = True
 
     if partie is not None:
         from planista_order_parts import validate_parts
@@ -458,6 +479,11 @@ def update_zlecenie(
         _credit_new_surplus(order, old_qty, _f(order.get("ilosc")), kto)
     if replan:
         _replan_remaining(order, kto, pending_snapshot=pending_snapshot)
+        if version_change is not None and any(
+            order.get(key) != preview[key]
+            for key in ("plan_polprodukty", "zapotrzebowanie_surowce")
+        ):
+            raise ValueError("Plan zmienił się w czasie zapisu. Porównaj ponownie.")
     if changed:
         order.setdefault("historia", []).append(
             {

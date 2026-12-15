@@ -42,6 +42,11 @@ jobs:
           WM_REQUIRE_TK_TESTS: "1"
         run: python -m pytest -q tests/test_catalog_photo_tk.py -k product_semi_picker
 
+      - name: Verify Planista order version changes with native Windows Tk
+        env:
+          WM_REQUIRE_TK_TESTS: "1"
+        run: python -m pytest -q tests/test_planista_order_version.py
+
       - name: Verify exact Disposition lookup and duplicate protection on Windows
         run: python -m pytest -q tests/test_dyspozycje_exact_source.py tests/test_dyspozycje_store_write_guard.py -k "not creator_saves_specific_row"
 

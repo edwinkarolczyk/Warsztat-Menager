@@ -370,8 +370,12 @@ def _install_order_editor() -> None:
                 product_missing.pack(side="left", padx=(10, 0))
 
         ttk.Label(basic_tab, text="Wersja BOM").grid(row=2, column=0, sticky="w", pady=4)
-        version_label = ttk.Label(basic_tab)
-        version_label.grid(row=2, column=1, sticky="w", pady=4)
+        version_row = ttk.Frame(basic_tab)
+        version_row.grid(row=2, column=1, columnspan=2, sticky="w", pady=4)
+        version_label = ttk.Label(version_row)
+        version_label.pack(side="left")
+        version_button = ttk.Button(version_row, text="Porównaj i zmień wersję",
+                                    command=lambda: compare_version())
 
         ttk.Label(basic_tab, text="Zlecenie wewnętrzne").grid(row=3, column=0, sticky="w", pady=4)
         ttk.Entry(basic_tab, textvariable=internal).grid(row=3, column=1, sticky="ew", pady=4)
@@ -756,7 +760,15 @@ def _install_order_editor() -> None:
             product_name = str(preview_state["record"].get("nazwa") or order.get("produkt") or "—")
             subtitle_var.set(f"{product_name}   |   {order.get('status', '')}{part_caption}")
             order_id_label.configure(text=str(order.get("id") or ""))
-            version_label.configure(text=str(order.get("version") or "—"))
+            from planista_order_version import newer_version
+            next_version = newer_version(order)
+            current_version = str(order.get("version") or "—")
+            if next_version:
+                version_label.configure(text=f"Na zleceniu: {current_version}   ·   Dostępna: {next_version}")
+                version_button.pack(side="left", padx=(10, 0))
+            else:
+                version_label.configure(text=current_version)
+                version_button.pack_forget()
             status_var.set(str(order.get("status") or ""))
 
             if reset_inputs or reset_group == "metadata":
@@ -1678,6 +1690,90 @@ def _install_order_editor() -> None:
                 return
             dlg.destroy()
             self.refresh()
+
+        def compare_version():
+            nonlocal order
+            from planista_order_version import comparison_lines, newer_version, preview_change
+
+            if edited(meta_fields) or edited(plan_fields) or auxiliary_dirty():
+                messagebox.showwarning(
+                    "Wersja produktu", "Najpierw zapisz rozpoczętą edycję zlecenia.",
+                    parent=dlg,
+                )
+                return
+            try:
+                fresh = load_order()
+                target = newer_version(fresh)
+                if not target:
+                    refresh_editor()
+                    return
+                preview = preview_change(fresh, target)
+                lines = comparison_lines(fresh, preview)
+            except Exception as exc:
+                messagebox.showerror("Nie można porównać wersji", str(exc), parent=dlg)
+                return
+
+            window = tk.Toplevel(dlg)
+            window.title("Porównaj wersje produktu")
+            window.transient(dlg)
+            window.geometry("760x580")
+            window.minsize(630, 400)
+            window.grab_set()
+            container = ttk.Frame(window, padding=12)
+            container.pack(fill="both", expand=True)
+            ttk.Label(
+                container, text=f"Zlecenie {fresh['id']}  ·  wersja {preview['previous']} → {target}",
+                font=("Arial", 13, "bold"),
+            ).pack(anchor="w", pady=(0, 6))
+            guidance = preview["blocked"] or (
+                "Podział na partie zostaje. WM przeliczy zapotrzebowanie i rezerwacje. "
+                "Karty wydrukowane wcześniej trzeba wydrukować ponownie."
+            )
+            if not preview["blocked"] and fresh.get("korekty_polproduktow"):
+                guidance += " Ręczne korekty półproduktów zostaną wyzerowane."
+            ttk.Label(container, text=guidance, wraplength=600).pack(anchor="w", pady=(0, 8))
+            content = ttk.Frame(container)
+            content.pack(fill="both", expand=True)
+            text = tk.Text(content, height=12, wrap="word", padx=8, pady=6,
+                           bg="#171a1f", fg="#e9eef3")
+            scroll = ttk.Scrollbar(content, orient="vertical", command=text.yview)
+            text.configure(yscrollcommand=scroll.set)
+            scroll.pack(side="right", fill="y")
+            text.pack(side="left", fill="both", expand=True)
+            text.insert("1.0", "\n".join(lines))
+            text.configure(state="disabled")
+
+            def close_compare():
+                window.destroy()
+                if dlg.winfo_exists():
+                    dlg.grab_set()
+
+            def apply_change():
+                nonlocal order
+                try:
+                    order = ZP.update_zlecenie(
+                        fresh["id"], version_change=(target, preview["token"]),
+                        kto=self.login or "system",
+                    )
+                except Exception as exc:
+                    messagebox.showerror("Nie zmieniono wersji", str(exc), parent=window)
+                    close_compare()
+                    refresh_editor()
+                    return
+                close_compare()
+                refresh_main_selection()
+                refresh_editor(reset_inputs=True)
+                save_feedback.set(f"Zapisano wersję {target}. Wygeneruj aktualną kartę zlecenia.")
+
+            actions = ttk.Frame(container)
+            actions.pack(fill="x", pady=(10, 0))
+            ttk.Button(actions, text="Zamknij", command=close_compare).pack(side="right")
+            if not preview["blocked"]:
+                ttk.Button(actions, text=f"Zapisz wersję {target}", command=apply_change).pack(
+                    side="right", padx=(0, 8),
+                )
+            window.protocol("WM_DELETE_WINDOW", close_compare)
+            window.bind("<Escape>", lambda _event: close_compare())
 
         def replan_current_bom():
             nonlocal order

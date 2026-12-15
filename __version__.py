@@ -1,3 +1,4 @@
+# 8.6: WM 1.11.0 - porównanie i zmiana wersji BOM w zleceniu przed produkcją.
 # 8.5: WM 1.10.7 - lista półproduktów i komunikat pustego filtra.
 # 8.4: WM 1.10.6 - ochrona szkiców i wykorzystanie miejsca na karcie produktu.
 # 8.3: WM 1.10.5 - większe zdjęcie produktu na kartach wydruku.
@@ -69,7 +70,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.10.7"
+__version__ = "1.11.0"
 
 
 def get_version() -> str:
