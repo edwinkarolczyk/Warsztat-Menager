@@ -541,6 +541,8 @@ class MagazynBOM(ttk.Frame):
         self._semi_display_to_id = {}
         self._semi_id_to_display = {}
         self._product_bom_rows: list[dict] = []
+        self._catalog_layouts = {}
+        self._planista_modern_catalog = bool(getattr(self.winfo_toplevel(), "_wm_planista_modern", False))
         self._kind_dimension_modes = {
             str(item["nazwa"]): str(item.get("pole") or "wymiar").casefold()
             for item in self.model.raw_kinds
@@ -570,6 +572,67 @@ class MagazynBOM(ttk.Frame):
         self._build_polprodukty(frm_pp)
         self._build_produkty(frm_pr)
         self._build_raw_kinds(frm_types)
+
+    def set_planista_modern(self, enabled: bool) -> None:
+        self._planista_modern_catalog = bool(enabled)
+        def place_after_layout():
+            if self.winfo_exists():
+                for name, state in self._catalog_layouts.items():
+                    self._place_catalog(name, state["parent"].winfo_width())
+        place_after_layout()
+        if self._planista_modern_catalog:
+            self.after_idle(place_after_layout)
+
+    def _register_catalog_layout(self, name, parent, tree, form):
+        holder = ttk.Frame(parent)
+        horizontal = ttk.Scrollbar(holder, orient="horizontal", command=tree.xview)
+        vertical = ttk.Scrollbar(holder, orient="vertical", command=tree.yview)
+        horizontal.pack(side="bottom", fill="x")
+        vertical.pack(side="right", fill="y")
+        self._catalog_layouts[name] = {
+            "parent": parent, "tree": tree, "form": form, "holder": holder,
+            "xscroll": horizontal, "yscroll": vertical, "side_by_side": False,
+        }
+        parent.bind("<Configure>", lambda event: self._place_catalog(name, event.width), add="+")
+
+    def _place_catalog(self, name, width):
+        state = self._catalog_layouts[name]
+        tree, form, holder = state["tree"], state["form"], state["holder"]
+        if name == "product":
+            # Treeview stretch publishes the last full-window width as its requested
+            # width. Allocate the same original BOM columns in the split editor.
+            required = max(790, self.pr_photo.winfo_reqwidth() + 32)
+        else:
+            required = form.winfo_reqwidth()
+        side_by_side = self._planista_modern_catalog and width >= max(1150, required + 340)
+        if side_by_side == state["side_by_side"]:
+            return
+        focused = self.focus_get()
+        state["side_by_side"] = side_by_side
+        tree.pack_forget()
+        form.pack_forget()
+        if side_by_side:
+            if name == "product":
+                for column, pixels in (("nazwa", 260), ("wymiar", 220), ("ilosc", 120), ("id", 100)):
+                    self.pr_bom_tree.column(column, width=pixels)
+            form.pack(side="right", fill="both", padx=(6, 8), pady=(2, 6))
+            holder.pack(side="left", fill="both", expand=True, padx=(8, 6), pady=(2, 6))
+            tree.configure(xscrollcommand=state["xscroll"].set, yscrollcommand=state["yscroll"].set)
+            tree.pack(in_=holder, side="left", fill="both", expand=True)
+            tree.lift(holder)
+        else:
+            holder.pack_forget()
+            tree.configure(xscrollcommand="", yscrollcommand="")
+            tree.xview_moveto(0)
+            tree.pack(fill="both", expand=True, padx=6, pady=4)
+            form.pack(fill="x", padx=6, pady=(2, 6))
+        if name == "product":
+            self.pr_layout_header(form.winfo_width())
+        if focused is not None and not focused.winfo_ismapped():
+            def restore_focus():
+                if focused.winfo_exists() and focused.winfo_ismapped() and self.focus_get() is None:
+                    focused.focus_set()
+            self.after_idle(restore_focus)
 
     def _build_surowce(self, parent) -> None:
         bar = ttk.Frame(parent)
@@ -1043,6 +1106,7 @@ class MagazynBOM(ttk.Frame):
             self.pp_vars["norma_strat"], self.pp_raw_choice,
         )
         self.pp_operation_grid.bind("<<OperationsChanged>>", self.pp_draft.refresh, add="+")
+        self._register_catalog_layout("semi", parent, self.tree_pp, form)
         self._new_polprodukt()
 
     def _snapshot_semiproduct(self):
@@ -1301,7 +1365,8 @@ class MagazynBOM(ttk.Frame):
             details = getattr(self, "pr_version_fields", None)
             details_width = details.winfo_reqwidth() if details is not None else 0
             media_width = self.pr_photo.winfo_reqwidth()
-            compact = width < max(400, identity_width) + max(details_width, media_width) + 32
+            compact = (self._catalog_layouts.get("product", {}).get("side_by_side", False)
+                       or width < max(400, identity_width) + max(details_width, media_width) + 32)
             if compact:
                 if details is not None:
                     details.grid(row=2, column=0, columnspan=4, sticky="w", padx=4, pady=1)
@@ -1359,6 +1424,7 @@ class MagazynBOM(ttk.Frame):
         self.pr_bom_tree.bind("<Double-1>", self._edit_bom_qty_cell, add="+")
         bom_box.columnconfigure(0, weight=1)
         form.columnconfigure(3, weight=1)
+        self._register_catalog_layout("product", parent, self.tree_pr, form)
         self._refresh_semi_selector()
 
     def _snapshot_product(self):

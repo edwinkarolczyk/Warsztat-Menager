@@ -194,63 +194,104 @@ def _install_order_editor() -> None:
         dlg.minsize(900, 600)
         dlg.grab_set()
 
-        # Wizualna karta z zaokrąglonym obrysem. Zewnętrzna ramka okna pozostaje
-        # systemowa; zaokrąglenie dotyczy właściwego edytora WM.
-        canvas = tk.Canvas(dlg, bg="#111418", highlightthickness=0, bd=0)
-        canvas.pack(fill="both", expand=True)
-        card = tk.Frame(canvas, bg="#1b1f24", bd=0, highlightthickness=0)
-        card_window = canvas.create_window(28, 28, anchor="nw", window=card)
-        card_shape = {"id": None}
+        modern = bool(getattr(self.root, "_wm_planista_modern", True))
+        dlg._wm_planista_modern = modern
+        modern_style = ttk.Style(dlg) if modern else None
+        if modern:
+            # Named styles are local to the Planista editor's widgets and do
+            # not switch the application's ttk theme.
+            surface, stripe = "#17191c", "#212427"
+            ink, muted, accent = "#f4f4f5", "#c2c6cd", "#da4654"
+            modern_style.configure("WM.PlanEdit.TFrame", background=surface)
+            modern_style.configure("WM.PlanEdit.Band.TFrame", background=stripe)
+            modern_style.configure("WM.PlanEdit.Title.TLabel", background=surface,
+                                   foreground=ink, font=("Segoe UI", 17, "bold"))
+            modern_style.configure("WM.PlanEdit.Subtitle.TLabel", background=surface,
+                                   foreground=muted)
+            modern_style.configure("WM.PlanEdit.Band.TLabel", background=stripe,
+                                   foreground=muted)
+            modern_style.configure("WM.PlanEdit.Metric.TLabel", background=stripe,
+                                   foreground=ink, font=("Segoe UI", 16, "bold"))
+            modern_style.configure("WM.PlanEdit.AccentMetric.TLabel", background=stripe,
+                                   foreground=accent, font=("Segoe UI", 16, "bold"))
+            modern_style.configure("WM.PlanEdit.TNotebook", borderwidth=0, padding=0,
+                                   background=surface, tabmargins=(0, 0, 0, 0))
+            modern_style.configure("WM.PlanEdit.TNotebook.Tab", padding=(16, 7),
+                                   borderwidth=0, background=stripe, foreground=muted)
+            modern_style.map("WM.PlanEdit.TNotebook.Tab",
+                             background=[("selected", surface), ("active", "#30343a")],
+                             foreground=[("selected", "#ff9ca6"), ("active", ink)])
+            modern_style.configure("WM.PlanEdit.Sub.TNotebook", borderwidth=0, padding=0,
+                                   background=surface, tabmargins=(0, 0, 0, 0))
+            modern_style.configure("WM.PlanEdit.Sub.TNotebook.Tab", padding=(12, 4),
+                                   borderwidth=0, background=stripe, foreground=muted)
+            modern_style.map("WM.PlanEdit.Sub.TNotebook.Tab",
+                             background=[("selected", surface), ("active", "#30343a")],
+                             foreground=[("selected", "#ff9ca6"), ("active", ink)])
+            card = ttk.Frame(dlg, padding=(18, 12, 18, 10), style="WM.PlanEdit.TFrame")
+            card.pack(fill="both", expand=True)
+        else:
+            # Wizualna karta z zaokrąglonym obrysem. Zewnętrzna ramka okna pozostaje
+            # systemowa; zaokrąglenie dotyczy właściwego edytora WM.
+            canvas = tk.Canvas(dlg, bg="#111418", highlightthickness=0, bd=0)
+            canvas.pack(fill="both", expand=True)
+            card = tk.Frame(canvas, bg="#1b1f24", bd=0, highlightthickness=0)
+            card_window = canvas.create_window(28, 28, anchor="nw", window=card)
+            card_shape = {"id": None}
 
-        def redraw_card(_event=None):
-            width = max(160, canvas.winfo_width())
-            height = max(160, canvas.winfo_height())
-            x1, y1, x2, y2 = 16, 16, width - 16, height - 16
-            radius = 18
-            points = (
-                x1 + radius, y1, x2 - radius, y1, x2, y1,
-                x2, y1 + radius, x2, y2 - radius, x2, y2,
-                x2 - radius, y2, x1 + radius, y2, x1, y2,
-                x1, y2 - radius, x1, y1 + radius, x1, y1,
-            )
-            if card_shape["id"] is None:
-                card_shape["id"] = canvas.create_polygon(
-                    points,
-                    smooth=True,
-                    splinesteps=24,
-                    fill="#1b1f24",
-                    outline="#3a414b",
-                    width=1,
+            def redraw_card(_event=None):
+                width = max(160, canvas.winfo_width())
+                height = max(160, canvas.winfo_height())
+                x1, y1, x2, y2 = 16, 16, width - 16, height - 16
+                radius = 18
+                points = (
+                    x1 + radius, y1, x2 - radius, y1, x2, y1,
+                    x2, y1 + radius, x2, y2 - radius, x2, y2,
+                    x2 - radius, y2, x1 + radius, y2, x1, y2,
+                    x1, y2 - radius, x1, y1 + radius, x1, y1,
                 )
-                canvas.tag_lower(card_shape["id"])
-            else:
-                canvas.coords(card_shape["id"], *points)
-            canvas.coords(card_window, 28, 28)
-            canvas.itemconfigure(
-                card_window,
-                width=max(80, width - 56),
-                height=max(80, height - 56),
-            )
+                if card_shape["id"] is None:
+                    card_shape["id"] = canvas.create_polygon(
+                        points,
+                        smooth=True,
+                        splinesteps=24,
+                        fill="#1b1f24",
+                        outline="#3a414b",
+                        width=1,
+                    )
+                    canvas.tag_lower(card_shape["id"])
+                else:
+                    canvas.coords(card_shape["id"], *points)
+                canvas.coords(card_window, 28, 28)
+                canvas.itemconfigure(
+                    card_window,
+                    width=max(80, width - 56),
+                    height=max(80, height - 56),
+                )
 
-        canvas.bind("<Configure>", redraw_card)
+            canvas.bind("<Configure>", redraw_card)
         card.grid_rowconfigure(1, weight=1)
         card.grid_columnconfigure(0, weight=1)
 
-        header = ttk.Frame(card)
-        header.grid(row=0, column=0, sticky="ew", padx=10, pady=(8, 10))
+        header = ttk.Frame(card, **({"style": "WM.PlanEdit.TFrame"} if modern else {}))
+        header.grid(row=0, column=0, sticky="ew", padx=0 if modern else 10,
+                    pady=(0, 8) if modern else (8, 10))
         title_var = tk.StringVar()
         subtitle_var = tk.StringVar()
-        ttk.Label(header, textvariable=title_var, font=("Arial", 14, "bold")).pack(anchor="w")
-        ttk.Label(header, textvariable=subtitle_var).pack(anchor="w", pady=(3, 0))
+        title_style = {"style": "WM.PlanEdit.Title.TLabel"} if modern else {"font": ("Arial", 14, "bold")}
+        subtitle_style = {"style": "WM.PlanEdit.Subtitle.TLabel"} if modern else {}
+        ttk.Label(header, textvariable=title_var, **title_style).pack(anchor="w")
+        ttk.Label(header, textvariable=subtitle_var, **subtitle_style).pack(anchor="w", pady=(3, 0))
 
-        notebook = ttk.Notebook(card)
-        notebook.grid(row=1, column=0, sticky="nsew", padx=10)
+        notebook = ttk.Notebook(card, **({"style": "WM.PlanEdit.TNotebook"} if modern else {}))
+        notebook.grid(row=1, column=0, sticky="nsew", padx=0 if modern else 10)
 
         basic_tab = ttk.Frame(notebook, padding=16)
-        details_tab = ttk.Frame(notebook, padding=4)
+        details_tab = ttk.Frame(notebook, padding=0 if modern else 4,
+                                **({"style": "WM.PlanEdit.TFrame"} if modern else {}))
         notebook.add(basic_tab, text="Ogólne")
         notebook.add(details_tab, text="Szczegóły")
-        details = ttk.Notebook(details_tab)
+        details = ttk.Notebook(details_tab, **({"style": "WM.PlanEdit.Sub.TNotebook"} if modern else {}))
         details.pack(fill="both", expand=True)
 
         realization_tab = ttk.Frame(details, padding=16)
@@ -280,17 +321,24 @@ def _install_order_editor() -> None:
         done_base = ""
         allow_overproduction = tk.BooleanVar(value=False)
 
-        summary = ttk.Frame(header)
-        summary.pack(fill="x", pady=(10, 0))
+        summary = ttk.Frame(header, **({"style": "WM.PlanEdit.Band.TFrame"} if modern else {}))
+        summary.pack(fill="x", pady=(9, 0) if modern else (10, 0))
         for index, (caption, variable) in enumerate((
             ("PLAN PRODUKTU • SZT.", ordered_var),
             ("GOTOWE PRODUKTY • SZT.", done_total_var),
             ("POZOSTAŁO • SZT.", remaining_var),
         )):
-            cell = ttk.Frame(summary, padding=(12, 8))
-            cell.grid(row=0, column=index, sticky="ew", padx=(0, 8))
-            ttk.Label(cell, text=caption, font=("Arial", 9, "bold")).pack(anchor="w")
-            ttk.Label(cell, textvariable=variable, font=("Arial", 18, "bold")).pack(anchor="w")
+            if modern:
+                cell = ttk.Frame(summary, padding=(12, 5), style="WM.PlanEdit.Band.TFrame")
+                cell.grid(row=0, column=index, sticky="ew")
+                ttk.Label(cell, text=caption, style="WM.PlanEdit.Band.TLabel").pack(anchor="w")
+                number_style = "WM.PlanEdit.AccentMetric.TLabel" if index == 2 else "WM.PlanEdit.Metric.TLabel"
+                ttk.Label(cell, textvariable=variable, style=number_style).pack(anchor="w")
+            else:
+                cell = ttk.Frame(summary, padding=(12, 8))
+                cell.grid(row=0, column=index, sticky="ew", padx=(0, 8))
+                ttk.Label(cell, text=caption, font=("Arial", 9, "bold")).pack(anchor="w")
+                ttk.Label(cell, textvariable=variable, font=("Arial", 18, "bold")).pack(anchor="w")
             summary.columnconfigure(index, weight=1)
 
         basic_tab.columnconfigure(1, weight=1)
@@ -438,14 +486,22 @@ def _install_order_editor() -> None:
         part_edit_hint = tk.StringVar()
         ttk.Label(parts_tab, textvariable=part_edit_hint, wraplength=800,
                   justify="left").grid(row=4, column=0, columnspan=3, sticky="w", pady=6)
-        shortcuts = ttk.LabelFrame(basic_tab, text="Przejdź do szczegółów", padding=8)
-        shortcuts.grid(row=10, column=0, columnspan=3, sticky="ew", pady=(12, 0))
+        if modern:
+            shortcuts = ttk.Frame(basic_tab, padding=(0, 6))
+            ttk.Label(basic_tab, text="Przejdź do szczegółów", font=("Segoe UI", 10, "bold")).grid(
+                row=9, column=0, columnspan=3, sticky="w", pady=(14, 0),
+            )
+        else:
+            shortcuts = ttk.LabelFrame(basic_tab, text="Przejdź do szczegółów", padding=8)
+        shortcuts.grid(row=10, column=0, columnspan=3, sticky="ew",
+                       pady=(0, 0) if modern else (12, 0))
         for index, (caption, page) in enumerate((
             ("Półprodukty", semis_tab), ("Gotowy produkt", realization_tab),
             ("Plan i partie", parts_tab), ("Materiały", requirements_tab),
         )):
             ttk.Button(shortcuts, text=f"{caption} →", command=lambda dest=page: open_detail(dest)).grid(
-                row=index // 2, column=index % 2, sticky="w", padx=(0, 8), pady=2,
+                row=0 if modern else index // 2, column=index if modern else index % 2,
+                sticky="w", padx=(0, 8), pady=2,
             )
 
         ttk.Label(realization_tab, text="Zamówiono", font=("Arial", 10, "bold")).grid(
@@ -541,12 +597,16 @@ def _install_order_editor() -> None:
             foreground=[("disabled", "#8a9099"), ("!disabled", "#ffffff")],
         )
 
-        part_switch = ttk.Frame(semis_tab)
+        part_switch = ttk.Frame(semis_tab, **(
+            {"padding": (9, 6), "style": "WM.PlanEdit.Band.TFrame"} if modern else {}
+        ))
         part_switch.pack(fill="x", pady=(1, 7))
-        ttk.Label(part_switch, text="Zakres pracy:").pack(side="left", padx=(0, 6))
+        ttk.Label(part_switch, text="Zakres pracy:",
+                  **({"style": "WM.PlanEdit.Band.TLabel"} if modern else {})).pack(side="left", padx=(0, 6))
         part_mode = ttk.Combobox(part_switch, state="readonly", width=27)
         part_mode.pack(side="left", padx=(0, 10))
-        part_hint = ttk.Label(part_switch, wraplength=500, justify="left")
+        part_hint = ttk.Label(part_switch, wraplength=500, justify="left",
+                              **({"style": "WM.PlanEdit.Band.TLabel"} if modern else {}))
         part_hint.pack(side="left", fill="x", expand=True)
 
         semi_cols = ("nazwa", "potrzeba", "magazyn", "do_wyk", "wykonano", "pozostalo", "id")
@@ -1649,7 +1709,8 @@ def _install_order_editor() -> None:
             if isinstance(widget, ttk.Treeview):
                 widget.configure(style="WMCompact.Treeview")
             elif isinstance(widget, ttk.Label):
-                widget.configure(style="WMCompact.TLabel")
+                if not (modern and widget.cget("style") == "WM.PlanEdit.Band.TLabel"):
+                    widget.configure(style="WMCompact.TLabel")
             elif isinstance(widget, ttk.Button) and widget is not unit_button:
                 widget.configure(style="WMCompact.TButton")
             elif isinstance(widget, ttk.Entry):
@@ -1661,8 +1722,9 @@ def _install_order_editor() -> None:
 
         apply_compact_style(semis_tab)
 
-        footer = ttk.Frame(card)
-        footer.grid(row=2, column=0, sticky="ew", padx=10, pady=(12, 8))
+        footer = ttk.Frame(card, **({"style": "WM.PlanEdit.TFrame"} if modern else {}))
+        footer.grid(row=2, column=0, sticky="ew", padx=0 if modern else 10,
+                    pady=(9, 0) if modern else (12, 8))
 
         def delete_order():
             nonlocal order
@@ -1832,7 +1894,8 @@ def _install_order_editor() -> None:
         ttk.Button(footer, text="Drukuj", command=print_current).pack(side="right", padx=(0, 6))
         dlg.protocol("WM_DELETE_WINDOW", close_editor)
         save_feedback = tk.StringVar()
-        ttk.Label(footer, textvariable=save_feedback).pack(side="left", padx=(8, 0))
+        ttk.Label(footer, textvariable=save_feedback,
+                  **({"style": "WM.PlanEdit.Subtitle.TLabel"} if modern else {})).pack(side="left", padx=(8, 0))
         save_button = ttk.Button(footer, text="Zapisz zmiany", command=save_all)
         save_button.pack(side="right", padx=(0, 6))
 
@@ -1873,6 +1936,9 @@ def _install_order_editor() -> None:
                             pass
 
             dlg.bind("<Destroy>", cleanup_save_traces, add="+")
+            if modern:
+                from planista_modern_ui import apply_styles
+                apply_styles(dlg, True)
             refresh_save_states()
 
 

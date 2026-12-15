@@ -62,6 +62,7 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
         read_record = lambda: json.loads(record_path.read_text(encoding="utf-8"))
 
         planista = PlanistaPanel(root)
+        planista._set_modern_layout(False, remember=False)
         planista.pack(fill="both", expand=True)
         root.deiconify()
         root.update()

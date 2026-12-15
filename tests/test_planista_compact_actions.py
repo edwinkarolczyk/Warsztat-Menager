@@ -61,7 +61,7 @@ def test_compact_toolbar_keeps_explicit_actions_and_combines_print_menu(monkeypa
         assert panel._edit_order_button.instate(["disabled"])
         assert calls == ["approve", "settle"]
         menus = {w.cget("text"): w for w in panel._orders_menu_bar.winfo_children() if isinstance(w, ttk.Menubutton)}
-        assert set(menus) == {"Podgląd i druk", "Więcej"}
+        assert {"Podgląd i druk", "Więcej"} <= set(menus)
         labels = lambda menu: [menu.entrycget(i, "label") for i in range(menu.index("end") + 1)
                                if menu.type(i) not in ("separator", "tearoff")]
         printing = menus["Podgląd i druk"].nametowidget(menus["Podgląd i druk"].cget("menu"))

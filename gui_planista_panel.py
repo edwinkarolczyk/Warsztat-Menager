@@ -37,6 +37,7 @@ from config_manager import ConfigManager
 from planista_auto_print_runtime import dispatch_work_order_print
 from planista_batch_print_runtime import dispatch_batch_print, prepare_batch_pdf
 from planista_labels_a5_runtime import dispatch_labels_a5_print, prepare_labels_a5_pdf
+import planista_modern_ui as modern_ui
 from planista_print_history import (
     PRINT_CHANGED, PRINT_ERROR, PRINT_NEW, PRINT_PENDING, PRINT_SENT,
     PRINT_STATES, PRINT_UNCONFIRMED, PRINT_UNKNOWN, ensure_print_registry, load_print_history,
@@ -286,7 +287,10 @@ class PlanistaPanel(ttk.Frame):
         self.rola = str(rola or "")
         self._orders = {}
         self._catalog_hosts = {}
+        self._modern_layout = modern_ui.load_modern_preference()
+        self.root._wm_planista_modern = self._modern_layout
         self._build()
+        self._set_modern_layout(self._modern_layout, remember=False)
         self.refresh()
         self._update_clock()
 
@@ -303,6 +307,14 @@ class PlanistaPanel(ttk.Frame):
             side="right", padx=(12, 18)
         )
         ttk.Button(top, text="Odśwież", command=self.refresh).pack(side="right")
+        self._layout_menu = ttk.Menubutton(top, text="Układ")
+        menu = tk.Menu(self._layout_menu, tearoff=False)
+        self._layout_choice = tk.StringVar(master=self)
+        for value, label in (("modern", "Nowy"), ("classic", "Klasyczny")):
+            menu.add_radiobutton(label=label, value=value, variable=self._layout_choice,
+                                 command=lambda m=value: self._set_modern_layout(m == "modern"))
+        self._layout_menu.configure(menu=menu)
+        self._layout_menu.pack(side="right", padx=(0, 7))
 
         self.nb = ttk.Notebook(self)
         self.nb.pack(fill="both", expand=True)
@@ -317,6 +329,97 @@ class PlanistaPanel(ttk.Frame):
 
         self.nb.bind("<<NotebookTabChanged>>", self._on_tab_changed)
         self._build_orders(self.orders_tab)
+        self._build_modern_navigation()
+
+    def _build_modern_navigation(self):
+        self._modern_navigation = ttk.Frame(self)
+        group = ttk.Frame(self._modern_navigation)
+        group.pack(fill="x")
+        self._orders_nav = ttk.Button(group, text="Zlecenia", command=lambda: self.nb.select(self.orders_tab))
+        self._orders_nav.pack(side="left", padx=(0, 6))
+        self._modern_excel_button = ttk.Button(group, text="Plan Excel", command=self._open_modern_excel)
+        self._modern_excel_button.pack(side="left", padx=(0, 6))
+        self._catalog_nav = ttk.Button(group, text="Kartoteki", command=self._open_modern_catalog)
+        self._catalog_nav.pack(side="left")
+        self._catalog_subnav = ttk.Frame(self._modern_navigation)
+        self._catalog_buttons = {}
+        for label, host in self._catalog_hosts.items():
+            button = ttk.Button(self._catalog_subnav, text=label, command=lambda dest=host: self.nb.select(dest))
+            button.pack(side="left", padx=(0, 5))
+            self._catalog_buttons[label] = button
+        self._last_catalog_tab = "Produkty"
+
+    def _open_modern_excel(self):
+        manager = getattr(self, "_excel_auto_accept_button", None)
+        if manager is not None and manager.winfo_exists():
+            manager.invoke()
+        else:
+            from planista_excel_dual_ui import show_excel_sources_window
+            show_excel_sources_window(self)
+
+    def _open_modern_catalog(self):
+        host = self._catalog_hosts.get(self._last_catalog_tab) or next(iter(self._catalog_hosts.values()), None)
+        if host is not None:
+            self.nb.select(host)
+
+    def _sync_modern_navigation(self):
+        if not self._modern_layout:
+            return
+        selected = self.nb.tab(self.nb.select(), "text")
+        catalog = selected in self._catalog_hosts
+        if catalog:
+            self._last_catalog_tab = selected
+            self._catalog_subnav.pack(fill="x", pady=(5, 0))
+        else:
+            self._catalog_subnav.pack_forget()
+        normal = modern_ui.PREFIX + "TButton"
+        active = modern_ui.PREFIX + "Active.TButton"
+        self._orders_nav.configure(style=normal if catalog else active)
+        self._catalog_nav.configure(style=active if catalog else normal)
+        for label, button in self._catalog_buttons.items():
+            button.configure(style=active if label == selected else normal)
+
+    def _set_modern_layout(self, enabled, *, remember=True):
+        self._modern_layout = bool(enabled)
+        self.root._wm_planista_modern = self._modern_layout
+        self._layout_choice.set("modern" if enabled else "classic")
+        self._layout_menu.configure(text="Układ: Nowy" if enabled else "Układ: Klasyczny")
+        modern_ui.apply_styles(self, enabled)
+        self.nb.configure(style=modern_ui.HIDDEN_NOTEBOOK if enabled else "")
+        if enabled:
+            self._modern_navigation.pack(fill="x", before=self.nb, pady=(0, 9))
+            self._orders_action_row.pack_configure(before=self._orders_table_host)
+            self._columns_button.pack(side="left", padx=(0, 7))
+        else:
+            self._modern_navigation.pack_forget()
+            self._orders_action_row.pack_configure(after=self._orders_table_host)
+            self._columns_button.pack_forget()
+            for button in (self._orders_nav, self._catalog_nav, *self._catalog_buttons.values()):
+                button.configure(style="")
+        manager = getattr(self, "_excel_auto_accept_button", None)
+        if manager is not None and manager.winfo_exists():
+            if enabled:
+                manager.pack_forget()
+            elif not manager.winfo_manager():
+                manager.pack(side="left")
+        self._set_order_columns()
+        self._place_order_preview()
+        self._refresh_order_preview()
+        for host in self._catalog_hosts.values():
+            self._apply_catalog_presentation(host)
+        self._sync_modern_navigation()
+        if remember:
+            try:
+                modern_ui.save_modern_preference(enabled)
+            except OSError:
+                messagebox.showwarning("Układ Planisty", "Układ zmieniono na tę sesję, ale nie udało się zapamiętać wyboru.", parent=self)
+
+    def _apply_catalog_presentation(self, host):
+        for editor in host.winfo_children():
+            setter = getattr(editor, "set_planista_modern", None)
+            if callable(setter):
+                setter(self._modern_layout)
+            modern_ui.apply_styles(editor, self._modern_layout)
 
     def _update_clock(self):
         """Pokazuj bieżącą datę i godzinę na górze Planisty."""
@@ -325,6 +428,9 @@ class PlanistaPanel(ttk.Frame):
         now = datetime.now()
         self._clock_var.set(now.strftime("%d.%m.%Y  •  %H:%M:%S"))
         self._refresh_summary_excel()
+        if self._modern_layout:
+            badge = getattr(self, "_excel_auto_pending_count", 0)
+            self._modern_excel_button.configure(text=f"Plan Excel  ·  {badge}" if badge else "Plan Excel")
         minute = (now.date(), now.hour, now.minute)
         if getattr(self, "_last_print_status_minute", None) != minute:
             self._last_print_status_minute = minute
@@ -423,6 +529,7 @@ class PlanistaPanel(ttk.Frame):
             "wydruk",
         )
         table_host = ttk.Frame(parent)
+        self._orders_table_host = table_host
         table_host.pack(fill="both", expand=True)
         table_host.rowconfigure(0, weight=1)
         table_host.columnconfigure(0, weight=1)
@@ -484,7 +591,9 @@ class PlanistaPanel(ttk.Frame):
             lambda event: None if self._open_print_history_on_double_click(event) else self.edit_term(),
         )
 
+        self._build_order_preview(table_host)
         action_row = ttk.Frame(parent)
+        self._orders_action_row = action_row
         action_row.pack(fill="x", pady=(6, 0))
         buttons = ttk.Frame(action_row)
         self._orders_action_bar = buttons
@@ -522,6 +631,18 @@ class PlanistaPanel(ttk.Frame):
         menu_bar = ttk.Frame(parent)
         menu_bar.pack(fill="x", pady=(5, 0))
         self._orders_menu_bar = menu_bar
+        self._columns_mode = tk.StringVar(master=self, value="compact")
+        self._preview_enabled = tk.BooleanVar(master=self, value=True)
+        self._columns_button = ttk.Menubutton(menu_bar, text="Kolumny i podgląd")
+        columns_menu = tk.Menu(self._columns_button, tearoff=False)
+        self._columns_button.configure(menu=columns_menu)
+        columns_menu.add_radiobutton(label="Kompaktowe kolumny", value="compact",
+                                     variable=self._columns_mode, command=self._set_order_columns)
+        columns_menu.add_radiobutton(label="Wszystkie kolumny", value="all",
+                                     variable=self._columns_mode, command=self._set_order_columns)
+        columns_menu.add_separator()
+        columns_menu.add_checkbutton(label="Podgląd zlecenia", variable=self._preview_enabled,
+                                     command=self._place_order_preview)
 
         def make_menu(label, help_text):
             button = ttk.Menubutton(menu_bar, text=label)
@@ -573,16 +694,75 @@ class PlanistaPanel(ttk.Frame):
             label="Przywróć z archiwum", command=lambda: self._set_selected_archived(False), state="disabled",
         )
 
+    def _set_order_columns(self):
+        columns = "#all"
+        if self._modern_layout and self._columns_mode.get() == "compact":
+            columns = ("wybor", "id", "nazwa_produktu", "termin", "wykonano", "status", "wydruk")
+        self.tree.configure(displaycolumns=columns)
+
+    def _build_order_preview(self, parent):
+        self._order_preview = ttk.Frame(parent, width=286, padding=(13, 12), style=modern_ui.PREFIX + "Surface.TFrame")
+        self._order_preview.grid_propagate(False)
+        self._order_preview.columnconfigure(0, weight=1)
+        self._preview_title = tk.StringVar(master=self)
+        self._preview_name = tk.StringVar(master=self)
+        self._preview_count = tk.StringVar(master=self)
+        self._preview_parts = tk.StringVar(master=self)
+        for index, (var, style) in enumerate((
+            (self._preview_title, "Title.TLabel"), (self._preview_name, "Surface.TLabel"),
+            (self._preview_count, "Muted.TLabel"), (self._preview_parts, "Surface.TLabel"),
+        )):
+            ttk.Label(self._order_preview, textvariable=var, style=modern_ui.PREFIX + style,
+                      wraplength=250, justify="left").grid(row=index, column=0, sticky="ew", pady=(0, 8))
+        self._preview_edit = ttk.Button(self._order_preview, text="Otwórz zlecenie",
+                                        command=lambda: self._edit_order_button.invoke())
+        self._preview_edit.grid(row=4, column=0, sticky="w", pady=(4, 0))
+        parent.bind("<Configure>", lambda event: self._place_order_preview(event.width), add="+")
+
+    def _place_order_preview(self, width=None):
+        width = self._orders_table_host.winfo_width() if width is None else width
+        show = self._modern_layout and width >= 1170 and self._preview_enabled.get()
+        if show and not self._order_preview.winfo_manager():
+            self._order_preview.grid(row=0, column=2, rowspan=2, sticky="ns", padx=(10, 0))
+        elif not show and self._order_preview.winfo_manager():
+            self._order_preview.grid_remove()
+
+    def _refresh_order_preview(self):
+        if not self._modern_layout:
+            return
+        order = self._selected() if len(self.tree.selection()) == 1 else None
+        self._preview_edit.configure(state="normal" if order else "disabled")
+        if not order:
+            self._preview_title.set("Podgląd zlecenia")
+            self._preview_name.set("Zaznacz jedno zlecenie.")
+            self._preview_count.set("")
+            self._preview_parts.set("")
+            return
+        oid = str(order.get("id") or "")
+        self._preview_title.set(f"Zlecenie {oid}")
+        name = self.tree.set(oid, "nazwa_produktu") if self.tree.exists(oid) else ""
+        self._preview_name.set(name or str(order.get("produkt") or "—"))
+        self._preview_count.set(f"{_fmt_qty(order.get('wykonano'))} / {_fmt_qty(order.get('ilosc'))} szt.")
+        from planista_order_parts import saved_parts
+
+        parts = saved_parts(order)
+        lines = [f"Partia {i}  ·  {_fmt_qty(size)} szt." for i, size in enumerate(parts[:6], 1)]
+        if len(parts) > 6:
+            lines.append(f"+ {len(parts) - 6} partii w edycji")
+        self._preview_parts.set("\n".join(lines) if lines else "Bez podziału na partie")
+
     def _on_tab_changed(self, _event=None):
         try:
             label = self.nb.tab(self.nb.select(), "text")
         except Exception:
             return
+        self._sync_modern_navigation()
         if label == "Zlecenia":
             self.refresh()
             return
         if label in self._CATALOG_TABS:
             self._load_catalog(label)
+            self._apply_catalog_presentation(self._catalog_hosts[label])
 
     def confirm_leave_catalog(self):
         for host in self._catalog_hosts.values():
@@ -638,6 +818,7 @@ class PlanistaPanel(ttk.Frame):
         order = self._selected() if len(self.tree.selection()) == 1 else None
         caption, method = _next_order_action(order)
         self._edit_order_button.configure(state="normal" if order else "disabled")
+        self._refresh_order_preview()
         self._next_order_button.configure(
             text=caption, command=getattr(self, method) if method else "",
             state="normal" if method else "disabled",
@@ -1439,8 +1620,8 @@ class PlanistaPanel(ttk.Frame):
         self.after(150, poll)
 
     def _open_print_history_on_double_click(self, event) -> bool:
-        last_column = f"#{len(self.tree['columns'])}"
-        if self.tree.identify_column(event.x) != last_column:
+        column = self.tree.identify_column(event.x)
+        if not column or self.tree.column(column, "id") != "wydruk":
             return False
         oid = self.tree.identify_row(event.y)
         if oid and self.tree.exists(oid):
