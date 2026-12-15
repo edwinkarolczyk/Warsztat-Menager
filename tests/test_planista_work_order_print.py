@@ -274,3 +274,44 @@ def test_work_order_prints_full_sized_operation_labels():
     html = _work_order_html(order)
     assert all(label in html for label in operations)
     assert html.count("class='check-box'") == 2
+
+
+def test_part_print_doubles_product_photo_without_border_or_empty_placeholder(monkeypatch, tmp_path):
+    import base64
+    import io
+    import re
+    from PIL import Image
+    import bom
+    import gui_planista as GP
+
+    original = tmp_path / "wozek.jpg"
+    Image.new("RGB", (850, 600), "#325c85").save(original)
+    product = {"nazwa": "Wózek testowy", "zdjecie": original.name}
+    requested = []
+
+    def get_product(code, version=None):
+        requested.append((code, version))
+        return product
+
+    monkeypatch.setattr(bom, "get_produkt", get_product)
+    monkeypatch.setattr(GP, "get_data_root", lambda: tmp_path)
+    order = _sample_order()
+    order.update(partie=[5, 5], version="2.0")
+    printed = _work_order_html(order)
+    assert ("<div class='product-block has-photo'>") in printed
+    match = re.search(r"\.product-thumb\s*\{([^}]+)\}", printed)
+    assert match and all(token in match[1] for token in ("width:40mm;", "height:36mm;", "object-fit:contain;", "border:none;"))
+    jpgs = re.findall(r"<img class='product-thumb'[^>]+src='data:image/jpeg;base64,([^']+)'", printed)
+    assert len(jpgs) == 2
+    with Image.open(io.BytesIO(base64.b64decode(jpgs[0]))) as photo:
+        assert photo.width == 600
+        assert photo.height > 400
+    assert (order["produkt"], "2.0") in requested
+    assert "WM:PLANISTA:ORDER:000123:PART:1" in printed
+
+    product["zdjecie"] = "brak.png"
+    unpictured = _work_order_html(order)
+    assert "<img class='product-thumb'" not in unpictured
+    assert "product-thumb-empty" not in unpictured
+    assert "Wózek testowy" in unpictured
+    assert "WM:PLANISTA:ORDER:000123:PART:1" in unpictured

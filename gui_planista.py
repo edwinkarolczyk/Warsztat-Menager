@@ -417,30 +417,25 @@ def _product_print_name(order):
 
 
 def _product_thumbnail_data_uri(order):
-    """Zwraca miniaturę produktu głównego osadzoną w samodzielnym wydruku HTML."""
+    """Osadza w wydruku odpowiednio duże zdjęcie z wersji produktu na zleceniu."""
     code = str(order.get("produkt") or order.get("product_code") or "").strip()
     if not code:
         return ""
     try:
         import bom
+        from PIL import Image
+        from planista_product_media_runtime import order_product_preview
 
         product = bom.get_produkt(code, version=order.get("version") or None)
-        relative = str(product.get("zdjecie_miniatura") or product.get("zdjecie") or "").strip()
-        if not relative:
+        image = order_product_preview(get_data_root(), product, (600, 540), original=True)
+        if image is None:
             return ""
-        root = get_data_root().resolve()
-        image_path = (root / relative).resolve()
-        image_path.relative_to(root)
-        if not image_path.is_file():
-            return ""
-        suffix = image_path.suffix.lower()
-        mime = {
-            ".png": "image/png",
-            ".gif": "image/gif",
-            ".webp": "image/webp",
-        }.get(suffix, "image/jpeg")
-        encoded = base64.b64encode(image_path.read_bytes()).decode("ascii")
-        return f"data:{mime};base64,{encoded}"
+        background = Image.new("RGB", image.size, "white")
+        background.paste(image, mask=image.getchannel("A"))
+        output = io.BytesIO()
+        background.save(output, "JPEG", quality=88, optimize=True)
+        encoded = base64.b64encode(output.getvalue()).decode("ascii")
+        return f"data:image/jpeg;base64,{encoded}"
     except Exception:
         return ""
 
@@ -751,8 +746,9 @@ def _work_order_html_single(order, *, part=None, part_count=0, show_part_diagram
     product_image_uri = _product_thumbnail_data_uri(order)
     product_image_html = (
         f"<img class='product-thumb' alt='Zdjęcie produktu {html.escape(product_name)}' src='{product_image_uri}'>"
-        if product_image_uri else "<div class='product-thumb product-thumb-empty' aria-label='Brak zdjęcia'></div>"
+        if product_image_uri else ""
     )
+    product_block_class = "product-block has-photo" if product_image_uri else "product-block"
 
     bom_date, order_date, outdated = _work_order_dates(order)
     warning_html = f"<div class='bom-warning'>{html.escape(outdated)}</div>" if outdated else ""
@@ -807,13 +803,14 @@ body {{ font-family: Arial, sans-serif; font-size: 9.5pt; color:#111; margin:0; 
 h1 {{ font-size:15pt; margin:0; }}
 h2 {{ font-size:11pt; margin:4mm 0 2mm; }}
 .header {{ display:flex; justify-content:space-between; align-items:flex-start; gap:2mm; margin-bottom:1mm; }}
-.header-title {{ flex:1 1 auto; }}
+.header-title {{ flex:1 1 auto; min-width:0; }}
 .product-block {{ flex:0 1 61mm; display:flex; align-items:center; gap:2mm; min-width:0; font-size:8pt; }}
-.product-thumb {{ width:20mm; height:18mm; object-fit:contain; flex:0 0 20mm; border:0.3mm solid #bbb; }}
+.product-block.has-photo {{ flex:0 1 82mm; }}
+.product-thumb {{ display:block; width:40mm; height:36mm; object-fit:contain; flex:0 0 40mm; border:none; }}
 .product-info {{ min-width:0; flex:1 1 auto; overflow-wrap:anywhere; }}
 .product-name {{ display:block; font-size:11.5pt; font-weight:800; line-height:1.15; }}
 .product-code {{ display:block; font-size:8pt; overflow-wrap:anywhere; }}
-.product-thumb-empty, .semi-thumb-empty {{ box-sizing:border-box; background:#fff; }}
+.semi-thumb-empty {{ box-sizing:border-box; background:#fff; }}
 .qr-block {{ flex:0 0 26mm; text-align:center; font-size:6.7pt; line-height:1.15; color:#333; }}
 .qr-block img {{ width:24mm; height:24mm; display:block; margin:0 auto 1mm; image-rendering:pixelated; }}
 .meta {{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:0.6mm 2mm; margin-bottom:2mm; font-size:8pt; }}
@@ -867,7 +864,7 @@ thead {{ display:table-header-group; }}
     <div class='small'>{"Skanuj QR w WMM, aby otworzyć tę partię." if part is not None
         else "Skanuj QR w WMM, aby otworzyć to zlecenie w Planista."}</div>
   </div>
-  <div class='product-block'>
+  <div class='{product_block_class}'>
     {product_image_html}
     <div class='product-info'><span class='product-name'>{html.escape(product_name)}</span><span class='product-code'>Kod / symbol: {html.escape(product_code)}</span></div>
   </div>

@@ -1,5 +1,8 @@
 # Changelog
 
+## WM 1.10.5
+- Zdjęcie produktu na wydruku zlecenia i partii ma 40 × 36 mm zamiast 20 × 18 mm. Bez obwódki i pustego pola, gdy nie ma zdjęcia.
+
 ## WM 1.10.4
 - Kliknięcie w pole surowca lub półproduktu rozwija listę. W składzie produktu filtr „Tylko nieprzypisane” jest domyślnie włączony.
 

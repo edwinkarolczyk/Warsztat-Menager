@@ -1,3 +1,4 @@
+# 8.3: WM 1.10.5 - większe zdjęcie produktu na kartach wydruku.
 # 8.2: WM 1.10.4 - wybór z całego pola i domyślny filtr półproduktów.
 # 8.1: WM 1.10.3 - kompaktowe karty produktów i surowców.
 # 8.0: WM 1.10.2 - do pięciu kolumn operacji na szerokim ekranie.
@@ -66,7 +67,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.10.4"
+__version__ = "1.10.5"
 
 
 def get_version() -> str:
