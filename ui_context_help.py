@@ -107,10 +107,16 @@ class SearchableCombobox(ttk.Combobox):
             self.bind("<ButtonRelease-1>", self._open_from_field, add="+")
 
     def _open_from_field(self, event):
-        part = self.identify(event.x, event.y)
-        if not part or "arrow" in part or self.instate(["disabled"]):
+        # Niektóre motywy nie zwracają nazwy elementu nad częścią pola.
+        # Strzałkę zostawiamy natywnemu bindingowi, reszta jest klikalna.
+        if (self.instate(["disabled"])
+                or not (0 <= event.x < self.winfo_width() and 0 <= event.y < self.winfo_height())
+                or "arrow" in self.identify(event.x, event.y).lower()):
             return
-        if not self._all_values:
+        self.open_choices()
+
+    def open_choices(self) -> None:
+        if self.instate(["disabled"]) or not self._all_values:
             return
         self._restore_values()
         self._post_with_search()

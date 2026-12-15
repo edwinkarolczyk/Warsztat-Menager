@@ -453,3 +453,78 @@ def test_dictionary_drafts_keep_tab_state_and_block_module_exit(tmp_path, monkey
         assert confirm_planista_exit(root, content=root)
     finally:
         root.destroy()
+
+
+def test_product_semi_picker_opens_from_field_and_explains_empty_filter(tmp_path, monkeypatch):
+    import os
+    import gui_magazyn_bom as catalog
+    from gui_planista_panel import PlanistaPanel
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        if os.environ.get("WM_REQUIRE_TK_TESTS"):
+            raise
+        pytest.skip(str(exc))
+    root.geometry("1200x820")
+    try:
+        monkeypatch.setattr(catalog, "_data_dir", lambda: tmp_path / "data")
+        monkeypatch.setattr(catalog, "get_path", lambda name: None)
+        monkeypatch.setattr(PlanistaPanel, "refresh", lambda self: None)
+        monkeypatch.setattr(PlanistaPanel, "_update_clock", lambda self: None)
+        model = catalog.WarehouseModel()
+        model.add_or_update_surowiec({"kod": "SUR-001", "nazwa": "Drut", "jednostka": "mm"})
+        for code in ("POL-010", "POL-011"):
+            model.add_or_update_polprodukt({
+                "kod": code, "nazwa": f"Drut {code}",
+                "surowiec": {"kod": "SUR-001", "jednostka": "mm", "ilosc_na_szt": 535},
+            })
+        model.add_or_update_produkt({
+            "symbol": "G550", "nazwa": "Gaśnicówka",
+            "BOM": [{"kod": "POL-010", "ilosc_na_sztuke": 1}],
+        })
+        panel = PlanistaPanel(root)
+        panel.pack(fill="both", expand=True)
+        host = panel._catalog_hosts["Produkty"]
+        panel.nb.select(host)
+        root.update()
+        editor = host.winfo_children()[0]
+        editor.tree_pr.selection_set(editor.tree_pr.get_children()[0])
+        root.update()
+        combo = editor.pr_semi_combo
+
+        def click_field(x):
+            y = combo.winfo_height() // 2
+            combo.event_generate("<ButtonPress-1>", x=x, y=y)
+            combo.event_generate("<ButtonRelease-1>", x=x, y=y)
+            root.update()
+
+        popup = combo.tk.call("ttk::combobox::PopdownWindow", combo._w)
+        assert editor.pr_semi_unassigned_only.get()
+        assert len(combo.cget("values")) == 1
+        for x in (8, combo.winfo_width() // 2):
+            click_field(x)
+            assert combo.tk.call("winfo", "ismapped", popup)
+            combo.tk.call("ttk::combobox::Unpost", combo._w)
+            root.update()
+
+        # Jeden pozostały półprodukt trafia do kolejnego produktu: filtr daje zero.
+        editor.model.add_or_update_produkt({
+            "symbol": "G580", "nazwa": "Gaśnicówka",
+            "BOM": [{"kod": "POL-011", "ilosc_na_sztuke": 1}],
+        })
+        editor._refresh_semi_selector()
+        root.update()
+        click_field(combo.winfo_width() // 2)
+        assert not combo.cget("values")
+        assert not combo.tk.call("winfo", "ismapped", popup)
+        assert editor.pr_semi_filter_hint.cget("text") == "Brak nieprzypisanych półproduktów."
+        assert editor.pr_semi_show_all.winfo_ismapped()
+        editor.pr_semi_show_all.invoke()
+        root.update()
+        assert not editor.pr_semi_unassigned_only.get()
+        assert len(combo.cget("values")) == 2
+        assert combo.tk.call("winfo", "ismapped", popup)
+        assert not editor.pr_draft.pending
+    finally:
+        root.destroy()

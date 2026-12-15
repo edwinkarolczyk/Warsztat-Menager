@@ -1198,6 +1198,25 @@ class MagazynBOM(ttk.Frame):
             if unassigned_only and current and current not in self._semi_display_to_id:
                 self.pr_semi_choice.set("")
 
+        if hasattr(self, "pr_semi_filter_hint"):
+            if not self.model.polprodukty:
+                hint = "Brak półproduktów w katalogu."
+            elif unassigned_only and not values:
+                hint = "Brak nieprzypisanych półproduktów."
+            else:
+                hint = "(nieużyte jeszcze w żadnym produkcie)"
+            self.pr_semi_filter_hint.configure(text=hint)
+            if unassigned_only and not values and self.model.polprodukty:
+                self.pr_semi_show_all.pack(side="left", padx=(6, 0))
+            else:
+                self.pr_semi_show_all.pack_forget()
+
+    def _show_all_semi_choices(self) -> None:
+        self.pr_semi_unassigned_only.set(False)
+        self._refresh_semi_selector()
+        self.pr_semi_combo.focus_set()
+        self.pr_semi_combo.open_choices()
+
     def _build_produkty(self, parent) -> None:
         bar = ttk.Frame(parent)
         bar.pack(fill="x", padx=6, pady=4)
@@ -1293,10 +1312,11 @@ class MagazynBOM(ttk.Frame):
             variable=self.pr_semi_unassigned_only,
             command=self._refresh_semi_selector,
         ).pack(side="left")
-        ttk.Label(
-            picker_filter,
-            text="(nieużyte jeszcze w żadnym produkcie)",
-        ).pack(side="left", padx=(5, 0))
+        self.pr_semi_filter_hint = ttk.Label(picker_filter, text="(nieużyte jeszcze w żadnym produkcie)")
+        self.pr_semi_filter_hint.pack(side="left", padx=(5, 0))
+        self.pr_semi_show_all = ttk.Button(
+            picker_filter, text="Pokaż wszystkie", command=self._show_all_semi_choices,
+        )
         self.pr_bom_tree = ttk.Treeview(bom_box, columns=("nazwa", "wymiar", "ilosc", "id"), show="headings", height=5)
         self.pr_bom_tree.heading("nazwa", text="Półprodukt")
         self.pr_bom_tree.heading("wymiar", text="Długość / surowiec na 1 szt.")
