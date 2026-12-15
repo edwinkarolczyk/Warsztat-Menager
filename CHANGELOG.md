@@ -1,5 +1,8 @@
 # Changelog
 
+## WM 1.10.0
+- Wiercenie i gwintowanie: średnica lub rozmiar gwintu oraz opcjonalna liczba otworów na sztukę. Wariant można dodać do słownika albo tylko do wybranego półproduktu.
+
 ## WM 1.1.7
 - Stopka odróżnia zalecane wydanie WMM od zgodności API, a link i QR wskazują to samo zalecane APK.
 

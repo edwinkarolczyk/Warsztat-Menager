@@ -978,6 +978,30 @@ class MagazynBOM(ttk.Frame):
             self.pp_lb.insert(tk.END, op)
         self.pp_lb.grid(row=4, column=1, sticky="ew", padx=4, pady=2)
         self._help(form, 4, HELP["ops"])
+        def add_sized_to_card():
+            from planista_operations_runtime import _add_sized_dialog
+
+            cursor = self.pp_lb.get(tk.ACTIVE) if self.pp_lb.size() else ""
+            kind = "Gwintowanie" if cursor.casefold().startswith("gwintowanie") else "Wiercenie"
+
+            def add(label):
+                # An optional per-card operation; do not modify the global dictionary.
+                base = label.partition(" (")[0].casefold()
+                current = [self.pp_lb.get(index) for index in self.pp_lb.curselection()
+                           if self.pp_lb.get(index).casefold() != base]
+                if label.casefold() not in {item.casefold() for item in current}:
+                    current.append(label)
+                self._refresh_pp_operations(current)
+                index = next(i for i, item in enumerate(self.pp_ops) if item.casefold() == label.casefold())
+                self.pp_lb.see(index)
+                self.pp_lb.activate(index)
+
+            _add_sized_dialog(form, add, kind=kind)
+
+        if hasattr(self, "_refresh_pp_operations"):
+            ttk.Button(form, text="Dodaj operację z wymiarem…", command=add_sized_to_card).grid(
+                row=4, column=0, sticky="sw", padx=4, pady=2,
+            )
         ttk.Label(form, text="Norma strat [%]").grid(row=5, column=0, sticky="w", padx=4, pady=2)
         ttk.Entry(form, textvariable=self.pp_vars["norma_strat"]).grid(row=5, column=1, sticky="ew", padx=4, pady=2)
         self._help(form, 5, HELP["loss"])

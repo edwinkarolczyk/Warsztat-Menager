@@ -1,3 +1,4 @@
+# 7.8: WM 1.10.0 - rozmiary wiercenia i gwintowania w Planiscie.
 # 7.7: WM 1.9.0 - Ogólne/Szczegóły, wspólny zapis i odhaczanie półproduktu.
 # 7.6: WM 1.8.1 - jeden zapis danych i planu zlecenia ze wszystkich zakładek.
 # 7.5: WM 1.8.0 - czytelniejsza edycja zlecenia i osobny widok każdej partii.
@@ -61,7 +62,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.9.0"
+__version__ = "1.10.0"
 
 
 def get_version() -> str:

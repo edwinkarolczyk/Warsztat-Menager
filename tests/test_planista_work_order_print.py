@@ -259,3 +259,18 @@ def test_print_groups_material_and_sorts_lengths_without_changing_bom(monkeypatc
     assert "Poz. 08" not in table
     assert order == original
     assert "grayscale(100%)" in rendered
+
+
+
+def test_work_order_prints_full_sized_operation_labels():
+    from planista_operations_runtime import format_sized_operation
+
+    order = _sample_order()
+    operations = [
+        format_sized_operation("Wiercenie", "6,5", "4"),
+        format_sized_operation("Gwintowanie", "M8", "2"),
+    ]
+    order["plan_polprodukty"]["PP-01"]["czynnosci"] = operations
+    html = _work_order_html(order)
+    assert all(label in html for label in operations)
+    assert html.count("class='check-box'") == 2

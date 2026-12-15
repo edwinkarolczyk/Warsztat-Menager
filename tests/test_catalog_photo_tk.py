@@ -146,6 +146,35 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
             editor.pp_lb.selection_clear(1)
             editor.pp_lb.event_generate("<<ListboxSelect>>")
             assert not draft.pending
+            form = editor.pp_lb.master
+            add_variant = next(w for w in form.winfo_children() if isinstance(w, ttk.Button)
+                               and w.cget("text") == "Dodaj operację z wymiarem…")
+
+            submitted = []
+            def fill_variant():
+                dialog, = [w for w in form.winfo_children() if isinstance(w, tk.Toplevel)]
+                variant_form = dialog.winfo_children()[0]
+                try:
+                    fields = [w for w in variant_form.winfo_children() if isinstance(w, ttk.Entry)
+                              and not isinstance(w, ttk.Combobox)]
+                    fields[0].insert(0, "6,5")
+                    fields[1].insert(0, "4")
+                    actions = next(w for w in variant_form.winfo_children() if isinstance(w, ttk.Frame))
+                    next(w for w in actions.winfo_children()
+                         if w.cget("text") == "Dodaj do półproduktu").invoke()
+                    submitted.append(True)
+                finally:
+                    if dialog.winfo_exists():
+                        dialog.destroy()
+
+            root.after(100, fill_variant)
+            add_variant.invoke()
+            assert submitted == [True]
+            assert_yellow()
+            assert not read_record().get("czynnosci")
+            assert [editor.pp_lb.get(i) for i in editor.pp_lb.curselection()] == [
+                "Wiercenie (Ø6,5 mm, 4 otwory)"
+            ]
         else:
             editor.pr_semi_choice.set(editor._semi_id_to_display["POL-010"])
             editor.pr_semi_qty.set("2")
@@ -200,6 +229,7 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
             assert first["version"] == "2.0"
         else:
             assert first["surowiec"]["ilosc_na_szt"] == 20
+            assert first["czynnosci"] == ["Wiercenie (Ø6,5 mm, 4 otwory)"]
 
         select()
         assert photo.status.cget("text") == "Zdjęcie zapisane"

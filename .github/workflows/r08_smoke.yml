@@ -35,4 +35,4 @@ jobs:
       - name: Run exact Disposition source and duplicate checks under Xvfb
         run: xvfb-run -a pytest -q tests/test_dyspozycje_exact_source.py tests/test_dyspozycje_store_write_guard.py
       - name: Run Planista batch sequencing and undo checks under Xvfb
-        run: xvfb-run -a pytest -q tests/test_planista_operation_undo.py tests/test_planista_wmm_consistency.py
+        run: xvfb-run -a pytest -q tests/test_planista_operation_undo.py tests/test_planista_wmm_consistency.py tests/test_planista_sized_operations.py

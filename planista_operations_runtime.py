@@ -5,9 +5,10 @@
 from __future__ import annotations
 
 import json
+import re
 import tkinter as tk
 from pathlib import Path
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
 from config_manager import ConfigManager
 from ui_context_help import add_help_button
@@ -15,6 +16,98 @@ from ui_utils import _msg_error
 
 DEFAULT_OPERATIONS = ["Cięcie", "Wiercenie", "Szlifowanie", "Gratowanie"]
 
+
+
+def format_sized_operation(kind: str, size: str, holes: str = "") -> str:
+    """Format the operation label without changing existing order snapshots."""
+    kind = kind.strip().casefold()
+    size = size.strip().replace(",", ".")
+    number = r"[0-9]{1,6}(?:\.[0-9]{1,4})?"
+
+    def decimal(value):
+        if float(value) <= 0:
+            raise ValueError("Rozmiar musi być większy od zera.")
+        whole, _, fraction = value.partition(".")
+        fraction = fraction.rstrip("0")
+        return str(int(whole)) + ("," + fraction if fraction else "")
+
+    if kind == "gwintowanie":
+        match = re.fullmatch(rf"M?\s*({number})(?:\s*[x×]\s*({number}))?", size, re.I)
+        if not match:
+            raise ValueError("Wpisz rozmiar gwintu, np. M8 albo M10×1,25.")
+        dimension = "M" + decimal(match[1])
+        if match[2]:
+            dimension += "×" + decimal(match[2])
+    elif kind == "wiercenie":
+        match = re.fullmatch(rf"(?:[Ø⌀]|fi)?\s*({number})\s*(?:mm)?", size, re.I)
+        if not match:
+            raise ValueError("Wpisz średnicę w mm, np. 6,5.")
+        dimension = "Ø" + decimal(match[1]) + " mm"
+    else:
+        raise ValueError("Wybierz wiercenie albo gwintowanie.")
+    holes = holes.strip()
+    if holes:
+        if not re.fullmatch(r"[0-9]{1,6}", holes) or int(holes) < 1:
+            raise ValueError("Liczba otworów musi być dodatnią liczbą całkowitą.")
+        count = int(holes)
+        unit = "otwór" if count == 1 else "otwory" if count % 10 in (2, 3, 4) and count % 100 not in (12, 13, 14) else "otworów"
+        dimension += f", {count} {unit}"
+    return f"{kind.capitalize()} ({dimension})"
+
+
+
+def insert_sized_operation(operations, label):
+    """Put dimension variants beside their base instead of at the end of the process."""
+    base = label.partition(" (")[0].casefold()
+    out = list(operations)
+    related = [i for i, value in enumerate(out)
+               if value.casefold() == base or value.casefold().startswith(base + " (")]
+    out.insert(related[-1] + 1 if related else len(out), label)
+    return out
+
+
+def _add_sized_dialog(parent, on_accept, *, kind="Wiercenie", catalogue=False):
+    window = tk.Toplevel(parent)
+    window.title("Operacja z wymiarem")
+    window.transient(parent.winfo_toplevel())
+    form = ttk.Frame(window, padding=12)
+    form.pack(fill="both", expand=True)
+    operation = tk.StringVar(window, value=kind)
+    size = tk.StringVar(window)
+    holes = tk.StringVar(window)
+    size_label = tk.StringVar(window)
+    ttk.Label(form, text="Operacja").grid(row=0, column=0, sticky="w")
+    ttk.Combobox(form, textvariable=operation, values=("Wiercenie", "Gwintowanie"), state="readonly").grid(row=0, column=1, sticky="ew", padx=(8, 0), pady=3)
+    ttk.Label(form, textvariable=size_label).grid(row=1, column=0, sticky="w")
+    size_entry = ttk.Entry(form, textvariable=size)
+    size_entry.grid(row=1, column=1, sticky="ew", padx=(8, 0), pady=3)
+    ttk.Label(form, text="Otwory na szt. (opcjonalnie)").grid(row=2, column=0, sticky="w")
+    ttk.Entry(form, textvariable=holes).grid(row=2, column=1, sticky="ew", padx=(8, 0), pady=3)
+
+    def update_label(*_args):
+        size_label.set("Rozmiar gwintu, np. M8" if operation.get() == "Gwintowanie" else "Średnica w mm, np. 6,5")
+
+    operation.trace_add("write", update_label)
+    update_label()
+
+    def accept(_event=None):
+        try:
+            label = format_sized_operation(operation.get(), size.get(), holes.get())
+            on_accept(label)
+        except (ValueError, OSError) as exc:
+            messagebox.showerror("Operacja z wymiarem", str(exc), parent=window)
+            return
+        window.destroy()
+
+    buttons = ttk.Frame(form)
+    buttons.grid(row=3, column=0, columnspan=2, sticky="e", pady=(10, 0))
+    ttk.Button(buttons, text="Anuluj", command=window.destroy).pack(side="left", padx=4)
+    ttk.Button(buttons, text="Dodaj do słownika" if catalogue else "Dodaj do półproduktu", command=accept).pack(side="left")
+    window.bind("<Return>", accept)
+    window.bind("<Escape>", lambda _event: window.destroy())
+    window.wait_visibility()
+    window.grab_set()
+    size_entry.focus_set()
 
 def _ops_path() -> Path:
     value = ConfigManager().path_data()
@@ -103,6 +196,19 @@ def install_planista_operations_runtime() -> None:
         bottom.pack(fill="x", padx=8, pady=(0, 8))
         ttk.Button(bottom, text="Usuń zaznaczoną", command=self._delete_operation).pack(side="right")
         add_help_button(bottom, "Usuwa operację ze słownika, jeśli nie jest używana przez żaden półprodukt. Operacje zapisane w istniejących półproduktach są chronione przed przypadkowym usunięciem.", command_only=False).pack(side="right", padx=(0, 4))
+        def add_catalogue_variant():
+            def add(label):
+                values = _load_operations()
+                if label.casefold() in {item.casefold() for item in values}:
+                    raise ValueError("Ten wariant jest już w słowniku.")
+                _save_operations(insert_sized_operation(values, label))
+                self._refresh_operations_tree()
+                self._refresh_pp_operations()
+
+            kind = "Gwintowanie" if self.operation_name.get().strip().casefold().startswith("gwintowanie") else "Wiercenie"
+            _add_sized_dialog(parent, add, kind=kind, catalogue=True)
+
+        ttk.Button(bottom, text="Dodaj wariant z wymiarem…", command=add_catalogue_variant).pack(side="left")
         self._refresh_operations_tree()
 
     def refresh_operations_tree(self):
@@ -117,18 +223,22 @@ def install_planista_operations_runtime() -> None:
             return
         if selected is None:
             selected = [self.pp_lb.get(index) for index in self.pp_lb.curselection()]
-        selected = set(selected)
+        selected = list(dict.fromkeys(selected))
+        selected_keys = {name.casefold() for name in selected}
         operations = _load_operations()
         # Zachowaj starsze operacje używane już przez kartę, nawet jeśli słownik był pusty.
         for name in selected:
             if name and name.casefold() not in {x.casefold() for x in operations}:
-                operations.append(name)
+                if re.fullmatch(r"(?:Wiercenie \(Ø|Gwintowanie \(M).+\)", name):
+                    operations = insert_sized_operation(operations, name)
+                else:
+                    operations.append(name)
         self.pp_ops = operations
         self.pp_lb.delete(0, tk.END)
         for op in operations:
             self.pp_lb.insert(tk.END, op)
         for idx, op in enumerate(operations):
-            if op in selected:
+            if op.casefold() in selected_keys:
                 self.pp_lb.selection_set(idx)
         self.pp_draft.refresh()
 
