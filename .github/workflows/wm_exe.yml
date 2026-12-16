@@ -42,7 +42,7 @@ jobs:
           WM_REQUIRE_TK_TESTS: "1"
         run: python -m pytest -q tests/test_catalog_photo_tk.py -k product_semi_picker
 
-      - name: Verify Planista layout, contrast and raw material search in Windows Tk
+      - name: Verify Planista layouts, contrast, raw material search and diameter catalog in Windows Tk
         env:
           WM_REQUIRE_TK_TESTS: "1"
         run: python -m pytest -q tests/test_planista_modern_ui.py tests/test_planista_row_contrast.py tests/test_planista_raw_search_tk.py tests/test_planista_raw_diameter_catalog_tk.py

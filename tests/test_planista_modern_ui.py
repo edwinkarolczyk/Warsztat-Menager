@@ -45,7 +45,14 @@ def test_switching_layout_reuses_widgets_and_preserves_catalog_draft(tmp_path, m
         root.update()
         assert panel.nb.cget("style") == presentation.HIDDEN_NOTEBOOK
         assert panel._modern_navigation.winfo_ismapped()
-        assert panel._order_preview.winfo_ismapped()
+        assert bool(panel._order_preview.winfo_ismapped()) == (
+            panel._orders_table_host.winfo_width() >= 1170
+        )
+        panel._place_order_preview(1600)
+        assert panel._order_preview.winfo_manager() == "grid"
+        panel._place_order_preview(1000)
+        assert not panel._order_preview.winfo_manager()
+        panel._place_order_preview()
         assert set(panel._catalog_buttons) == {
             "Produkty", "Półprodukty", "Surowce", "Rodzaje surowców", "Operacje technologiczne",
         }
@@ -73,8 +80,13 @@ def test_switching_layout_reuses_widgets_and_preserves_catalog_draft(tmp_path, m
         tree.selection_set(item)
         root.update()
         layout = editor._catalog_layouts["product"]
-        assert layout["side_by_side"] and tree.winfo_ismapped()
-        assert tree.pack_info()["in"] == layout["holder"]
+        assert tree.winfo_ismapped()
+        assert layout["side_by_side"] == (
+            layout["parent"].winfo_width() >= max(1150, editor.pr_photo.winfo_reqwidth() + 372)
+        )
+        # Exercise the wide arrangement even on a low-resolution Windows test desktop.
+        editor._place_catalog("product", max(1600, editor.pr_photo.winfo_reqwidth() + 372))
+        assert layout["side_by_side"] and tree.pack_info()["in"] == layout["holder"]
         editor.pr_vars["nazwa"].set("Niezapisany szkic")
         assert editor.pr_draft.pending
         button = editor.pr_draft.button
@@ -90,10 +102,10 @@ def test_switching_layout_reuses_widgets_and_preserves_catalog_draft(tmp_path, m
         assert "CatalogDirty" in button.cget("style")
         panel._set_modern_layout(True)
         root.update()
+        editor._place_catalog("product", max(1600, editor.pr_photo.winfo_reqwidth() + 372))
         assert layout["side_by_side"] and tree.selection() == (item,)
         assert editor.pr_draft.pending
-        root.geometry("1000x760")
-        root.update()
+        editor._place_catalog("product", 1000)
         assert not layout["side_by_side"]
         assert editor.pr_vars["nazwa"].get() == "Niezapisany szkic"
         assert (data / "produkty" / "PT-01.json").read_bytes() == before
