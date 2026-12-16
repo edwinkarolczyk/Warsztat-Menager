@@ -53,10 +53,14 @@ jobs:
             "tests/test_planista_row_contrast.py",
             "tests/test_planista_modern_ui.py",
             "tests/test_planista_raw_search_tk.py",
-            "tests/test_planista_raw_diameter_catalog_tk.py",
-            "tests/test_planista_raw_piece_catalog_tk.py"
+            "tests/test_planista_raw_diameter_catalog_tk.py"
           )) {
             python -m pytest -q $check
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          # Keep each piece-mode Tk instance in a fresh Windows process.
+          foreach ($layout in @("True", "False")) {
+            python -m pytest -q tests/test_planista_raw_piece_catalog_tk.py -k $layout
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
