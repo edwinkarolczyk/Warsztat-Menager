@@ -79,7 +79,22 @@ def test_reading_catalog_does_not_overwrite_old_physical_unit_mismatch(warehouse
     assert model.src_file.read_bytes() == definitions_before
 
 
-def test_planista_buttons_keep_drafts_and_do_not_partly_save_kind(warehouse, tmp_path, monkeypatch):
+@pytest.fixture
+def tk_root():
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        if os.environ.get("WM_REQUIRE_TK_TESTS"):
+            raise
+        pytest.skip(str(exc))
+    try:
+        yield root
+    finally:
+        root.destroy()
+
+
+def test_planista_buttons_keep_drafts_and_do_not_partly_save_kind(tk_root, warehouse, tmp_path, monkeypatch):
+    root = tk_root
     catalog, model, _stock, items = warehouse
     from gui_planista_panel import PlanistaPanel
     import planista_modern_ui as presentation
@@ -93,46 +108,37 @@ def test_planista_buttons_keep_drafts_and_do_not_partly_save_kind(warehouse, tmp
     monkeypatch.setattr(catalog, "_msg_error", lambda parent, title, msg: messages.append(msg))
     monkeypatch.setattr(presentation, "_preference_file", lambda: tmp_path / "view.json")
     monkeypatch.setattr(PlanistaPanel, "_update_clock", lambda self: None)
-    try:
-        root = tk.Tk()
-    except tk.TclError as exc:
-        if os.environ.get("WM_REQUIRE_TK_TESTS"):
-            raise
-        pytest.skip(str(exc))
-    try:
-        panel = PlanistaPanel(root)
-        panel.pack(fill="both", expand=True)
-        kinds_host = panel._catalog_hosts["Rodzaje surowców"]
-        panel.nb.select(kinds_host)
-        root.update()
-        kinds = kinds_host.winfo_children()[0]
-        kinds.tree_raw_kinds.selection_set("0")
-        root.update()
-        kinds.raw_kind_mode.set("Szt.")
-        kinds.raw_kind_draft.button.invoke()
-        assert messages and "SUR-002" in messages[-1]
-        assert kinds.raw_kind_mode.get() == "Szt." and kinds.raw_kind_draft.pending
-        assert model.raw_kinds_file.read_bytes() == kinds_before
-        assert model.src_file.read_bytes() == definitions_before
-        assert items == original_state
+    panel = PlanistaPanel(root)
+    panel.pack(fill="both", expand=True)
+    kinds_host = panel._catalog_hosts["Rodzaje surowców"]
+    panel.nb.select(kinds_host)
+    root.update()
+    kinds = kinds_host.winfo_children()[0]
+    kinds.tree_raw_kinds.selection_set("0")
+    root.update()
+    kinds.raw_kind_mode.set("Szt.")
+    kinds.raw_kind_draft.button.invoke()
+    assert messages and "SUR-002" in messages[-1]
+    assert kinds.raw_kind_mode.get() == "Szt." and kinds.raw_kind_draft.pending
+    assert model.raw_kinds_file.read_bytes() == kinds_before
+    assert model.src_file.read_bytes() == definitions_before
+    assert items == original_state
 
-        raw_host = panel._catalog_hosts["Surowce"]
-        panel.nb.select(raw_host)
-        root.update()
-        raw = raw_host.winfo_children()[0]
-        tree = raw.tree_sr
-        row = next(iid for iid in tree.get_children() if tree.item(iid, "values")[-1] == "SUR-002")
-        tree.selection_set(row)
-        root.update()
-        raw.s_kind_combo.set("Śruba")
-        raw.s_kind_combo.event_generate("<<ComboboxSelected>>")
-        root.update()
-        raw.s_size_list.selection_set(0)
-        raw.s_size_list.event_generate("<<ListboxSelect>>")
-        raw.raw_draft.button.invoke()
-        assert len(messages) == 2 and "SUR-002" in messages[-1]
-        assert raw.raw_draft.pending and raw.s_vars["rozmiar"].get() == "M10"
-        assert model.src_file.read_bytes() == definitions_before
-        assert items == original_state
-    finally:
-        root.destroy()
+    raw_host = panel._catalog_hosts["Surowce"]
+    panel.nb.select(raw_host)
+    root.update()
+    raw = raw_host.winfo_children()[0]
+    tree = raw.tree_sr
+    row = next(iid for iid in tree.get_children() if tree.item(iid, "values")[-1] == "SUR-002")
+    tree.selection_set(row)
+    root.update()
+    raw.s_kind_combo.set("Śruba")
+    raw.s_kind_combo.event_generate("<<ComboboxSelected>>")
+    root.update()
+    raw.s_size_list.selection_set(0)
+    raw.s_size_list.event_generate("<<ListboxSelect>>")
+    raw.raw_draft.button.invoke()
+    assert len(messages) == 2 and "SUR-002" in messages[-1]
+    assert raw.raw_draft.pending and raw.s_vars["rozmiar"].get() == "M10"
+    assert model.src_file.read_bytes() == definitions_before
+    assert items == original_state
