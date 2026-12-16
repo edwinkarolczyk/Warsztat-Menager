@@ -2094,9 +2094,7 @@ def _install_raw_kind_editor() -> None:
         old_name = str(getattr(self, "_editing_raw_kind_original", "") or "").strip()
         new_name = self.raw_kind_name.get().strip()
         selected_mode = self.raw_kind_mode.get()
-        dimensions = list(dict.fromkeys(
-            value.strip() for value in self.raw_kind_dimensions.get().split(",") if value.strip()
-        ))
+        dimensions = GMB._raw_kind_dimensions({"wymiary": self.raw_kind_dimensions.get()})
         mode = (
             "fi" if selected_mode == "Ø"
             else "szt" if selected_mode == "Szt."
@@ -2154,17 +2152,7 @@ def _install_raw_kind_editor() -> None:
 
         self.model.raw_kinds = fresh.raw_kinds
         self.model.surowce = fresh.surowce
-        self._kind_dimension_modes = {
-            str(item["nazwa"]): str(item.get("pole") or "wymiar").casefold()
-            for item in fresh.raw_kinds
-            if isinstance(item, dict) and item.get("nazwa")
-        }
-        self._kind_dimension_values = {
-            str(item["nazwa"]): [str(value).strip() for value in (item.get("wymiary") or []) if str(value).strip()]
-            for item in fresh.raw_kinds
-            if isinstance(item, dict) and item.get("nazwa")
-        }
-        self.s_kind_combo.configure(values=tuple(self._kind_dimension_modes))
+        self._refresh_raw_dimension_catalog()
         self._editing_raw_kind_original = ""
         self.raw_kind_name.set("")
         self.raw_kind_dimensions.set("")

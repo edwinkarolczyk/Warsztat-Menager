@@ -47,15 +47,14 @@ def _mix(a: str, b: str, widget, percent: float) -> str:
                          for left, right in zip(rgb_a, rgb_b))
 
 
-# Foreground and background are paired. Keep both when a row is inactive;
-# only selection should override the tags. Use darker tints than the WM accent.
+# Status only changes the text. A separate neutral background marks selection.
 ROW_COLORS = {
-    "neutral": ("#283c52", "#e7f2ff"),
-    "success": ("#1e4534", "#d0f7df"),
-    "ready": ("#284530", "#dbf6d8"),
-    "warning": ("#493b22", "#ffe4a0"),
-    "error": ("#492831", "#ffd9df"),
-    "archive": ("#34383f", "#e2e5eb"),
+    "neutral": "#deedff",
+    "success": "#a7e6bd",
+    "ready": "#bce4ab",
+    "warning": "#ffdb80",
+    "error": "#ffb0ba",
+    "archive": "#c5ccd6",
 }
 ORDER_ROW_COLORS = {
     "active": "neutral", "done": "success", "ready": "ready",
@@ -68,7 +67,7 @@ def apply_row_colors(tree, tags, *, modern=False):
     name = PREFIX + ("ModernRows.Treeview" if modern else "ClassicRows.Treeview")
     bg = get_theme_color("bg" if modern else "bg_alt")
     fg = get_theme_color("fg")
-    selected = _mix(bg, get_theme_color("selection"), tree, .46 if modern else .52)
+    selected = _mix(bg, "#747b87", tree, .35)
     styles = dict(background=bg, fieldbackground=bg, foreground=fg)
     if modern:
         styles.update(rowheight=27, borderwidth=0, relief="flat")
@@ -76,11 +75,10 @@ def apply_row_colors(tree, tags, *, modern=False):
                         padding=(7, 7), borderwidth=0, relief="flat", font=("Segoe UI", 9, "bold"))
     style.configure(name, **styles)
     # An !selected background map overrides row tags even on an unfocused tree.
-    style.map(name, background=[("selected", selected)], foreground=[("selected", "#ffffff")])
+    style.map(name, background=[("selected", selected)])
     tree.configure(style=name)
     for tag, semantic in tags.items():
-        row_bg, row_fg = ROW_COLORS[semantic]
-        tree.tag_configure(tag, background=row_bg, foreground=row_fg)
+        tree.tag_configure(tag, background="", foreground=ROW_COLORS[semantic])
 
 
 def configure_styles(widget) -> None:

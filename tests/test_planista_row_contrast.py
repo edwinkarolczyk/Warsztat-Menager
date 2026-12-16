@@ -38,13 +38,14 @@ def test_planista_row_pairs_and_selection_remain_readable(scheme, monkeypatch):
             ui.apply_row_colors(tree, ui.ORDER_ROW_COLORS, modern=modern)
             style_name = tree.cget("style")
             assert all(pattern[0] == "selected" for pattern in style.map(style_name, "background"))
-            selected = (
-                style.lookup(style_name, "foreground", ["selected"]),
-                style.lookup(style_name, "background", ["selected"]),
-            )
-            assert _contrast(tree, *selected) >= 4.5
+            bg = style.lookup(style_name, "background")
+            selected_bg = style.lookup(style_name, "background", ["selected"])
+            assert bg != selected_bg
+            assert _contrast(tree, style.lookup(style_name, "foreground"), selected_bg) >= 4.5
             for tag in ui.ORDER_ROW_COLORS:
-                assert _contrast(tree, tree.tag_configure(tag, "background"),
-                                 tree.tag_configure(tag, "foreground")) >= 4.5
+                assert not tree.tag_configure(tag, "background")
+                fg = tree.tag_configure(tag, "foreground")
+                assert _contrast(tree, bg, fg) >= 4.5
+                assert _contrast(tree, selected_bg, fg) >= 4.5
     finally:
         root.destroy()

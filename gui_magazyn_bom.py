@@ -543,16 +543,31 @@ class MagazynBOM(ttk.Frame):
         self._product_bom_rows: list[dict] = []
         self._catalog_layouts = {}
         self._planista_modern_catalog = bool(getattr(self.winfo_toplevel(), "_wm_planista_modern", False))
-        self._kind_dimension_modes = {
-            str(item["nazwa"]): str(item.get("pole") or "wymiar").casefold()
-            for item in self.model.raw_kinds
-        }
-        self._kind_dimension_values = {
-            str(item["nazwa"]): _raw_kind_dimensions(item)
-            for item in self.model.raw_kinds
-        }
+        self._refresh_raw_dimension_catalog()
         self._build_ui()
         self._load_all()
+
+    def _refresh_raw_dimension_catalog(self) -> None:
+        kinds = [item for item in self.model.raw_kinds if isinstance(item, dict) and item.get("nazwa")]
+        self._kind_dimension_modes = {
+            str(item["nazwa"]): str(item.get("pole") or "wymiar").strip().casefold()
+            for item in kinds
+        }
+        self._kind_dimension_values = {
+            str(item["nazwa"]): _raw_kind_dimensions(item) for item in kinds
+        }
+        if hasattr(self, "s_kind_combo"):
+            self.s_kind_combo.configure(values=tuple(self._kind_dimension_modes))
+            self._update_raw_dimension_label()
+
+    def _raw_kind_catalog_key(self, value: str) -> str:
+        # Match the saved kind without requiring the same capitalization as its card.
+        value = str(value or "").strip()
+        if value in self._kind_dimension_modes:
+            return value
+        normalized = _normalize_raw_kind(value).casefold()
+        return next((key for key in self._kind_dimension_modes
+                     if _normalize_raw_kind(key).casefold() == normalized), value)
 
     @staticmethod
     def _help(parent, row: int, text: str, column: int = 2):
@@ -718,7 +733,7 @@ class MagazynBOM(ttk.Frame):
         self._update_raw_dimension_label()
 
     def _update_raw_dimension_label(self) -> None:
-        kind = self.s_vars["rodzaj"].get().strip()
+        kind = self._raw_kind_catalog_key(self.s_vars["rodzaj"].get())
         mode = self._kind_dimension_modes.get(kind)
         hidden = mode == "brak"
         for name in ("s_size_label", "s_size_help"):
@@ -786,7 +801,7 @@ class MagazynBOM(ttk.Frame):
         rec = self.model.surowce.get(code, {})
         self.s_vars["kod"].set(code)
         self.s_vars["nazwa"].set(rec.get("nazwa", ""))
-        self.s_vars["rodzaj"].set(_normalize_raw_kind(rec.get("rodzaj", "")))
+        self.s_vars["rodzaj"].set(self._raw_kind_catalog_key(rec.get("rodzaj", "")))
         self.s_vars["rozmiar"].set(rec.get("rozmiar") or rec.get("wymiar") or rec.get("fi") or "")
         self._update_raw_dimension_label()
         length = rec.get("dlugosc_sztangi_mm", rec.get("dlugosc", 0))

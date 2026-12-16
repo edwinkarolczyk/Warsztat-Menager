@@ -752,7 +752,7 @@ def _install_planista_raw_ui() -> None:
         code = str(self.tree_sr.item(sel[0], "values")[-1])
         rec = self.model.surowce.get(code, {})
         self.s_vars["kod"].set(code)
-        self.s_vars["rodzaj"].set(GMB._normalize_raw_kind(rec.get("rodzaj", "")))
+        self.s_vars["rodzaj"].set(self._raw_kind_catalog_key(rec.get("rodzaj", "")))
         self.s_vars["rozmiar"].set(
             rec.get("rozmiar") or rec.get("wymiar") or rec.get("fi") or ""
         )

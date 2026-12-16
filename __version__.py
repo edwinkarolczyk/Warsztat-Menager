@@ -1,3 +1,4 @@
+# 9.3: WM 1.13.3 - kolor tylko w tekście, odświeżanie katalogu średnic.
 # 9.2: WM 1.13.2 - kontrast Planisty i wyszukiwanie surowców po nazwie lub rozmiarze.
 # 9.1: WM 1.13.1 - kompletna nawigacja Kartotek również w nowym układzie.
 # 9.0: WM 1.13.0 - nowy, odwracalny układ Planisty bez zmiany danych ani logiki.
@@ -76,7 +77,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.13.2"
+__version__ = "1.13.3"
 
 
 def get_version() -> str:

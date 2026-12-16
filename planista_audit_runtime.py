@@ -205,13 +205,7 @@ def _install_cached_editor_refresh() -> None:
             try:
                 if editor.winfo_exists():
                     editor.model = GMB.WarehouseModel()
-                    editor._kind_dimension_modes = {
-                        str(item["nazwa"]): str(item.get("pole") or "wymiar").casefold()
-                        for item in editor.model.raw_kinds
-                        if isinstance(item, dict) and item.get("nazwa")
-                    }
-                    if hasattr(editor, "s_kind_combo"):
-                        editor.s_kind_combo.configure(values=tuple(editor._kind_dimension_modes))
+                    editor._refresh_raw_dimension_catalog()
             except Exception:
                 pass
         return current(self, label)
