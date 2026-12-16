@@ -87,6 +87,10 @@ def test_switching_layout_reuses_widgets_and_preserves_catalog_draft(tmp_path, m
         # Exercise the wide arrangement even on a low-resolution Windows test desktop.
         editor._place_catalog("product", max(1600, editor.pr_photo.winfo_reqwidth() + 372))
         assert layout["side_by_side"] and tree.pack_info()["in"] == layout["holder"]
+        assert layout["form"].rowconfigure(4)["weight"] == 1
+        assert editor.pr_bom_tree.grid_info()["sticky"] == "nesw"
+        assert editor.pr_bom_tree.master.rowconfigure(2)["weight"] == 1
+        assert editor.pr_bom_tree.cget("yscrollcommand")
         editor.pr_vars["nazwa"].set("Niezapisany szkic")
         assert editor.pr_draft.pending
         button = editor.pr_draft.button
@@ -98,6 +102,7 @@ def test_switching_layout_reuses_widgets_and_preserves_catalog_draft(tmp_path, m
         assert not panel._modern_navigation.winfo_ismapped()
         assert host.winfo_children()[0] is editor and editor.tree_pr is tree
         assert not layout["side_by_side"] and tree.selection() == (item,)
+        assert layout["form"].rowconfigure(4)["weight"] == 0
         assert editor.pr_vars["nazwa"].get() == "Niezapisany szkic"
         assert "CatalogDirty" in button.cget("style")
         panel._set_modern_layout(True)
@@ -109,5 +114,18 @@ def test_switching_layout_reuses_widgets_and_preserves_catalog_draft(tmp_path, m
         assert not layout["side_by_side"]
         assert editor.pr_vars["nazwa"].get() == "Niezapisany szkic"
         assert (data / "produkty" / "PT-01.json").read_bytes() == before
+
+        panel._catalog_buttons["Półprodukty"].invoke()
+        root.update()
+        semi = panel._catalog_hosts["Półprodukty"].winfo_children()[0]
+        semi_layout = semi._catalog_layouts["semi"]
+        semi._place_catalog("semi", max(1600, semi_layout["form"].winfo_reqwidth() + 340))
+        assert semi_layout["side_by_side"]
+        assert semi_layout["form"].rowconfigure(5)["weight"] == 1
+        assert semi.pp_operation_grid.grid_info()["sticky"] == "nesw"
+        assert semi.pp_operation_grid.grid_info()["columnspan"] == 3
+        semi._place_catalog("semi", 1000)
+        assert not semi_layout["side_by_side"]
+        assert semi_layout["form"].rowconfigure(5)["weight"] == 0
     finally:
         root.destroy()

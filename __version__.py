@@ -1,3 +1,4 @@
+# 9.7: WM 1.13.7 - skład produktu i operacje półproduktu wypełniają prawy panel.
 # 9.6: WM 1.13.6 - typ otworu przy operacji wiercenia.
 # 9.5: WM 1.13.5 - operacje półproduktu w czytelnej liście, bez dzielenia nazw.
 # 9.4: WM 1.13.4 - karta surowców w sztukach pokazuje jednostkę i nie żąda długości.
@@ -80,7 +81,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.13.6"
+__version__ = "1.13.7"
 
 
 def get_version() -> str:

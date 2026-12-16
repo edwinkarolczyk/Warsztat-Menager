@@ -601,7 +601,7 @@ class MagazynBOM(ttk.Frame):
         if self._planista_modern_catalog:
             self.after_idle(place_after_layout)
 
-    def _register_catalog_layout(self, name, parent, tree, form):
+    def _register_catalog_layout(self, name, parent, tree, form, *, grow_row):
         holder = ttk.Frame(parent)
         horizontal = ttk.Scrollbar(holder, orient="horizontal", command=tree.xview)
         vertical = ttk.Scrollbar(holder, orient="vertical", command=tree.yview)
@@ -610,6 +610,7 @@ class MagazynBOM(ttk.Frame):
         self._catalog_layouts[name] = {
             "parent": parent, "tree": tree, "form": form, "holder": holder,
             "xscroll": horizontal, "yscroll": vertical, "side_by_side": False,
+            "grow_row": grow_row,
         }
         parent.bind("<Configure>", lambda event: self._place_catalog(name, event.width), add="+")
 
@@ -627,6 +628,9 @@ class MagazynBOM(ttk.Frame):
             return
         focused = self.focus_get()
         state["side_by_side"] = side_by_side
+        # The split card has spare vertical space. In stacked/Classic view,
+        # keep the editor compact so the catalogue above still has room.
+        form.rowconfigure(state["grow_row"], weight=int(side_by_side))
         tree.pack_forget()
         form.pack_forget()
         if side_by_side:
@@ -1086,7 +1090,7 @@ class MagazynBOM(ttk.Frame):
         from planista_operations_grid import OperationsGrid
         self.pp_operation_grid = OperationsGrid(form, single_column=True)
         self.pp_operation_grid.set_choices(self.pp_ops)
-        self.pp_operation_grid.grid(row=5, column=0, columnspan=2, sticky="ew", padx=4, pady=2)
+        self.pp_operation_grid.grid(row=5, column=0, columnspan=3, sticky="nsew", padx=4, pady=2)
         self._help(form, 4, HELP["ops"])
         def add_sized_to_card():
             from planista_operations_runtime import _add_sized_dialog
@@ -1124,7 +1128,7 @@ class MagazynBOM(ttk.Frame):
             self.pp_vars["norma_strat"], self.pp_raw_choice,
         )
         self.pp_operation_grid.bind("<<OperationsChanged>>", self.pp_draft.refresh, add="+")
-        self._register_catalog_layout("semi", parent, self.tree_pp, form)
+        self._register_catalog_layout("semi", parent, self.tree_pp, form, grow_row=5)
         self._new_polprodukt()
 
     def _snapshot_semiproduct(self):
@@ -1400,7 +1404,7 @@ class MagazynBOM(ttk.Frame):
         self.pr_draft = CatalogDraft(save_button, self._snapshot_product, self.pr_photo)
         self.pr_draft.watch(*self.pr_vars.values())
         bom_box = ttk.LabelFrame(form, text="Półprodukty w produkcie", padding=6)
-        bom_box.grid(row=4, column=0, columnspan=4, sticky="ew", padx=4, pady=(2, 0))
+        bom_box.grid(row=4, column=0, columnspan=4, sticky="nsew", padx=4, pady=(2, 0))
         self.pr_semi_choice = tk.StringVar()
         self.pr_semi_qty = tk.StringVar(value="1")
         self.pr_semi_unassigned_only = tk.BooleanVar(value=True)
@@ -1437,12 +1441,16 @@ class MagazynBOM(ttk.Frame):
         self.pr_bom_tree.column("wymiar", width=220)
         self.pr_bom_tree.column("ilosc", width=120)
         self.pr_bom_tree.column("id", width=100)
-        self.pr_bom_tree.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(6, 0))
+        self.pr_bom_tree.grid(row=2, column=0, columnspan=4, sticky="nsew", pady=(6, 0))
+        bom_scroll = ttk.Scrollbar(bom_box, orient="vertical", command=self.pr_bom_tree.yview)
+        bom_scroll.grid(row=2, column=4, sticky="ns", pady=(6, 0))
+        self.pr_bom_tree.configure(yscrollcommand=bom_scroll.set)
         self.pr_bom_tree.bind("<<TreeviewSelect>>", lambda _event: self._update_bom_qty_button(), add="+")
         self.pr_bom_tree.bind("<Double-1>", self._edit_bom_qty_cell, add="+")
         bom_box.columnconfigure(0, weight=1)
+        bom_box.rowconfigure(2, weight=1)
         form.columnconfigure(3, weight=1)
-        self._register_catalog_layout("product", parent, self.tree_pr, form)
+        self._register_catalog_layout("product", parent, self.tree_pr, form, grow_row=4)
         self._refresh_semi_selector()
 
     def _snapshot_product(self):
