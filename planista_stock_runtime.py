@@ -632,13 +632,11 @@ def _install_planista_raw_ui() -> None:
         self.s_size_entry.grid(row=1, column=1, sticky="ew", padx=4, pady=2)
         self.s_size_help = self._help(form, 1, GMB.HELP["raw_size"])
 
-        ttk.Label(form, text="Standardowa długość sztangi [mm]").grid(
-            row=2, column=0, sticky="w", padx=4, pady=2,
-        )
-        ttk.Entry(form, textvariable=self.s_vars["dlugosc_sztangi_mm"]).grid(
-            row=2, column=1, sticky="ew", padx=4, pady=2,
-        )
-        self._help(form, 2, help_text["bar_length"])
+        length_label = ttk.Label(form, text="Standardowa długość sztangi [mm]")
+        length_label.grid(row=2, column=0, sticky="w", padx=4, pady=2)
+        length_field = ttk.Entry(form, textvariable=self.s_vars["dlugosc_sztangi_mm"])
+        length_field.grid(row=2, column=1, sticky="ew", padx=4, pady=2)
+        self._raw_length_controls = (length_label, length_field, self._help(form, 2, help_text["bar_length"]))
 
         bottom = ttk.Frame(parent)
         bottom.pack(fill="x", padx=6, pady=(0, 6))
@@ -677,7 +675,10 @@ def _install_planista_raw_ui() -> None:
         toggle.pack(side="left")
         for index, (key, label, field_help, readonly) in enumerate(fields):
             row, col = index % 4, (index // 4) * 3
-            ttk.Label(details, text=label).grid(row=row, column=col, sticky="w", padx=4, pady=1)
+            label_widget = ttk.Label(details, text=label)
+            label_widget.grid(row=row, column=col, sticky="w", padx=4, pady=1)
+            if key == "liczba_sztang":
+                self._raw_stock_count_label = label_widget
             entry = ttk.Entry(
                 details, textvariable=self.s_vars[key], state="readonly" if readonly else "normal",
             )
@@ -690,9 +691,10 @@ def _install_planista_raw_ui() -> None:
         self.s_vars["dlugosc_sztangi_mm"].trace_add(
             "write", lambda *_: self._refresh_raw_stock_fields()
         )
-        self.s_vars["rodzaj"].trace_add(
-            "write", lambda *_: self._update_raw_dimension_label()
-        )
+        def refresh_kind(*_args):
+            self._update_raw_dimension_label()
+            self._refresh_raw_stock_fields()
+        self.s_vars["rodzaj"].trace_add("write", refresh_kind)
         form.columnconfigure(1, weight=1)
         from planista_catalog_draft import CatalogDraft
 
@@ -705,9 +707,27 @@ def _install_planista_raw_ui() -> None:
         if not hasattr(self, "s_vars"):
             return
         code = self.s_vars["kod"].get().strip()
+        kind = self._raw_kind_catalog_key(self.s_vars["rodzaj"].get())
+        mode = self._kind_dimension_modes.get(kind)
+        form_unit = GMB._raw_mode_unit(mode)
+        for widget in self._raw_length_controls:
+            if form_unit == "mm":
+                widget.grid()
+            else:
+                widget.grid_remove()
+
         definition = dict(self.model.surowce.get(code, {}))
         definition["dlugosc_sztangi_mm"] = self.s_vars["dlugosc_sztangi_mm"].get()
+        definition.setdefault("jednostka", form_unit)
         state = _stock_view(code, definition, states)
+        if not state["linked"] and mode != "brak":
+            state["unit"] = form_unit
+        unit = state["unit"].casefold()
+        self._raw_stock_count_label.configure(text=(
+            "Liczba sztuk z Magazynu" if unit in {"szt", "szt."}
+            else "Liczba oczek z Magazynu" if unit in {"oczek", "oczka"}
+            else "Liczba sztang z Magazynu"
+        ))
         self.s_vars["liczba_sztang"].set(_fmt_num(state["bars"]))
         if state["unit"] == "mm":
             self.s_vars["stan"].set(
@@ -784,17 +804,17 @@ def _install_planista_raw_ui() -> None:
         if mode != "brak" and allowed and size not in allowed and not (same_kind and size == old_size):
             GMB._msg_error(self, "Surowce", "Wybierz rozmiar z katalogu tego rodzaju.")
             return
+        unit = GMB._raw_mode_unit(mode)
+        if mode == "brak" and existing:
+            unit = str(existing.get("jednostka") or "mm")
+        if unit in {"szt", "oczek"}:
+            length = 0.0
         if length < 0 or alert < 0:
             GMB._msg_error(
                 self, "Surowce", "Długość sztangi i próg alertu nie mogą być ujemne."
             )
             return
 
-        unit = "szt" if mode == "szt" else "oczek" if mode == "oczka" else "mm"
-        if mode == "brak" and existing:
-            unit = str(existing.get("jednostka") or "mm")
-        if unit in {"szt", "oczek"}:
-            length = 0.0
         rec = {
             "kod": code,
             "id": code,
@@ -849,7 +869,7 @@ def _install_planista_raw_ui() -> None:
                     GMB._diameter_display(rec.get("nazwa", "")),
                     rec.get("rodzaj", ""),
                     GMB._diameter_display(size),
-                    _fmt_num(state["length"]),
+                    _fmt_num(state["length"]) if unit == "mm" else "—",
                     _fmt_num(state["bars"]),
                     stock_txt,
                     f"{_fmt_num(state['reserved'])} {display_unit}".strip(),

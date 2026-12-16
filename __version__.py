@@ -1,3 +1,4 @@
+# 9.4: WM 1.13.4 - karta surowców w sztukach pokazuje jednostkę i nie żąda długości.
 # 9.3: WM 1.13.3 - kolor tylko w tekście, odświeżanie katalogu średnic.
 # 9.2: WM 1.13.2 - kontrast Planisty i wyszukiwanie surowców po nazwie lub rozmiarze.
 # 9.1: WM 1.13.1 - kompletna nawigacja Kartotek również w nowym układzie.
@@ -77,7 +78,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.13.3"
+__version__ = "1.13.4"
 
 
 def get_version() -> str:

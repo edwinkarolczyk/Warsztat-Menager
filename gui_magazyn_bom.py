@@ -559,6 +559,9 @@ class MagazynBOM(ttk.Frame):
         if hasattr(self, "s_kind_combo"):
             self.s_kind_combo.configure(values=tuple(self._kind_dimension_modes))
             self._update_raw_dimension_label()
+            update_stock = getattr(self, "_refresh_raw_stock_fields", None)
+            if callable(update_stock):
+                update_stock()
 
     def _raw_kind_catalog_key(self, value: str) -> str:
         # Match the saved kind without requiring the same capitalization as its card.
