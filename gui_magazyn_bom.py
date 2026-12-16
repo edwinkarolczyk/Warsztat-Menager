@@ -1084,9 +1084,9 @@ class MagazynBOM(ttk.Frame):
             self._help(form, row, help_text)
         ttk.Label(form, text="Operacje").grid(row=4, column=0, sticky="nw", padx=4, pady=2)
         from planista_operations_grid import OperationsGrid
-        self.pp_operation_grid = OperationsGrid(form)
+        self.pp_operation_grid = OperationsGrid(form, single_column=True)
         self.pp_operation_grid.set_choices(self.pp_ops)
-        self.pp_operation_grid.grid(row=4, column=1, sticky="ew", padx=4, pady=2)
+        self.pp_operation_grid.grid(row=5, column=0, columnspan=2, sticky="ew", padx=4, pady=2)
         self._help(form, 4, HELP["ops"])
         def add_sized_to_card():
             from planista_operations_runtime import _add_sized_dialog
@@ -1107,16 +1107,16 @@ class MagazynBOM(ttk.Frame):
 
         if hasattr(self, "_refresh_pp_operations"):
             ttk.Button(form, text="Dodaj operację z wymiarem…", command=add_sized_to_card).grid(
-                row=4, column=0, sticky="sw", padx=4, pady=2,
+                row=4, column=1, sticky="w", padx=4, pady=2,
             )
-        ttk.Label(form, text="Norma strat [%]").grid(row=5, column=0, sticky="w", padx=4, pady=2)
-        ttk.Entry(form, textvariable=self.pp_vars["norma_strat"]).grid(row=5, column=1, sticky="ew", padx=4, pady=2)
-        self._help(form, 5, HELP["loss"])
-        ttk.Label(form, text="ID techniczne").grid(row=6, column=0, sticky="w", padx=4, pady=2)
-        ttk.Entry(form, textvariable=self.pp_vars["kod"], state="readonly").grid(row=6, column=1, sticky="ew", padx=4, pady=2)
-        self._help(form, 6, HELP["semi_code"])
+        ttk.Label(form, text="Norma strat [%]").grid(row=6, column=0, sticky="w", padx=4, pady=2)
+        ttk.Entry(form, textvariable=self.pp_vars["norma_strat"]).grid(row=6, column=1, sticky="ew", padx=4, pady=2)
+        self._help(form, 6, HELP["loss"])
+        ttk.Label(form, text="ID techniczne").grid(row=7, column=0, sticky="w", padx=4, pady=2)
+        ttk.Entry(form, textvariable=self.pp_vars["kod"], state="readonly").grid(row=7, column=1, sticky="ew", padx=4, pady=2)
+        self._help(form, 7, HELP["semi_code"])
         self.pp_photo = CatalogPhoto(form, self.model.data_dir, semi=True)
-        self.pp_photo.grid(row=7, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
+        self.pp_photo.grid(row=8, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
         form.columnconfigure(1, weight=1)
         self.pp_draft = CatalogDraft(save_button, self._snapshot_semiproduct, self.pp_photo)
         self.pp_draft.watch(

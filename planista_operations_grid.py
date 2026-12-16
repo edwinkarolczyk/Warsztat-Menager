@@ -32,8 +32,9 @@ def _wrap_pixels(text, width, measure):
 
 class OperationsGrid(ttk.Frame):
     """Przechowuje zaznaczenia w kolejności technologii, niezależnie od układu."""
-    def __init__(self, parent):
+    def __init__(self, parent, *, single_column=False):
         super().__init__(parent, takefocus=False)
+        self.single_column = single_column
         self._active = ""
         self._choices = {}
         self.style = ttk.Style(self)
@@ -46,6 +47,9 @@ class OperationsGrid(ttk.Frame):
         self.scrollbar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
         self.canvas.configure(yscrollcommand=self.scrollbar.set)
         self.scrollbar.pack(side="right", fill="y")
+        if self.single_column:
+            self.horizontal = ttk.Scrollbar(self, orient="horizontal", command=self.canvas.xview)
+            self.canvas.configure(xscrollcommand=self.horizontal.set)
         self.canvas.pack(side="left", fill="both", expand=True)
         self.checks = ttk.Frame(self.canvas)
         self.window = self.canvas.create_window((0, 0), window=self.checks, anchor="nw")
@@ -76,13 +80,23 @@ class OperationsGrid(ttk.Frame):
         return "break"
 
     def _resize(self, event):
-        self.canvas.itemconfigure(self.window, width=event.width)
         self._layout(event.width)
 
     def _layout(self, width):
-        columns = operation_columns(
-            width, [self.label_font.measure(label) for label in self._choices], self.chrome,
-        )
+        label_widths = [self.label_font.measure(label) for label in self._choices]
+        if self.single_column:
+            columns = 1
+            content_width = max(width, max(label_widths, default=0) + self.chrome + 12)
+            if content_width > width:
+                if not self.horizontal.winfo_manager():
+                    self.horizontal.pack(side="bottom", fill="x", before=self.canvas)
+            elif self.horizontal.winfo_manager():
+                self.horizontal.pack_forget()
+                self.canvas.xview_moveto(0)
+        else:
+            columns = operation_columns(width, label_widths, self.chrome)
+            content_width = width
+        self.canvas.itemconfigure(self.window, width=content_width)
         self.columns = columns
         for column in range(MAX_COLUMNS):
             self.checks.columnconfigure(
@@ -90,7 +104,7 @@ class OperationsGrid(ttk.Frame):
             )
         text_width = max(24, width // columns - self.chrome)
         for index, (label, (_, button)) in enumerate(self._choices.items()):
-            button.configure(text=_wrap_pixels(label, text_width, self.label_font.measure))
+            button.configure(text=label if self.single_column else _wrap_pixels(label, text_width, self.label_font.measure))
             button.grid(row=index // columns, column=index % columns, sticky="ew", padx=(4, 8), pady=2)
 
     def selected(self):

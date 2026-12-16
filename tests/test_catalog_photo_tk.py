@@ -1,5 +1,6 @@
 """Testy przez rzeczywiste karty Planisty, nie przez atrapę formularza."""
 import json
+import os
 import tkinter as tk
 from tkinter import ttk
 
@@ -19,6 +20,8 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
     try:
         root = tk.Tk()
     except tk.TclError as exc:
+        if os.environ.get("WM_REQUIRE_TK_TESTS"):
+            raise
         pytest.skip(str(exc))
     root.withdraw()
     try:
@@ -81,7 +84,7 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
             assert photo.grid_info()["column"] == 3
             assert editor.pr_version_fields.grid_info()["column"] == 3
             editor.pr_layout_header(700)
-        expected_row = 7 if semi else 3
+        expected_row = 8 if semi else 3
         assert photo.grid_info()["row"] == expected_row
         peers_on_row = [
             child for child in photo.master.grid_slaves(row=expected_row)
@@ -206,15 +209,16 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
             assert not read_record().get("czynnosci")
             sized = "Wiercenie (Ø6,5 mm, 4 otwory)"
             assert operations_grid.selected() == [sized]
+            operations_grid._layout(150)
+            assert all(button.cget("text") == text for text, (_, button) in operations_grid._choices.items())
+            assert operations_grid.horizontal.winfo_manager() == "pack"
             operations_grid._layout(350)
-            assert operations_grid.columns == 2
+            assert operations_grid.columns == 1
             operations_grid._layout(1200)
-            assert operations_grid.columns == 5
-            first_row = [
-                button for _, button in operations_grid._choices.values()
-                if button.grid_info()["row"] == 0
-            ]
-            assert [button.grid_info()["column"] for button in first_row] == list(range(5))
+            assert operations_grid.columns == 1
+            positions = [(button.grid_info()["row"], button.grid_info()["column"])
+                         for _, button in operations_grid._choices.values()]
+            assert positions == [(index, 0) for index in range(len(positions))]
             assert operations_grid.selected() == [sized]
             assert_yellow()
         else:
