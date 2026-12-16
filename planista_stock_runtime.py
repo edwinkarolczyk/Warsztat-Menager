@@ -18,6 +18,7 @@ from tkinter import ttk
 from unicodedata import combining, normalize
 
 from config_manager import ConfigManager
+from planista_audit_runtime import warehouse_full_operation
 
 
 _DYNAMIC_RAW_FIELDS = {
@@ -118,6 +119,35 @@ def _apply_raw_definition_changes(
     return rec
 
 
+class RawUnitChangeError(ValueError):
+    """The material still has quantities recorded in its previous unit."""
+
+
+def _normalized_raw_unit(value) -> str:
+    unit = str(value or "mm").strip().casefold()
+    if unit in {"szt", "szt."}:
+        return "szt"
+    if unit in {"oczek", "oczka"}:
+        return "oczek"
+    return "mm"
+
+
+def _has_stock_or_reservations(record: dict) -> bool:
+    return _num(record.get("stan")) > 0 or _num(record.get("rezerwacje")) > 0
+
+
+def require_raw_unit_change_allowed(code: str, new_unit, definition: dict, physical=None) -> None:
+    numbers = physical if isinstance(physical, dict) else definition
+    old_unit = _normalized_raw_unit(numbers.get("jednostka") or definition.get("jednostka"))
+    if old_unit != _normalized_raw_unit(new_unit) and _has_stock_or_reservations(numbers):
+        name = numbers.get("nazwa") or definition.get("nazwa") or code
+        raise RawUnitChangeError(
+            f"Nie można zmienić sposobu ewidencji mm / szt. / oczek: {name} [{code}] "
+            "ma stan lub rezerwacje. Najpierw rozlicz stan i rezerwacje w Magazynie."
+        )
+
+
+@warehouse_full_operation()
 def update_linked_raw_definition(
     code: str,
     *,
@@ -144,23 +174,11 @@ def update_linked_raw_definition(
     if not isinstance(item, dict):
         raise KeyError(f"Brak karty Magazynu dla surowca {code}.")
 
-    old_unit = str(item.get("jednostka") or definitions[code].get("jednostka") or "mm").strip().casefold()
-    if old_unit in {"szt", "szt."}:
-        old_unit = "szt"
-    elif old_unit in {"oczek", "oczka"}:
-        old_unit = "oczek"
-    else:
-        old_unit = "mm"
+    old_unit = _normalized_raw_unit(item.get("jednostka") or definitions[code].get("jednostka"))
     new_unit = "szt" if mode == "szt" else "oczek" if mode == "oczka" else "mm"
     if mode == "brak":
         new_unit = old_unit
-    stock = max(0.0, _num(item.get("stan", 0)))
-    reserved = max(0.0, _num(item.get("rezerwacje", 0)))
-    if old_unit != new_unit and (stock > 0 or reserved > 0):
-        raise ValueError(
-            "Nie można zmienić sposobu ewidencji mm / szt. / oczek, gdy surowiec ma stan "
-            "lub rezerwacje. Najpierw rozlicz stan i rezerwacje."
-        )
+    require_raw_unit_change_allowed(code, new_unit, definitions[code], item)
 
     definitions_snapshot = copy.deepcopy(definitions)
     warehouse_snapshot = copy.deepcopy(warehouse)
@@ -262,6 +280,7 @@ def _definition_name(rec: dict, code: str) -> str:
     return f"{kind} - {size}".strip(" -") or code
 
 
+@warehouse_full_operation()
 def sync_raw_material_cards() -> dict[str, dict]:
     """Zapewnia fizyczną kartę Magazynu dla każdego surowca Planisty.
 
@@ -317,6 +336,11 @@ def sync_raw_material_cards() -> dict[str, dict]:
             ),
             "powiazanie_planista": True,
         }
+        # A pre-existing mismatch must not silently reinterpret physical amounts.
+        # Leave both records as they are until the incompatible stock is reconciled.
+        if (item.get("jednostka") and _has_stock_or_reservations(item)
+                and _normalized_raw_unit(item["jednostka"]) != _normalized_raw_unit(metadata["jednostka"])):
+            metadata.pop("jednostka")
         for key, value in metadata.items():
             if item.get(key) != value:
                 item[key] = value
@@ -472,21 +496,26 @@ def _install_model_link() -> None:
         if path == self.src_file:
             self.surowce = records
 
+    @warehouse_full_operation()
     def add_raw_definition(self, record):
         rec = dict(record)
+        code = str(rec.get("kod") or rec.get("id") or "").strip()
         for key in _DYNAMIC_RAW_FIELDS:
             rec.pop(key, None)
-        unit = str(rec.get("jednostka") or "mm").strip().casefold()
-        rec["jednostka"] = (
-            "szt" if unit in {"szt", "szt."}
-            else "oczek" if unit in {"oczek", "oczka"}
-            else "mm"
-        )
-        result = old_add_raw(self, rec)
-        sync_raw_material_cards()
         path, records = _load_raw_definitions()
+        definition = records.get(code) if path == self.src_file else self.surowce.get(code)
+        definition = definition or {}
+        _lm, _warehouse, items = _physical_items()
+        physical = items.get(code)
+        original_unit = (physical or {}).get("jednostka") if isinstance(physical, dict) else None
+        rec["jednostka"] = _normalized_raw_unit(rec.get("jednostka") or original_unit or definition.get("jednostka"))
+        require_raw_unit_change_allowed(code, rec["jednostka"], definition, physical)
         if path == self.src_file:
             self.surowce = records
+        result = old_add_raw(self, rec)
+        sync_raw_material_cards()
+        if path == self.src_file:
+            _path, self.surowce = _load_raw_definitions()
         return result
 
     def warehouse_raw_states(self):
@@ -836,7 +865,11 @@ def _install_planista_raw_ui() -> None:
             for field in ("fi", "wymiar"):
                 if field in existing:
                     rec[field] = existing[field]
-        self.model.add_or_update_surowiec(rec)
+        try:
+            self.model.add_or_update_surowiec(rec)
+        except RawUnitChangeError as exc:
+            GMB._msg_error(self, "Surowce", str(exc))
+            return
         self._load_surowce()
         self._refresh_raw_selector()
         self._new_surowiec()

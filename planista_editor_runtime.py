@@ -2111,44 +2111,59 @@ def _install_raw_kind_editor() -> None:
             GMB._msg_error(self, "Rodzaje surowców", "Nazwa rodzaju nie może być pusta.")
             return
 
-        fresh = GMB.WarehouseModel()
-        target = next((item for item in fresh.raw_kinds if str(item.get("nazwa") or "").casefold() == old_name.casefold()), None)
-        if target is None:
-            GMB._msg_error(self, "Rodzaje surowców", "Rodzaj został zmieniony w innym miejscu. Odśwież listę.")
-            return
-        if new_name.casefold() != old_name.casefold() and any(str(item.get("nazwa") or "").casefold() == new_name.casefold() for item in fresh.raw_kinds):
-            GMB._msg_error(self, "Rodzaje surowców", "Taki rodzaj surowca już istnieje.")
-            return
+        from planista_audit_runtime import warehouse_full_operation
+        from planista_stock_runtime import _physical_items, require_raw_unit_change_allowed
 
-        records = []
-        for item in fresh.raw_kinds:
-            if item is target:
-                records.append({"nazwa": new_name, "pole": mode, "wymiary": dimensions})
-            else:
-                records.append(dict(item))
-        fresh.save_raw_kinds(records)
+        try:
+            with warehouse_full_operation():
+                fresh = GMB.WarehouseModel()
+                target = next((item for item in fresh.raw_kinds
+                               if str(item.get("nazwa") or "").casefold() == old_name.casefold()), None)
+                if target is None:
+                    raise ValueError("Rodzaj został zmieniony w innym miejscu. Odśwież listę.")
+                if new_name.casefold() != old_name.casefold() and any(
+                    str(item.get("nazwa") or "").casefold() == new_name.casefold()
+                    for item in fresh.raw_kinds
+                ):
+                    raise ValueError("Taki rodzaj surowca już istnieje.")
+                records = [
+                    {"nazwa": new_name, "pole": mode, "wymiary": dimensions} if item is target else dict(item)
+                    for item in fresh.raw_kinds
+                ]
 
-        for code, rec in list(fresh.surowce.items()):
-            if not isinstance(rec, dict) or str(rec.get("rodzaj") or "").casefold() != old_name.casefold():
-                continue
-            updated = dict(rec)
-            updated["rodzaj"] = new_name
-            if mode == "brak":
-                # Brak dotyczy widoczności pola, nie istniejących danych i jednostek.
-                if new_name != old_name:
+                # Validate every affected card before writing either the kind or any card.
+                _lm, _warehouse, physical = _physical_items()
+                updates = []
+                for code, rec in fresh.surowce.items():
+                    if not isinstance(rec, dict) or str(rec.get("rodzaj") or "").casefold() != old_name.casefold():
+                        continue
+                    updated = dict(rec, rodzaj=new_name)
+                    if mode == "brak":
+                        # Only hide the field. Keep the existing size and stock unit.
+                        if new_name != old_name:
+                            item = physical.get(code)
+                            if isinstance(item, dict) and item.get("jednostka"):
+                                updated["jednostka"] = item["jednostka"]
+                            updates.append(updated)
+                        continue
+                    size = str(rec.get("rozmiar") or rec.get("wymiar") or rec.get("fi") or "").strip()
+                    updated.pop("fi", None)
+                    updated.pop("wymiar", None)
+                    updated.update(GMB._raw_dimension_fields(new_name, size, mode))
+                    unit = GMB._raw_mode_unit(mode)
+                    require_raw_unit_change_allowed(code, unit, rec, physical.get(code))
+                    updated["jednostka"] = unit
+                    if unit in {"szt", "oczek"}:
+                        updated["dlugosc_sztangi_mm"] = 0
+                        updated["dlugosc"] = 0
+                    updates.append(updated)
+
+                fresh.save_raw_kinds(records)
+                for updated in updates:
                     fresh.add_or_update_surowiec(updated)
-                continue
-            size = str(updated.get("rozmiar") or updated.get("wymiar") or updated.get("fi") or "").strip()
-            updated.pop("fi", None)
-            updated.pop("wymiar", None)
-            updated.update(GMB._raw_dimension_fields(new_name, size, mode))
-            if mode in {"szt", "oczka"}:
-                updated["jednostka"] = "szt" if mode == "szt" else "oczek"
-                updated["dlugosc_sztangi_mm"] = 0
-                updated["dlugosc"] = 0
-            else:
-                updated["jednostka"] = "mm"
-            fresh.add_or_update_surowiec(updated)
+        except ValueError as exc:
+            GMB._msg_error(self, "Rodzaje surowców", str(exc))
+            return
 
         self.model.raw_kinds = fresh.raw_kinds
         self.model.surowce = fresh.surowce
