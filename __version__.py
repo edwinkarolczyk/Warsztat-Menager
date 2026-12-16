@@ -1,3 +1,4 @@
+# 9.6: WM 1.13.6 - typ otworu przy operacji wiercenia.
 # 9.5: WM 1.13.5 - operacje półproduktu w czytelnej liście, bez dzielenia nazw.
 # 9.4: WM 1.13.4 - karta surowców w sztukach pokazuje jednostkę i nie żąda długości.
 # 9.3: WM 1.13.3 - kolor tylko w tekście, odświeżanie katalogu średnic.
@@ -79,7 +80,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.13.5"
+__version__ = "1.13.6"
 
 
 def get_version() -> str:

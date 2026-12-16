@@ -267,13 +267,14 @@ def test_work_order_prints_full_sized_operation_labels():
 
     order = _sample_order()
     operations = [
-        format_sized_operation("Wiercenie", "6,5", "4"),
+        format_sized_operation("Wiercenie", "6,5", "4", hole_type="Na wylot"),
+        format_sized_operation("Wiercenie", "8", hole_type="Nie na wylot"),
         format_sized_operation("Gwintowanie", "M8", "2"),
     ]
     order["plan_polprodukty"]["PP-01"]["czynnosci"] = operations
     html = _work_order_html(order)
     assert all(label in html for label in operations)
-    assert html.count("class='check-box'") == 2
+    assert html.count("class='check-box'") == 3
 
 
 def test_part_print_doubles_product_photo_without_border_or_empty_placeholder(monkeypatch, tmp_path):

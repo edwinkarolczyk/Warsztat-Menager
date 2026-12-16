@@ -188,6 +188,14 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
                 dialog, = [w for w in form.winfo_children() if isinstance(w, tk.Toplevel)]
                 variant_form = dialog.winfo_children()[0]
                 try:
+                    kind, hole_type = [w for w in variant_form.winfo_children()
+                                       if isinstance(w, ttk.Combobox)]
+                    assert hole_type.get() == "Nie określono"
+                    kind.set("Gwintowanie")
+                    assert not hole_type.winfo_manager()
+                    kind.set("Wiercenie")
+                    assert hole_type.winfo_manager() == "grid"
+                    hole_type.set("Nie na wylot")
                     fields = [w for w in variant_form.winfo_children() if isinstance(w, ttk.Entry)
                               and not isinstance(w, ttk.Combobox)]
                     fields[0].insert(0, "6,5")
@@ -207,7 +215,7 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
             assert submitted == [True]
             assert_yellow()
             assert not read_record().get("czynnosci")
-            sized = "Wiercenie (Ø6,5 mm, 4 otwory)"
+            sized = "Wiercenie (Ø6,5 mm, 4 otwory, nie na wylot)"
             assert operations_grid.selected() == [sized]
             operations_grid._layout(150)
             assert all(button.cget("text") == text for text, (_, button) in operations_grid._choices.items())
@@ -275,7 +283,7 @@ def test_catalog_photo_actions_from_planista(tmp_path, monkeypatch, semi):
             assert first["version"] == "2.0"
         else:
             assert first["surowiec"]["ilosc_na_szt"] == 20
-            assert first["czynnosci"] == ["Wiercenie (Ø6,5 mm, 4 otwory)"]
+            assert first["czynnosci"] == ["Wiercenie (Ø6,5 mm, 4 otwory, nie na wylot)"]
 
         select()
         assert photo.status.cget("text") == "Zdjęcie zapisane"

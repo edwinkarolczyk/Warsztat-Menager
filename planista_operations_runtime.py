@@ -16,9 +16,14 @@ from ui_utils import _msg_error
 
 DEFAULT_OPERATIONS = ["Cięcie", "Wiercenie", "Szlifowanie", "Gratowanie"]
 
+HOLE_TYPES = {
+    "Nie określono": "",
+    "Na wylot": "na wylot",
+    "Nie na wylot": "nie na wylot",
+}
 
 
-def format_sized_operation(kind: str, size: str, holes: str = "") -> str:
+def format_sized_operation(kind: str, size: str, holes: str = "", *, hole_type: str = "") -> str:
     """Format the operation label without changing existing order snapshots."""
     kind = kind.strip().casefold()
     size = size.strip().replace(",", ".")
@@ -52,6 +57,12 @@ def format_sized_operation(kind: str, size: str, holes: str = "") -> str:
         count = int(holes)
         unit = "otwór" if count == 1 else "otwory" if count % 10 in (2, 3, 4) and count % 100 not in (12, 13, 14) else "otworów"
         dimension += f", {count} {unit}"
+    if kind == "wiercenie" and hole_type:
+        if hole_type not in HOLE_TYPES:
+            raise ValueError("Wybierz typ otworu z listy.")
+        drilling = HOLE_TYPES[hole_type]
+        if drilling:
+            dimension += f", {drilling}"
     return f"{kind.capitalize()} ({dimension})"
 
 
@@ -76,6 +87,7 @@ def _add_sized_dialog(parent, on_accept, *, kind="Wiercenie", catalogue=False):
     size = tk.StringVar(window)
     holes = tk.StringVar(window)
     size_label = tk.StringVar(window)
+    hole_type = tk.StringVar(window, value="Nie określono")
     ttk.Label(form, text="Operacja").grid(row=0, column=0, sticky="w")
     ttk.Combobox(form, textvariable=operation, values=("Wiercenie", "Gwintowanie"), state="readonly").grid(row=0, column=1, sticky="ew", padx=(8, 0), pady=3)
     ttk.Label(form, textvariable=size_label).grid(row=1, column=0, sticky="w")
@@ -84,15 +96,28 @@ def _add_sized_dialog(parent, on_accept, *, kind="Wiercenie", catalogue=False):
     ttk.Label(form, text="Otwory na szt. (opcjonalnie)").grid(row=2, column=0, sticky="w")
     ttk.Entry(form, textvariable=holes).grid(row=2, column=1, sticky="ew", padx=(8, 0), pady=3)
 
+    type_label = ttk.Label(form, text="Typ otworu")
+    type_entry = ttk.Combobox(form, textvariable=hole_type, values=tuple(HOLE_TYPES), state="readonly")
+    type_label.grid(row=3, column=0, sticky="w")
+    type_entry.grid(row=3, column=1, sticky="ew", padx=(8, 0), pady=3)
+
     def update_label(*_args):
-        size_label.set("Rozmiar gwintu, np. M8" if operation.get() == "Gwintowanie" else "Średnica w mm, np. 6,5")
+        tapping = operation.get() == "Gwintowanie"
+        size_label.set("Rozmiar gwintu, np. M8" if tapping else "Średnica w mm, np. 6,5")
+        for control in (type_label, type_entry):
+            if tapping:
+                control.grid_remove()
+            else:
+                control.grid()
 
     operation.trace_add("write", update_label)
     update_label()
 
     def accept(_event=None):
         try:
-            label = format_sized_operation(operation.get(), size.get(), holes.get())
+            label = format_sized_operation(
+                operation.get(), size.get(), holes.get(), hole_type=hole_type.get(),
+            )
             on_accept(label)
         except (ValueError, OSError) as exc:
             messagebox.showerror("Operacja z wymiarem", str(exc), parent=window)
@@ -100,7 +125,7 @@ def _add_sized_dialog(parent, on_accept, *, kind="Wiercenie", catalogue=False):
         window.destroy()
 
     buttons = ttk.Frame(form)
-    buttons.grid(row=3, column=0, columnspan=2, sticky="e", pady=(10, 0))
+    buttons.grid(row=4, column=0, columnspan=2, sticky="e", pady=(10, 0))
     ttk.Button(buttons, text="Anuluj", command=window.destroy).pack(side="left", padx=4)
     ttk.Button(buttons, text="Dodaj do słownika" if catalogue else "Dodaj do półproduktu", command=accept).pack(side="left")
     window.bind("<Return>", accept)

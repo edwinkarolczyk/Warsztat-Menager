@@ -13,6 +13,25 @@ def test_sized_labels(op, value, holes, expected):
     assert format_sized_operation(op, value, holes) == expected
 
 
+@pytest.mark.parametrize(("choice", "suffix"), [
+    ("Nie określono", ""),
+    ("Na wylot", ", na wylot"),
+    ("Nie na wylot", ", nie na wylot"),
+])
+def test_drilling_type_is_appended_without_inventing_a_default(choice, suffix):
+    assert format_sized_operation("Wiercenie", "6,5", "2", hole_type=choice) == (
+        f"Wiercenie (Ø6,5 mm, 2 otwory{suffix})"
+    )
+    assert format_sized_operation("Gwintowanie", "M8", "2", hole_type=choice) == (
+        "Gwintowanie (M8, 2 otwory)"
+    )
+
+
+def test_arbitrary_type_cannot_be_saved_in_drilling_description():
+    with pytest.raises(ValueError, match="typ otworu"):
+        format_sized_operation("Wiercenie", "8", hole_type="?")
+
+
 @pytest.mark.parametrize(("op", "value", "holes"), [
     ("Wiercenie", "0", ""), ("Wiercenie", "M8", ""),
     ("Wiercenie", "3,3", "1.5"), ("Gwintowanie", "M8", "0"),
