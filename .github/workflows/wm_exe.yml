@@ -47,21 +47,23 @@ jobs:
           WM_REQUIRE_TK_TESTS: "1"
         shell: pwsh
         run: |
-          # Run separate Tk sessions: loading the main GUI can change process-wide
-          # theme/runtime configuration before simplified widget tests initialize Tcl.
-          foreach ($check in @(
-            "tests/test_planista_row_contrast.py",
-            "tests/test_planista_modern_ui.py",
-            "tests/test_planista_raw_search_tk.py",
-            "tests/test_planista_raw_diameter_catalog_tk.py"
-          )) {
-            python -m pytest -q $check
+          # The hosted Windows Tcl installation can fail on a second root
+          # after the full WM startup. Each case must start a fresh process.
+          python -m pytest -q tests/test_planista_modern_ui.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($scheme in @("default", "warm", "christmas")) {
+            python -m pytest -q tests/test_planista_row_contrast.py -k $scheme
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          # Keep each piece-mode Tk instance in a fresh Windows process.
-          foreach ($layout in @("True", "False")) {
-            python -m pytest -q tests/test_planista_raw_piece_catalog_tk.py -k $layout
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($check in @(
+            "tests/test_planista_raw_search_tk.py",
+            "tests/test_planista_raw_diameter_catalog_tk.py",
+            "tests/test_planista_raw_piece_catalog_tk.py"
+          )) {
+            foreach ($layout in @("True", "False")) {
+              python -m pytest -q $check -k $layout
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
           }
 
       - name: Verify Planista order version storage and reservations
