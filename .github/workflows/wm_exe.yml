@@ -45,7 +45,19 @@ jobs:
       - name: Verify Planista layouts, contrast, raw material search and diameter catalog in Windows Tk
         env:
           WM_REQUIRE_TK_TESTS: "1"
-        run: python -m pytest -q tests/test_planista_modern_ui.py tests/test_planista_row_contrast.py tests/test_planista_raw_search_tk.py tests/test_planista_raw_diameter_catalog_tk.py
+        shell: pwsh
+        run: |
+          # Run separate Tk sessions: loading the main GUI can change process-wide
+          # theme/runtime configuration before simplified widget tests initialize Tcl.
+          foreach ($check in @(
+            "tests/test_planista_row_contrast.py",
+            "tests/test_planista_modern_ui.py",
+            "tests/test_planista_raw_search_tk.py",
+            "tests/test_planista_raw_diameter_catalog_tk.py"
+          )) {
+            python -m pytest -q $check
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
       - name: Verify Planista order version storage and reservations
         run: python -m pytest -q tests/test_planista_order_version.py tests/test_planista_uncertain_print.py tests/test_planista_excel_auto_runtime.py tests/test_planista_excel_dual.py -k "not order_editor_applies and not login_opens_exact"
