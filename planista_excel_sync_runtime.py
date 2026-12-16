@@ -31,7 +31,6 @@ from planista_excel_orders import (
     set_excel_archive,
 )
 from ui_context_help import add_help_button
-from ui_theme import get_theme_color
 
 
 WRITABLE_ACTIONS = {ACTION_CREATE, ACTION_UPDATE}
@@ -237,21 +236,9 @@ def show_excel_sync_preview(owner, payload: dict, *, preselect_safe: bool = Fals
         tree.heading(col, text=labels[col])
         tree.column(col, width=widths[col], anchor="w", stretch=col in {"excel", "wm_product", "note"})
 
-    tree.tag_configure(
-        "writable",
-        background=get_theme_color("success", fallback="#29a36a"),
-        foreground=get_theme_color("fg", fallback="#ffffff"),
-    )
-    tree.tag_configure(
-        "protected",
-        background=get_theme_color("warning", fallback="#b7791f"),
-        foreground=get_theme_color("fg", fallback="#ffffff"),
-    )
-    tree.tag_configure(
-        "conflict",
-        background=get_theme_color("danger", fallback="#b93b3b"),
-        foreground=get_theme_color("fg", fallback="#ffffff"),
-    )
+    from planista_modern_ui import apply_row_colors
+    apply_row_colors(tree, {"writable": "success", "protected": "warning", "conflict": "error"},
+                     modern=bool(getattr(owner.root, "_wm_planista_modern", False)))
 
     yscroll = ttk.Scrollbar(body, orient="vertical", command=tree.yview)
     xscroll = ttk.Scrollbar(body, orient="horizontal", command=tree.xview)

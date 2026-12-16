@@ -201,7 +201,7 @@ def _install_order_editor() -> None:
             # Named styles are local to the Planista editor's widgets and do
             # not switch the application's ttk theme.
             surface, stripe = "#17191c", "#212427"
-            ink, muted, accent = "#f4f4f5", "#c2c6cd", "#da4654"
+            ink, muted, accent = "#f4f4f5", "#c2c6cd", "#ff9ca6"
             modern_style.configure("WM.PlanEdit.TFrame", background=surface)
             modern_style.configure("WM.PlanEdit.Band.TFrame", background=stripe)
             modern_style.configure("WM.PlanEdit.Title.TLabel", background=surface,

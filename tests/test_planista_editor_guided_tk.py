@@ -1,5 +1,8 @@
 """Real Tk smoke for the approved UI-only Planista order editor."""
+import os
 import sys
+import pytest
+import ui_theme
 import types
 import tkinter as tk
 from tkinter import ttk
@@ -15,7 +18,9 @@ def _widgets(widget):
         yield from _widgets(child)
 
 
-def test_order_editor_guides_semi_operations_without_changing_order(monkeypatch):
+@pytest.mark.parametrize("modern", [True, False])
+@pytest.mark.parametrize("scheme", ["default", "warm", "christmas"])
+def test_order_editor_guides_semi_operations_without_changing_order(monkeypatch, modern, scheme):
     order = {
         "id": "000014", "produkt": "2", "version": "1.0",
         "ilosc": 10, "wykonano": 0, "status": "w trakcie",
@@ -65,8 +70,18 @@ def test_order_editor_guides_semi_operations_without_changing_order(monkeypatch)
     monkeypatch.setitem(sys.modules, "gui_planista_panel", fake)
     editor._install_order_editor()
 
-    root = tk.Tk()
     try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        if os.environ.get("WM_REQUIRE_TK_TESTS"):
+            raise
+        pytest.skip(str(exc))
+    try:
+        monkeypatch.setattr(ui_theme, "_ACTIVE_THEME_NAME", ui_theme._ACTIVE_THEME_NAME)
+        monkeypatch.setattr(ui_theme, "_ACTIVE_PALETTE", ui_theme._ACTIVE_PALETTE)
+        monkeypatch.setattr(ui_theme, "_THEME_STYLES_CONFIGURED", None)
+        ui_theme.apply_theme(root, scheme=scheme)
+        root._wm_planista_modern = modern
         panel = Panel(root)
         panel.edit_order()
         root.update_idletasks()
@@ -92,6 +107,32 @@ def test_order_editor_guides_semi_operations_without_changing_order(monkeypatch)
         root.update()
         assert tree.selection() == ("POL-002",)
         assert save.instate(["disabled"])
+        assert repr(order) == before
+
+        toggle = next(w for w in widgets if isinstance(w, ttk.Button) and w.cget("text").startswith("Korekty półproduktu"))
+        toggle.invoke()
+        root.update()
+        target_label = next(w for w in widgets if isinstance(w, ttk.Label) and w.cget("text").startswith("Plan półproduktu"))
+        target = next(w for w in target_label.master.winfo_children() if isinstance(w, ttk.Entry))
+        target.setvar(target.cget("textvariable"), "12")
+        root.update()
+        style = ttk.Style(root)
+        assert not save.instate(["disabled"])
+        assert style.lookup(save.cget("style"), "background", ()) == "#ffeb00"
+        assert style.lookup(save.cget("style"), "foreground", ()) == "#111111"
+        assert style.lookup(save.cget("style"), "foreground", ("active",)) == "#111111"
+        notebook.select(notebook.tabs()[0])
+        root.update()
+        notebook.select(notebook.tabs()[1])
+        root.update()
+        assert target.get() == "12"
+        assert save.cget("style") == "WM.CatalogDirty.TButton"
+        monkeypatch.setattr(editor.messagebox, "askyesno", lambda *args, **kwargs: False)
+        assert not window._wm_confirm_order_draft()
+        target.setvar(target.cget("textvariable"), "11")
+        root.update()
+        assert save.instate(["disabled"])
+        assert save.cget("style") != "WM.CatalogDirty.TButton"
         assert repr(order) == before
     finally:
         root.destroy()

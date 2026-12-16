@@ -480,6 +480,9 @@ def show_excel_sources_window(owner, *, conflict_key: str = "", show_work: bool 
     render()
     if conflict_key or show_work:
         focus_conflict(conflict_key)
-    if getattr(owner.root, "_wm_planista_modern", False):
-        from planista_modern_ui import apply_styles
+    from planista_modern_ui import apply_row_colors, apply_styles
+    modern = bool(getattr(owner.root, "_wm_planista_modern", False))
+    if modern:
         apply_styles(window, True)
+    apply_row_colors(tree, {}, modern=modern)
+    apply_row_colors(conflict_tree, {}, modern=modern)

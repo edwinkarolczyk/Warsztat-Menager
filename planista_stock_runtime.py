@@ -9,11 +9,13 @@
 
 from __future__ import annotations
 
-import json
 import copy
-from pathlib import Path
+import json
+import re
 import tkinter as tk
+from pathlib import Path
 from tkinter import ttk
+from unicodedata import combining, normalize
 
 from config_manager import ConfigManager
 
@@ -26,6 +28,15 @@ _DYNAMIC_RAW_FIELDS = {
     "dostępne",
     "lokalizacja",
 }
+
+
+def _raw_search_text(value):
+    """Match the printed names/dimensions, also when typed without Polish letters."""
+    text = normalize("NFKD", str(value or "").casefold().replace("ł", "l"))
+    text = "".join(char for char in text if not combining(char))
+    text = re.sub(r"(?<=\d)\s*[x×]\s*(?=\d)", "x", text)
+    text = re.sub(r"(?<!\w)(?:fi\s*|[ø⌀]\s*)(?=\d)", "ø", text)
+    return re.sub(r"(?<=\d)[.,](?=\d)", ".", text)
 
 
 def _num(value, default=0.0) -> float:
@@ -545,6 +556,17 @@ def _install_planista_raw_ui() -> None:
         ttk.Button(bar, text="Usuń", command=self._delete_surowiec).pack(side="right", padx=4)
         GMB.add_help_button(bar, GMB.HELP["delete"]).pack(side="right", padx=(0, 4))
 
+        search_bar = ttk.Frame(parent)
+        search_bar.pack(fill="x", padx=6, pady=(0, 3))
+        self.raw_search = tk.StringVar(master=parent)
+        self.raw_search_count = tk.StringVar(master=parent)
+        self._raw_search_rows = []
+        ttk.Label(search_bar, text="Szukaj po nazwie lub rozmiarze:").pack(side="left")
+        search_box = ttk.Entry(search_bar, textvariable=self.raw_search)
+        search_box.pack(side="left", fill="x", expand=True, padx=6)
+        ttk.Button(search_bar, text="Wyczyść", command=lambda: self.raw_search.set("")).pack(side="left")
+        ttk.Label(search_bar, textvariable=self.raw_search_count).pack(side="left", padx=(8, 0))
+
         cols = (
             "nazwa", "rodzaj", "rozmiar", "dl_sztangi", "sztangi",
             "stan", "rezerwacje", "dostepne", "lokalizacja", "id",
@@ -574,6 +596,10 @@ def _install_planista_raw_ui() -> None:
         self.tree_sr.bind("<<TreeviewSelect>>", lambda event: self._select_catalog_card(
             self.tree_sr, self.raw_draft, -1, self._on_sr_select, event,
         ))
+
+        trace = self.raw_search.trace_add("write", lambda *_: self._filter_raw_rows())
+        search_box.bind("<Destroy>", lambda _event: self.raw_search.trace_remove("write", trace), add="+")
+        search_box.bind("<Escape>", lambda _event: self.raw_search.set(""))
 
         form = ttk.LabelFrame(parent, text="Karta surowca", padding=8)
         form.pack(fill="x", padx=6, pady=(2, 6))
@@ -798,7 +824,11 @@ def _install_planista_raw_ui() -> None:
     def load_surowce(self):
         sync_raw_material_cards()
         states = physical_raw_states()
-        self.tree_sr.delete(*self.tree_sr.get_children())
+        tree = self.tree_sr
+        old_rows = [row for row, _fields in self._raw_search_rows if tree.exists(row)]
+        if old_rows:
+            tree.delete(*old_rows)
+        self._raw_search_rows.clear()
         for code, rec in sorted(
             self.model.surowce.items(),
             key=lambda pair: str(pair[1].get("nazwa", "")).casefold(),
@@ -811,13 +841,14 @@ def _install_planista_raw_ui() -> None:
                 if unit == "mm"
                 else f"{_fmt_num(state['stock'])} {display_unit}".strip()
             )
-            self.tree_sr.insert(
+            size = rec.get("rozmiar") or rec.get("wymiar") or rec.get("fi") or ""
+            row = tree.insert(
                 "",
                 "end",
                 values=(
                     GMB._diameter_display(rec.get("nazwa", "")),
                     rec.get("rodzaj", ""),
-                    rec.get("rozmiar", ""),
+                    GMB._diameter_display(size),
                     _fmt_num(state["length"]),
                     _fmt_num(state["bars"]),
                     stock_txt,
@@ -827,6 +858,24 @@ def _install_planista_raw_ui() -> None:
                     code,
                 ),
             )
+            fields = (
+                rec.get("nazwa"), size, rec.get("wymiar"), rec.get("fi"),
+                f"ø{rec['fi']}" if rec.get("fi") and str(rec["fi"]).strip()[:1].isdigit() else "",
+            )
+            self._raw_search_rows.append((row, tuple(map(_raw_search_text, fields))))
+        self._filter_raw_rows()
+
+    def filter_raw_rows(self):
+        tree = self.tree_sr
+        terms = _raw_search_text(self.raw_search.get()).split()
+        matching = [row for row, fields in self._raw_search_rows
+                    if all(any(term in field for field in fields) for term in terms)]
+        hidden_selection = set(tree.selection()).difference(matching)
+        if hidden_selection:
+            tree.selection_remove(*hidden_selection)
+        tree.set_children("", *matching)
+        total = len(self._raw_search_rows)
+        self.raw_search_count.set(f"{len(matching)} / {total}" if matching or not terms else "Brak wyników")
 
     UI._build_surowce = build_surowce
     UI._refresh_raw_stock_fields = refresh_raw_stock_fields
@@ -834,6 +883,7 @@ def _install_planista_raw_ui() -> None:
     UI._on_sr_select = on_sr_select
     UI._save_surowiec = save_surowiec
     UI._load_surowce = load_surowce
+    UI._filter_raw_rows = filter_raw_rows
     UI._wm_physical_stock_ui = True
 
 

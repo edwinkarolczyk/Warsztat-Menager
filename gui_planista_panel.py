@@ -386,6 +386,7 @@ class PlanistaPanel(ttk.Frame):
         self._layout_choice.set("modern" if enabled else "classic")
         self._layout_menu.configure(text="Układ: Nowy" if enabled else "Układ: Klasyczny")
         modern_ui.apply_styles(self, enabled)
+        modern_ui.apply_row_colors(self.tree, modern_ui.ORDER_ROW_COLORS, modern=enabled)
         self.nb.configure(style=modern_ui.HIDDEN_NOTEBOOK if enabled else "")
         if enabled:
             self._modern_navigation.pack(fill="x", before=self.nb, pady=(0, 9))
@@ -584,12 +585,6 @@ class PlanistaPanel(ttk.Frame):
                 anchor="w",
                 stretch=col != "id",
             )
-        self.tree.tag_configure("done", background="#E4F3E8", foreground="#245B36")
-        self.tree.tag_configure("ready", background="#EAF5E8", foreground="#356B35")
-        self.tree.tag_configure("overdue", background="#FCE7E7", foreground="#8B2525")
-        self.tree.tag_configure("approval", background="#FFF2CC", foreground="#765500")
-        self.tree.tag_configure("active", background="#E8F1FC", foreground="#FFFFFF")
-        self.tree.tag_configure("archived", background="#EEEEEE", foreground="#666666")
         self.tree.grid(row=0, column=0, sticky="nsew")
         y_scroll = ttk.Scrollbar(table_host, orient="vertical", command=self.tree.yview)
         x_scroll = ttk.Scrollbar(table_host, orient="horizontal", command=self.tree.xview)

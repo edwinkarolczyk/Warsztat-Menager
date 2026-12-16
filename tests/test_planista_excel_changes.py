@@ -180,7 +180,7 @@ def test_runtime_exposes_manual_check_button_and_keeps_analysis_read_only():
     assert 'text="1. Sprawdź teraz"' in ui
     assert "analyze_and_store_plan_changes" in source
     assert "nie zmienia zleceń" in source
-    assert 'tree.tag_configure(\n        "wm_found"' in source
+    assert 'apply_row_colors(tree, {"wm_found": "success", "missing_bom": "warning"}' in source
     assert '("wm_found",) if found_in_wm else ()' in source
     assert '"missing_bom"' in source
 

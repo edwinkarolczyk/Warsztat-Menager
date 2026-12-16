@@ -63,7 +63,6 @@ from planista_excel_orders import (
 )
 from planista_excel_sync_runtime import show_excel_sync_preview
 from ui_context_help import add_help_button
-from ui_theme import get_theme_color
 from config_manager import ConfigManager
 
 
@@ -350,13 +349,9 @@ def _show_excel_import_preview(owner, payload: dict) -> None:
         tree.heading(col, text=labels[col])
         tree.column(col, width=widths[col], anchor="w", stretch=col in {"product", "note"})
 
-    tree.tag_configure(
-        "wm_found",
-        background=get_theme_color("success", fallback="#29a36a"),
-        foreground=get_theme_color("fg", fallback="#ffffff"),
-    )
-
-    tree.tag_configure("missing_bom", foreground="#e59b32")
+    from planista_modern_ui import apply_row_colors
+    apply_row_colors(tree, {"wm_found": "success", "missing_bom": "warning"},
+                     modern=bool(getattr(owner.root, "_wm_planista_modern", False)))
 
     yscroll = ttk.Scrollbar(body, orient="vertical", command=tree.yview)
     xscroll = ttk.Scrollbar(body, orient="horizontal", command=tree.xview)
