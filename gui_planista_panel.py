@@ -302,13 +302,13 @@ class PlanistaPanel(ttk.Frame):
         ttk.Label(top, text="PLANISTA", style="WM.H1.TLabel").pack(side="left")
         ttk.Label(
             top,
-            text="Zlecenia oraz kartoteki produktów, półproduktów i surowców.",
+            text="Zlecenia, kalendarz zmian i kartoteki produkcji.",
         ).pack(side="left", padx=18)
         self._clock_var = tk.StringVar()
         ttk.Label(top, textvariable=self._clock_var, font=("Arial", 10, "bold")).pack(
             side="right", padx=(12, 18)
         )
-        ttk.Button(top, text="Odśwież", command=self.refresh).pack(side="right")
+        ttk.Button(top, text="Odśwież", command=self._refresh_visible_tab).pack(side="right")
         self._layout_menu = ttk.Menubutton(top, text="Układ")
         menu = tk.Menu(self._layout_menu, tearoff=False)
         self._layout_choice = tk.StringVar(master=self)
@@ -324,6 +324,10 @@ class PlanistaPanel(ttk.Frame):
         self.orders_tab = ttk.Frame(self.nb)
         self.nb.add(self.orders_tab, text="Zlecenia")
 
+        self.calendar_tab = ttk.Frame(self.nb)
+        self.nb.add(self.calendar_tab, text="Kalendarz")
+        self._shift_calendar = None
+
         for label in ("Produkty", "Półprodukty", "Surowce", "Rodzaje surowców"):
             host = ttk.Frame(self.nb)
             self.nb.add(host, text=label)
@@ -338,6 +342,9 @@ class PlanistaPanel(ttk.Frame):
         group.pack(fill="x")
         self._orders_nav = ttk.Button(group, text="Zlecenia", command=lambda: self.nb.select(self.orders_tab))
         self._orders_nav.pack(side="left", padx=(0, 6))
+        self._calendar_nav = ttk.Button(group, text="Kalendarz", command=lambda: self.nb.select(self.calendar_tab))
+        self._calendar_nav.pack(side="left", padx=(0, 6))
+
         self._modern_excel_button = ttk.Button(group, text="Plan Excel", command=self._open_modern_excel)
         self._modern_excel_button.pack(side="left", padx=(0, 6))
         self._catalog_nav = ttk.Button(group, text="Kartoteki", command=self._open_modern_catalog)
@@ -375,7 +382,8 @@ class PlanistaPanel(ttk.Frame):
             self._catalog_subnav.pack_forget()
         normal = modern_ui.PREFIX + "TButton"
         active = modern_ui.PREFIX + "Active.TButton"
-        self._orders_nav.configure(style=normal if catalog else active)
+        self._orders_nav.configure(style=active if selected == "Zlecenia" else normal)
+        self._calendar_nav.configure(style=active if selected == "Kalendarz" else normal)
         self._catalog_nav.configure(style=active if catalog else normal)
         for label, button in self._catalog_buttons.items():
             button.configure(style=active if label == selected else normal)
@@ -396,7 +404,7 @@ class PlanistaPanel(ttk.Frame):
             self._modern_navigation.pack_forget()
             self._orders_action_row.pack_configure(after=self._orders_table_host)
             self._columns_button.pack_forget()
-            for button in (self._orders_nav, self._catalog_nav, *self._catalog_buttons.values()):
+            for button in (self._orders_nav, self._calendar_nav, self._catalog_nav, *self._catalog_buttons.values()):
                 button.configure(style="")
         manager = getattr(self, "_excel_auto_accept_button", None)
         if manager is not None and manager.winfo_exists():
@@ -410,6 +418,8 @@ class PlanistaPanel(ttk.Frame):
         for host in self._catalog_hosts.values():
             self._apply_catalog_presentation(host)
         self._sync_modern_navigation()
+        if self._shift_calendar is not None:
+            self._shift_calendar._present()
         if remember:
             try:
                 modern_ui.save_modern_preference(enabled)
@@ -445,6 +455,9 @@ class PlanistaPanel(ttk.Frame):
         minute = (now.date(), now.hour, now.minute)
         if getattr(self, "_last_print_status_minute", None) != minute:
             self._last_print_status_minute = minute
+            if self._shift_calendar is not None and self.nb.select() == str(self.calendar_tab):
+                self._shift_calendar.tick(now)
+
             if (getattr(self, "_pending_print_ids", None)
                     and self.nb.select() == str(self.orders_tab)):
                 self.refresh()
@@ -757,6 +770,12 @@ class PlanistaPanel(ttk.Frame):
             lines.append(f"+ {len(parts) - 6} partii w edycji")
         self._preview_parts.set("\n".join(lines) if lines else "Bez podziału na partie")
 
+    def _refresh_visible_tab(self):
+        if self._shift_calendar is not None and self.nb.select() == str(self.calendar_tab):
+            self._shift_calendar.refresh()
+        else:
+            self.refresh()
+
     def _on_tab_changed(self, _event=None):
         try:
             label = self.nb.tab(self.nb.select(), "text")
@@ -765,6 +784,14 @@ class PlanistaPanel(ttk.Frame):
         self._sync_modern_navigation()
         if label == "Zlecenia":
             self.refresh()
+            return
+        if label == "Kalendarz":
+            if self._shift_calendar is None:
+                from planista_shift_calendar import ShiftCalendar
+                self._shift_calendar = ShiftCalendar(self.calendar_tab)
+                self._shift_calendar.pack(fill="both", expand=True)
+                modern_ui.apply_styles(self._shift_calendar, self._modern_layout)
+            self._shift_calendar.refresh()
             return
         if label in self._CATALOG_TABS:
             self._load_catalog(label)

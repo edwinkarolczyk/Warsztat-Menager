@@ -1,3 +1,4 @@
+# 10.0: WM 1.15.0 - osobna zakładka Kalendarz zmian w Planiscie.
 # 9.9: WM 1.14.0 - historia realizacji i podpowiedzi startu oparte na zleceniach.
 # 9.8: WM 1.13.8 - ochrona jednostki surowca przy stanie lub rezerwacjach.
 # 9.7: WM 1.13.7 - skład produktu i operacje półproduktu wypełniają prawy panel.
@@ -83,7 +84,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.14.0"
+__version__ = "1.15.0"
 
 
 def get_version() -> str:
