@@ -302,7 +302,7 @@ class PlanistaPanel(ttk.Frame):
         ttk.Label(top, text="PLANISTA", style="WM.H1.TLabel").pack(side="left")
         ttk.Label(
             top,
-            text="Zlecenia, kalendarz zmian i kartoteki produkcji.",
+            text="Zlecenia, kalendarz terminów i kartoteki produkcji.",
         ).pack(side="left", padx=18)
         self._clock_var = tk.StringVar()
         ttk.Label(top, textvariable=self._clock_var, font=("Arial", 10, "bold")).pack(
@@ -326,7 +326,7 @@ class PlanistaPanel(ttk.Frame):
 
         self.calendar_tab = ttk.Frame(self.nb)
         self.nb.add(self.calendar_tab, text="Kalendarz")
-        self._shift_calendar = None
+        self._order_calendar = None
 
         for label in ("Produkty", "Półprodukty", "Surowce", "Rodzaje surowców"):
             host = ttk.Frame(self.nb)
@@ -418,8 +418,8 @@ class PlanistaPanel(ttk.Frame):
         for host in self._catalog_hosts.values():
             self._apply_catalog_presentation(host)
         self._sync_modern_navigation()
-        if self._shift_calendar is not None:
-            self._shift_calendar._present()
+        if self._order_calendar is not None:
+            self._order_calendar.set_presentation(self._modern_layout)
         if remember:
             try:
                 modern_ui.save_modern_preference(enabled)
@@ -455,8 +455,8 @@ class PlanistaPanel(ttk.Frame):
         minute = (now.date(), now.hour, now.minute)
         if getattr(self, "_last_print_status_minute", None) != minute:
             self._last_print_status_minute = minute
-            if self._shift_calendar is not None and self.nb.select() == str(self.calendar_tab):
-                self._shift_calendar.tick(now)
+            if self._order_calendar is not None and self.nb.select() == str(self.calendar_tab):
+                self._order_calendar.tick(now)
 
             if (getattr(self, "_pending_print_ids", None)
                     and self.nb.select() == str(self.orders_tab)):
@@ -770,9 +770,27 @@ class PlanistaPanel(ttk.Frame):
             lines.append(f"+ {len(parts) - 6} partii w edycji")
         self._preview_parts.set("\n".join(lines) if lines else "Bez podziału na partie")
 
+    def _open_calendar_order(self, order_id):
+        # Nie dotykaj filtrów ani zaznaczenia na liście; edytor wraca do Kalendarza.
+        order = next((row for row in ZL.list_zlecenia()
+                      if isinstance(row, dict) and str(row.get("id") or "") == order_id), None)
+        if order is None or order.get("archiwum"):
+            messagebox.showinfo("Kalendarz zleceń", "Zlecenie nie jest już dostępne.", parent=self)
+            self._order_calendar.refresh()
+            return
+        edit = getattr(self, "edit_order", None)
+        if edit is None:
+            return
+        dialog = edit(order=order)
+        if dialog is not None:
+            def refresh_on_close(event):
+                if event.widget is dialog and self.winfo_exists():
+                    self.after_idle(self._refresh_visible_tab)
+            dialog.bind("<Destroy>", refresh_on_close, add="+")
+
     def _refresh_visible_tab(self):
-        if self._shift_calendar is not None and self.nb.select() == str(self.calendar_tab):
-            self._shift_calendar.refresh()
+        if self._order_calendar is not None and self.nb.select() == str(self.calendar_tab):
+            self._order_calendar.refresh()
         else:
             self.refresh()
 
@@ -786,12 +804,12 @@ class PlanistaPanel(ttk.Frame):
             self.refresh()
             return
         if label == "Kalendarz":
-            if self._shift_calendar is None:
-                from planista_shift_calendar import ShiftCalendar
-                self._shift_calendar = ShiftCalendar(self.calendar_tab)
-                self._shift_calendar.pack(fill="both", expand=True)
-                modern_ui.apply_styles(self._shift_calendar, self._modern_layout)
-            self._shift_calendar.refresh()
+            if self._order_calendar is None:
+                from planista_order_calendar import OrderCalendar
+                self._order_calendar = OrderCalendar(self.calendar_tab, open_order=self._open_calendar_order)
+                self._order_calendar.pack(fill="both", expand=True)
+                self._order_calendar.set_presentation(self._modern_layout)
+            self._order_calendar.refresh()
             return
         if label in self._CATALOG_TABS:
             self._load_catalog(label)

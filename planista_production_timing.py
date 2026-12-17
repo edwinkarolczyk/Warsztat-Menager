@@ -31,16 +31,22 @@ def timestamp(value):
 
 
 def deadline(value):
+    raw = str(value or "").strip()
     try:
-        day = date.fromisoformat(str(value))
-        return day if day.year >= 1970 else None
+        try:
+            day = date.fromisoformat(raw)
+        except ValueError:
+            day = datetime.fromisoformat(raw).date()
     except (ValueError, TypeError):
         for fmt in ("%d-%m-%y", "%d-%m-%Y"):
             try:
-                return datetime.strptime(str(value), fmt).date()
+                day = datetime.strptime(raw, fmt).date()
+                break
             except ValueError:
-                pass
-    return None
+                continue
+        else:
+            return None
+    return day if day.year >= 1970 else None
 
 
 def _events(order):
@@ -205,22 +211,35 @@ def _subtract_weekdays(day, count):
     return day
 
 
-def recommendation(rows, quantity, due, *, today=None):
-    qty = number(quantity)
-    day = deadline(due)
-    if not qty or not day:
-        return "Uzupełnij ilość i termin."
+def _similar_durations(rows, quantity):
     confirmed = [(size, days) for size, days, trustworthy, _ in rows if trustworthy]
-    exact = [days for size, days in confirmed if size == qty]
-    nearby = [days for size, days in confirmed if abs(size - qty) <= qty / 4]
-    used = exact if len(exact) >= MIN_SAMPLES else nearby
+    exact = [days for size, days in confirmed if size == quantity]
+    if len(exact) >= MIN_SAMPLES:
+        return exact
+    return [days for size, days in confirmed if abs(size - quantity) <= quantity / 4]
+
+
+def suggested_start(rows, quantity, due):
+    """Data sugerowanego startu i jej podstawa; identyczna w edytorze i kalendarzu."""
+    qty, day = number(quantity), deadline(due)
+    if not qty or not day:
+        return None, None, 0
+    used = _similar_durations(rows, qty)
     if len(used) < MIN_SAMPLES:
-        return f"Za mało historii z zapisanym startem: {len(used)}/{MIN_SAMPLES} podobnych zleceń."
+        return None, None, len(used)
     typical = ceil(median(used))
-    latest = _subtract_weekdays(day, typical + BUFFER_DAYS)
+    return _subtract_weekdays(day, typical + BUFFER_DAYS), typical, len(used)
+
+
+def recommendation(rows, quantity, due, *, today=None):
+    if not number(quantity) or not deadline(due):
+        return "Uzupełnij ilość i termin."
+    latest, typical, count = suggested_start(rows, quantity, due)
+    if latest is None:
+        return f"Za mało historii z zapisanym startem: {count}/{MIN_SAMPLES} podobnych zleceń."
     warning = " · sugerowana data już minęła" if latest < (today or date.today()) else ""
     return (f"Zacznij najpóźniej {latest:%d.%m.%Y} · {typical} dni + {BUFFER_DAYS} dni zapasu"
-            f" · {len(used)} zleceń{warning}\nDni liczone pon.–pt., bez kalendarza świąt.")
+            f" · {count} zleceń{warning}\nDni liczone pon.–pt., bez kalendarza świąt.")
 
 
 def milestones(order, print_events):

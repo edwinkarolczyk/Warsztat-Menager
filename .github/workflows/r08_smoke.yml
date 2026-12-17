@@ -51,4 +51,4 @@ jobs:
       - name: Verify production dates, WMM start and product stats without building an installer
         env:
           WM_REQUIRE_TK_TESTS: "1"
-        run: xvfb-run -a python -m pytest -q tests/test_planista_production_timing.py tests/test_planista_timing_tk.py tests/test_planista_shift_calendar.py
+        run: xvfb-run -a python -m pytest -q tests/test_planista_production_timing.py tests/test_planista_timing_tk.py tests/test_planista_order_calendar.py
