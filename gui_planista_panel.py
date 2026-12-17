@@ -687,6 +687,7 @@ class PlanistaPanel(ttk.Frame):
         more.add_command(label="Ustaw / zmień termin", command=self.edit_term)
         more.add_command(label="Ilość / rzaz / półprodukty…", command=self.edit_production)
         more.add_command(label="Zapotrzebowanie i rezerwacje", command=self.show_requirements)
+        more.add_command(label="Historia realizacji…", command=self.show_production_history)
         more.add_separator()
         more.add_command(label="Zgłoś wykonanie…", command=self.report_done)
         more.add_command(label="Rozlicz materiał", command=self.settle_material)
@@ -1634,6 +1635,11 @@ class PlanistaPanel(ttk.Frame):
             self.tree.selection_set(oid)
             self.show_print_history()
         return True
+
+    def show_production_history(self):
+        from planista_production_timing_ui import show_order_history
+
+        show_order_history(self)
 
     def show_print_history(self):
         selected = self.tree.selection()

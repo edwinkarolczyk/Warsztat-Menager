@@ -899,6 +899,9 @@ def report_wykonano(zlec_id, wykonano, kto="system"):
     j["wykonano"] = new
     if float(j.get("ilosc", 0) or 0) > 0 and new >= float(j.get("ilosc", 0) or 0):
         j["status"] = "zakończone"
+        if old < float(j.get("ilosc") or 0):
+            from planista_production_timing import record_finish
+            record_finish(j)
     elif new > 0 and j.get("status") == "nowe":
         j["status"] = "w trakcie"
     j.setdefault("historia", []).append({"kiedy": datetime.now().isoformat(timespec="seconds"), "kto": kto, "co": f"wykonano -> {new:g}"})

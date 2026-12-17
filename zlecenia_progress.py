@@ -583,6 +583,9 @@ def report_wykonano(zlec_id, wykonano, kto="system"):
     order["wykonano"] = new
     if qty > 0 and new >= qty:
         order["status"] = "zakończone"
+        if old < float(order.get("ilosc") or 0):
+            from planista_production_timing import record_finish
+            record_finish(order)
     elif new > 0 and order.get("status") == "nowe":
         order["status"] = "w trakcie"
 

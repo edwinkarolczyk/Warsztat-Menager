@@ -115,6 +115,30 @@ def install_planista_versions_runtime() -> None:
     old_new = UI._new_produkt
     old_select = UI._on_pr_select
 
+    def _selected_stats(self, symbol, version):
+        from planista_production_timing_ui import load_samples
+        from planista_production_timing import product_statistics
+        if not hasattr(self, "pr_timing_text"):
+            return
+        self._timing_selection = (symbol, version) if symbol and version else None
+        self.pr_timing_button.configure(state="normal" if self._timing_selection else "disabled")
+        if not self._timing_selection:
+            self.pr_timing_text.set("")
+            return
+        groups = product_statistics(load_samples(symbol, version))
+        group = max(groups, key=lambda row: (row[1], row[2]), default=None)
+        if group is None:
+            self.pr_timing_text.set("Brak historii dla tej wersji")
+        else:
+            qty, reliable, count, days, _wait = group
+            qualifier = "" if reliable else "szac. "
+            self.pr_timing_text.set(f"{qty:g} szt. · {qualifier}{days:g} dni · próba: {count}")
+
+    def open_timing_stats(self):
+        from planista_production_timing_ui import product_statistics_dialog
+        if self._timing_selection:
+            product_statistics_dialog(self, *self._timing_selection)
+
     def new_product(self):
         old_new(self)
         if hasattr(self, "pr_vars"):
@@ -123,6 +147,7 @@ def install_planista_versions_runtime() -> None:
             if "revision" in self.pr_vars:
                 self.pr_vars["revision"].set("1")
             self.pr_draft.mark_clean()
+        _selected_stats(self, "", "")
 
     def select_product(self, event=None):
         old_select(self, event)
@@ -134,6 +159,7 @@ def install_planista_versions_runtime() -> None:
         self.pr_vars["version"].set(str(rec.get("version") or "1.0"))
         self.pr_vars["revision"].set(str(rec.get("revision", rec.get("rewizja", 1)) or 1))
         self.pr_draft.mark_clean(symbol)
+        _selected_stats(self, symbol, str(rec.get("version") or ""))
 
     def save_product(self):
         symbol = self.pr_vars["symbol"].get().strip()
@@ -216,6 +242,13 @@ def install_planista_versions_runtime() -> None:
             row=0, column=4, sticky="w", padx=4, pady=1,
         )
         self._help(versions, 0, "Rewizja opisuje kolejną korektę składu w obrębie wersji. Gdy wersja została już użyta w zleceniu, zmiana jej BOM wymaga użycia „Nowa wersja”, aby nie zmienić historycznego zlecenia.", column=5)
+        timing_bar = ttk.Frame(versions)
+        timing_bar.grid(row=1, column=0, columnspan=6, sticky="w", pady=(2, 0))
+        self.pr_timing_text = tk.StringVar(master=self)
+        self.pr_timing_button = ttk.Button(timing_bar, text="Statystyki realizacji…",
+                                          command=lambda: open_timing_stats(self), state="disabled")
+        self.pr_timing_button.pack(side="left", padx=4)
+        ttk.Label(timing_bar, textvariable=self.pr_timing_text, wraplength=240).pack(side="left", padx=4)
         bar = next((child for child in parent.winfo_children() if isinstance(child, ttk.Frame)), None)
         if bar is not None:
             ttk.Button(bar, text="Nowa wersja", command=prepare_new_version.__get__(self, UI)).pack(side="left", padx=(6, 0))

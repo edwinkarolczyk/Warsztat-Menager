@@ -73,6 +73,9 @@ def _product_card_media(order, data_dir):
     return result
 
 
+_START_PATH = re.compile(r"/api/v1/planista/orders/([^/]+)/start")
+
+
 _OP_PATH = re.compile(
     r"/api/v1/planista/orders/([^/]+)(?:/parts/([1-9][0-9]{0,2}))?"
     r"/semiproducts/([^/]+)/operations/([^/]+)"
@@ -90,7 +93,12 @@ def _mobile_order(impl: Any, order: dict[str, Any]) -> dict[str, Any]:
     import planista_semi_progress_runtime as PS
     from planista_order_parts import order_parts_for_mobile
 
+    from planista_production_timing import can_start
+
     result = dict(order)
+    result["production_start_supported"] = True
+    result["production_started_at"] = str(order.get("production_started_at") or "")
+    result["production_can_start"] = can_start(order)
     parts = result["wmm_partie"] = order_parts_for_mobile(order)
     result["wmm_odhaczanie_partii"] = True
     targets = PS._full_semi_targets(order)
@@ -277,13 +285,14 @@ def install(impl: Any) -> None:
     def planista_post(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
         match = _OP_PATH.fullmatch(path)
-        if not match:
+        start = _START_PATH.fullmatch(path)
+        if not match and not start:
             return original_post(self)
 
         payload = self._read_json()
         if not self._require_pairing_key():
             return None
-        if payload.get("completed") is not True:
+        if not start and payload.get("completed") is not True:
             self._send(
                 400,
                 {
@@ -293,10 +302,13 @@ def install(impl: Any) -> None:
             )
             return None
 
-        order_id = unquote(match.group(1))
-        number = int(match.group(2)) if match.group(2) is not None else None
-        semi_code = unquote(match.group(3))
-        operation = unquote(match.group(4))
+        order_id = unquote((start or match).group(1))
+        if start and not re.fullmatch(r"[0-9]+", order_id):
+            self._send(400, {"ok": False, "error": "Nieprawidłowy numer zlecenia."})
+            return None
+        number = int(match.group(2)) if match and match.group(2) is not None else None
+        semi_code = unquote(match.group(3)) if match else ""
+        operation = unquote(match.group(4)) if match else ""
         author = self._author()
         request_id = self._request_id()
         fingerprint = hashlib.sha256(
@@ -319,6 +331,11 @@ def install(impl: Any) -> None:
                         current,
                         str(payload.get("base_revision") or ""),
                     )
+                    if start:
+                        from planista_production_timing import mark_start_unlocked
+                        updated = mark_start_unlocked(current, order_path, who=author)
+                        import zlecenia_logika as ZL
+                        return {**_mobile_order(impl, updated), **_product_card_media(updated, ZL._data_dir())}
                     marker = f"{path}|{request_id}" if request_id else ""
                     if number is not None:
                         updated = _complete_batch(current, order_path, number, semi_code, operation, author, marker)

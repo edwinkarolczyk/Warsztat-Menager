@@ -30,6 +30,8 @@ def _install_order_editor() -> None:
     from planista_order_parts import parse_parts, saved_parts, split_evenly
     from ui_context_help import SearchableCombobox, add_help_button
     from planista_catalog_draft import CatalogDraft
+    from planista_production_timing import recommendation, samples, timestamp
+    from planista_production_timing_ui import show_order_history
 
     Panel = GPP.PlanistaPanel
     old_build = Panel._build_orders
@@ -134,6 +136,34 @@ def _install_order_editor() -> None:
 
         part_values, _part_count = parts_fields(frm, 8, qty)
 
+        suggestion = tk.StringVar(master=dlg)
+        ttk.Label(frm, textvariable=suggestion, justify="left", wraplength=470).grid(
+            row=9, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        timing_rows = None
+        timing_cache = {}
+
+        def update_start_hint(*_args):
+            nonlocal timing_rows
+            rec = by_display.get(product.get().strip())
+            if not rec:
+                suggestion.set("")
+                return
+            code = str(rec.get("kod") or "")
+            if code not in timing_cache:
+                if timing_rows is None:
+                    timing_rows = ZL.list_zlecenia()
+                try:
+                    import bom
+                    version = bom.get_produkt(code).get("version")
+                except (OSError, KeyError, TypeError, ValueError):
+                    version = None
+                timing_cache[code] = samples(timing_rows, code, version)
+            suggestion.set(recommendation(timing_cache[code], qty.get(), term.get()))
+
+        for field in (product, qty, term):
+            field.trace_add("write", update_start_hint)
+
+
         def save():
             rec = by_display.get(product.get().strip())
             if not rec:
@@ -166,7 +196,7 @@ def _install_order_editor() -> None:
             self.refresh()
 
         buttons = ttk.Frame(frm)
-        buttons.grid(row=9, column=0, columnspan=3, sticky="e", pady=(10, 0))
+        buttons.grid(row=10, column=0, columnspan=3, sticky="e", pady=(10, 0))
         def close_new_order():
             if draft.confirm_discard():
                 dlg.destroy()
@@ -448,6 +478,31 @@ def _install_order_editor() -> None:
 
         ttk.Label(basic_tab, text="Status").grid(row=8, column=0, sticky="w", pady=4)
         ttk.Label(basic_tab, textvariable=status_var).grid(row=8, column=1, sticky="w", pady=4)
+        ttk.Button(basic_tab, text="Historia realizacji…",
+                   command=lambda: show_order_history(
+                       self, order_id=order["id"], parent=dlg,
+                       on_start=lambda: refresh_editor())).grid(
+            row=9, column=0, sticky="w", pady=(4, 0))
+        timing_note = tk.StringVar(master=dlg)
+        ttk.Label(basic_tab, textvariable=timing_note, justify="left", wraplength=520).grid(
+            row=9, column=1, columnspan=2, sticky="w", pady=(4, 0))
+        timing_snapshot = None
+
+        def update_existing_start_hint(*_args):
+            nonlocal timing_snapshot
+            started = timestamp(order.get("production_started_at"))
+            if started:
+                timing_note.set(f"Zapisany start: {started:%d.%m.%Y %H:%M}")
+                return
+            state = str(order.get("status") or "").casefold()
+            if state not in {"nowe", "w przygotowaniu", "w trakcie", "w_trakcie"} or order.get("archiwum"):
+                timing_note.set("")
+                return
+            key = (order.get("produkt"), order.get("version"))
+            if timing_snapshot is None or timing_snapshot[0] != key:
+                timing_snapshot = (key, samples(ZL.list_zlecenia(), *key))
+            timing_note.set(recommendation(timing_snapshot[1], qty.get(), term.get()))
+
 
         ttk.Label(parts_tab, text="Ilość").grid(row=0, column=0, sticky="w", pady=4)
         ttk.Entry(parts_tab, textvariable=qty).grid(row=0, column=1, sticky="ew", pady=4)
@@ -838,6 +893,7 @@ def _install_order_editor() -> None:
                 version_label.configure(text=current_version)
                 version_button.pack_forget()
             status_var.set(str(order.get("status") or ""))
+            update_existing_start_hint()
 
             if reset_inputs or reset_group == "metadata":
                 term.set(GPP._display_date(order.get("termin")) or date.today().strftime("%d-%m-%y"))
@@ -1926,6 +1982,8 @@ def _install_order_editor() -> None:
             traces = [(var, var.trace_add("write", refresh_save_states))
                       for var in (*meta_fields.values(), *plan_fields.values(), done_input)]
             traces.extend((var, var.trace_add("write", capture_semi_edits)) for var in semi_fields.values())
+            traces.extend((var, var.trace_add("write", update_existing_start_hint)) for var in (qty, term))
+            update_existing_start_hint()
 
             def cleanup_save_traces(event):
                 if event.widget is dlg:

@@ -35,7 +35,7 @@ def change_block(order: dict) -> str:
         return "Zlecenie jest zakończone, anulowane lub w archiwum."
     if status in {"w trakcie", "w produkcji", "rozpoczęte"} or any(
         order.get(key) for key in (
-            "wykonano_polprodukty", "postep_operacji_polproduktow",
+            "production_started_at", "wykonano_polprodukty", "postep_operacji_polproduktow",
             "postep_operacji_partii", "materialy_oczekujace",
             "nadprodukcja_polproduktow_zaksiegowana",
         )
