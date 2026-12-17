@@ -124,6 +124,16 @@ def test_calendar_fills_tab_clicks_to_exact_order_and_preserves_filters(monkeypa
         view.tree.event_generate("<ButtonPress-1>", x=x+6, y=y+h//2)
         view.tree.event_generate("<ButtonRelease-1>", x=x+6, y=y+h//2)
         root.update()
+        from tkinter import ttk
+        popup = next(child for child in p.winfo_children() if isinstance(child, tk.Toplevel))
+        assert popup.title() == "Postęp zlecenia 0001"
+        assert not any(isinstance(child, tk.Toplevel) for child in root.winfo_children())
+        body = popup.winfo_children()[0]
+        assert any(isinstance(child, ttk.Label) and "Gotowe wyroby: 0 / 20"
+                   in child.cget("text") for child in body.winfo_children())
+        bar = next(child for child in body.winfo_children() if isinstance(child, ttk.Frame))
+        next(child for child in bar.winfo_children() if child.cget("text") == "Edytuj zlecenie").invoke()
+        root.update()
         dlg = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
         assert dlg.title() == "Edycja zlecenia 0001"
         assert p.nb.select() == str(p.calendar_tab)
@@ -131,6 +141,17 @@ def test_calendar_fills_tab_clicks_to_exact_order_and_preserves_filters(monkeypa
         dlg.destroy()
         root.update()
         assert view.selected == predicted and path.read_bytes() == before
+
+        hit = next(link for link in view._tile_links if link[4] == predicted and link[5].order_id == "0001")
+        x0, y0, x1, y1 = hit[:4]
+        view.canvas.event_generate("<Motion>", x=int((x0 + x1) / 2), y=int((y0 + y1) / 2))
+        root.update()
+        assert not any(isinstance(child, tk.Toplevel) for child in p.winfo_children())
+        view.canvas.event_generate("<Button-1>", x=int((x0 + x1) / 2), y=int((y0 + y1) / 2))
+        root.update()
+        again = next(child for child in p.winfo_children() if isinstance(child, tk.Toplevel))
+        assert again.title() == "Postęp zlecenia 0001"
+        again.destroy()
 
         p._set_modern_layout(False, remember=False)
         root.update()

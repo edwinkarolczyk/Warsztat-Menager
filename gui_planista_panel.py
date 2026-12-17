@@ -772,21 +772,36 @@ class PlanistaPanel(ttk.Frame):
 
     def _open_calendar_order(self, order_id):
         # Nie dotykaj filtrów ani zaznaczenia na liście; edytor wraca do Kalendarza.
-        order = next((row for row in ZL.list_zlecenia()
-                      if isinstance(row, dict) and str(row.get("id") or "") == order_id), None)
-        if order is None or order.get("archiwum"):
+        def current():
+            return next((row for row in ZL.list_zlecenia()
+                         if isinstance(row, dict) and str(row.get("id") or "") == order_id
+                         and not row.get("archiwum")), None)
+
+        def unavailable():
             messagebox.showinfo("Kalendarz zleceń", "Zlecenie nie jest już dostępne.", parent=self)
             self._order_calendar.refresh()
+
+        order = current()
+        if order is None:
+            unavailable()
             return
-        edit = getattr(self, "edit_order", None)
-        if edit is None:
-            return
-        dialog = edit(order=order)
-        if dialog is not None:
-            def refresh_on_close(event):
-                if event.widget is dialog and self.winfo_exists():
-                    self.after_idle(self._refresh_visible_tab)
-            dialog.bind("<Destroy>", refresh_on_close, add="+")
+
+        def open_editor():
+            fresh = current()
+            if fresh is None:
+                unavailable()
+                return
+            edit = getattr(self, "edit_order", None)
+            dialog = edit(order=fresh) if edit else None
+            if dialog is not None:
+                def refresh_on_close(event):
+                    if event.widget is dialog and self.winfo_exists():
+                        self.after_idle(self._refresh_visible_tab)
+                dialog.bind("<Destroy>", refresh_on_close, add="+")
+
+        from planista_order_stage import show_order_stage
+        code = str(order.get("produkt") or "")
+        show_order_stage(self, order, product_name=self._order_calendar.names.get(code, code), edit=open_editor)
 
     def _refresh_visible_tab(self):
         if self._order_calendar is not None and self.nb.select() == str(self.calendar_tab):

@@ -111,6 +111,7 @@ class OrderCalendar(ttk.Frame):
         self.open_order = open_order
         self.records, self.names, self.entries, self._cells = [], {}, {}, {}
         self._entry_by_item = {}
+        self._tile_links = []
         self.missing = 0
         self._load_failed = False
         self._redraw_job = None
@@ -136,6 +137,8 @@ class OrderCalendar(ttk.Frame):
         self.canvas.grid(row=1, column=0, sticky="nsew")
         self.canvas.bind("<Configure>", self._queue_draw)
         self.canvas.bind("<Button-1>", self._pick)
+        self.canvas.bind("<Motion>", self._hover_tile)
+        self.canvas.bind("<Leave>", lambda _event: self.canvas.configure(cursor=""))
         for key, step in (("Left", -1), ("Right", 1), ("Up", -7), ("Down", 7)):
             self.canvas.bind(f"<{key}>", lambda _event, delta=step: self._step_day(delta))
         self.canvas.bind("<Prior>", lambda _event: (self.change_month(-1), "break")[1])
@@ -230,8 +233,20 @@ class OrderCalendar(ttk.Frame):
         self.select(self.selected + timedelta(days=delta))
         return "break"
 
+    def _tile_at(self, x, y):
+        return next(((day, entry) for x0, y0, x1, y1, day, entry in self._tile_links
+                     if x0 <= x < x1 and y0 <= y < y1), None)
+
+    def _hover_tile(self, event):
+        self.canvas.configure(cursor="hand2" if self._tile_at(event.x, event.y) else "")
+
     def _pick(self, event):
         self.canvas.focus_set()
+        if hit := self._tile_at(event.x, event.y):
+            chosen, entry = hit
+            self.select(chosen)
+            self.open_order(entry.order_id)
+            return
         for chosen, (x0, y0, x1, y1) in self._cells.items():
             if x0 <= event.x < x1 and y0 <= event.y < y1:
                 self.select(chosen)
@@ -289,6 +304,7 @@ class OrderCalendar(ttk.Frame):
         c.configure(background=bg)
         c.delete("all")
         self._cells = {}
+        self._tile_links = []
         weeks = month_weeks(self.selected)
         head = max(23, self._strong_font.metrics("linespace") + 6)
         gap = 2 if w < 650 else 4
@@ -329,6 +345,8 @@ class OrderCalendar(ttk.Frame):
                     is_start = entry.kind != "Termin"
                     caption = ("Start · " if is_start else "") + entry.tile
                     color = red if entry.overdue else start_color if is_start else ink
+                    ty = y + k * line_h
+                    self._tile_links.append((ox, ty, right - gap, ty + line_h, day, entry))
                     c.create_text(ox + 5, y + k * line_h, anchor="nw",
                                   text=self._clip(caption, cell_w - 2*gap - 10),
                                   fill=color, font=self._text_font, tags=(tag,))
