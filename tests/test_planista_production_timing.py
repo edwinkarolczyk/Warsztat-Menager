@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date
 
 import pytest
 
@@ -84,7 +84,7 @@ def test_wm_reports_end_only_after_reaching_quantity(tmp_path, monkeypatch):
 
 
 def test_mobile_start_checks_revision_and_does_not_duplicate_on_replay(tmp_path, monkeypatch):
-    from services import wmm_api_impl as impl
+    from services import wmm_api as impl
     from types import SimpleNamespace
     monkeypatch.setattr(ZL, "_data_dir", lambda: tmp_path)
     path = tmp_path / "zlecenia" / "0001.json"

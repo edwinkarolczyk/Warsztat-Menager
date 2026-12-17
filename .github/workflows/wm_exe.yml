@@ -2,18 +2,6 @@ name: WM EXE Build
 
 on:
   workflow_dispatch:
-  push:
-    branches: [ Rozwiniecie ]
-    paths:
-      - '__version__.py'
-      - '11.ico'
-      - 'assets/wm_icon_source.jpg'
-      - 'wm.spec'
-      - 'build_wm_exe.bat'
-      - 'requirements-exe.txt'
-      - 'tools/generate_windows_version_info.py'
-      - 'installer/**'
-      - '.github/workflows/wm_exe.yml'
 
 jobs:
   build-windows-exe:
