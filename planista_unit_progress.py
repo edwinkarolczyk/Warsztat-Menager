@@ -89,6 +89,8 @@ def write_batch_operation(order, path, number, code, operation, author, marker="
     import zlecenia_logika as ZL
     import planista_semi_progress_runtime as PS
 
+    from planista_production_timing import advance_on_operation
+
     if is_closed(order):
         raise ValueError("To zlecenie jest już zamknięte.")
     parts, plan, checks, partial = _batch_context(
@@ -130,13 +132,16 @@ def write_batch_operation(order, path, number, code, operation, author, marker="
         order.setdefault("postep_operacji_polproduktow", {}).setdefault(code, {})[operation] = total_done
         if operation == plan[2][-1]:
             order["wykonano_polprodukty"][code] = total_done
-            if PS._f(order.get("wykonano")) <= _EPS and order.get("status") == "nowe":
+            if operation == MANUAL_STEP and PS._f(order.get("wykonano")) <= _EPS and order.get("status") == "nowe":
                 order["status"] = "w przygotowaniu"
+        stamp = datetime.now().isoformat(timespec="seconds")
         order.setdefault("historia", []).append({
-            "kiedy": datetime.now().isoformat(timespec="seconds"),
+            "kiedy": stamp,
             "kto": author,
             "co": f"Partia {number}/{len(parts)}: {operation} półproduktu {code} — +{quantity:g} szt.",
         })
+        if operation != MANUAL_STEP:
+            advance_on_operation(order, who=author, when=stamp)
     elif not marker or marker in (order.get("wmm_applied_requests") or []):
         return order
     if marker:
@@ -183,6 +188,8 @@ def complete_semiproduct(order_id, code, *, number, who, expected):
     import zlecenia_logika as ZL
     import planista_semi_progress_runtime as PS
 
+    from planista_production_timing import advance_on_operation
+
     path = ZL._order_path(order_id)
     with file_write_lock(path, label="odhaczania półproduktu w Planiscie"):
         fresh = ZL._read_json(path)
@@ -206,10 +213,13 @@ def complete_semiproduct(order_id, code, *, number, who, expected):
                     progress[row["nazwa"]] = goal
             made = fresh.setdefault("wykonano_polprodukty", {})
             made[code] = max(PS._f(made.get(code)), rows[-1]["do_wykonania"])
-            if PS._f(fresh.get("wykonano")) <= _EPS and fresh.get("status") == "nowe":
+            stamp = datetime.now().isoformat(timespec="seconds")
+            if any(operation != MANUAL_STEP for operation, _ in remaining):
+                advance_on_operation(fresh, who=who, when=stamp)
+            elif PS._f(fresh.get("wykonano")) <= _EPS and fresh.get("status") == "nowe":
                 fresh["status"] = "w przygotowaniu"
             fresh.setdefault("historia", []).append({
-                "kiedy": datetime.now().isoformat(timespec="seconds"),
+                "kiedy": stamp,
                 "kto": who,
                 "co": f"Odhaczono półprodukt {code} — " + ", ".join(
                     f"{operation} +{count:g} szt." for operation, count in remaining

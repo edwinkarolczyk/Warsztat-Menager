@@ -347,6 +347,7 @@ def _report_polprodukt_wykonano_unlocked(zlec_id, kod_polproduktu, wykonano, kto
 def _report_polprodukt_operation_unlocked(zlec_id, code, operation, wykonano, kto="system"):
     """Cumulative technological progress; only the last operation creates semi output."""
     import zlecenia_logika as ZL
+    from planista_production_timing import advance_on_operation
 
     path = ZL._order_path(zlec_id)
     order = ZL._read_json(path)
@@ -396,11 +397,14 @@ def _report_polprodukt_operation_unlocked(zlec_id, code, operation, wykonano, kt
         tracking[code] = rows
         order["postep_operacji_polproduktow"] = tracking
         order["sledzenie_operacji_polproduktow"] = True
+        stamp = datetime.now().isoformat(timespec="seconds")
         order.setdefault("historia", []).append({
-            "kiedy": datetime.now().isoformat(timespec="seconds"),
+            "kiedy": stamp,
             "kto": kto,
             "co": f"operacja {operation} półproduktu {code}: wykonano -> {_fmt(qty)}",
         })
+        if qty > old + _EPS:
+            advance_on_operation(order, who=kto, when=stamp)
         ZL._write_json(path, order)
         if idx == len(operations) - 1 and qty > legacy_made + _EPS:
             return _report_polprodukt_wykonano_unlocked(zlec_id, code, qty, kto=kto)
@@ -421,6 +425,7 @@ def _complete_polprodukt_operation_unlocked(
     """Odhacz pełne wykonanie operacji jednym zapisem pliku zlecenia."""
     import planista_audit_runtime as PAR
     import zlecenia_logika as ZL
+    from planista_production_timing import advance_on_operation
 
     path = ZL._order_path(zlec_id)
     order = ZL._read_json(path)
@@ -480,22 +485,18 @@ def _complete_polprodukt_operation_unlocked(
         order["postep_operacji_polproduktow"] = tracking
         order["sledzenie_operacji_polproduktow"] = True
         order["sledzenie_polproduktow"] = True
+        stamp = datetime.now().isoformat(timespec="seconds")
         order.setdefault("historia", []).append({
-            "kiedy": datetime.now().isoformat(timespec="seconds"),
+            "kiedy": stamp,
             "kto": kto,
             "co": f"operacja {operation} półproduktu {code}: wykonano -> {_fmt(max_to_make)}",
         })
 
+        advance_on_operation(order, who=kto, when=stamp)
         if idx == len(operations) - 1 and legacy_made + _EPS < max_to_make:
             progress = dict(order.get("wykonano_polprodukty") or {})
             progress[code] = max_to_make
             order["wykonano_polprodukty"] = progress
-            if (
-                max_to_make > _EPS
-                and _f(order.get("wykonano")) <= _EPS
-                and str(order.get("status") or "") == "nowe"
-            ):
-                order["status"] = "w przygotowaniu"
             order.setdefault("historia", []).append({
                 "kiedy": datetime.now().isoformat(timespec="seconds"),
                 "kto": kto,

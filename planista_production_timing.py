@@ -99,6 +99,45 @@ def finished_time(order):
     return None
 
 
+def has_operation_progress(order):
+    """Odróżnij realne operacje od zarezerwowanego materiału i pustych planów."""
+    operations = order.get("postep_operacji_polproduktow") or {}
+    if isinstance(operations, dict) and any(
+        number(qty) for steps in operations.values() if isinstance(steps, dict)
+        for qty in steps.values()
+    ):
+        return True
+    batches = order.get("postep_operacji_partii") or {}
+    return isinstance(batches, dict) and any(
+        any((item.get("checks") or {}).values()) or any(
+            number(qty) for steps in (item.get("progress") or {}).values()
+            if isinstance(steps, dict) for qty in steps.values()
+        )
+        for item in batches.values() if isinstance(item, dict)
+        and isinstance(item.get("checks") or {}, dict)
+        and isinstance(item.get("progress") or {}, dict)
+    )
+
+
+def production_status(order):
+    """Pokaż postęp starszego zlecenia bez zapisu i bez wymyślania daty startu."""
+    stored = str(order.get("status") or "").strip()
+    if not order.get("archiwum") and _status(order) in {"nowe", "nowa", "w przygotowaniu"} and (
+        order.get("production_started_at") or has_operation_progress(order) or number(order.get("wykonano"))
+    ):
+        return "w trakcie"
+    return stored
+
+
+def advance_on_operation(order, *, who, when):
+    """W tym samym zapisie co rzeczywista operacja zmień tylko aktywny status."""
+    if not order.get("archiwum") and _status(order) in {"nowe", "nowa", "w przygotowaniu"}:
+        order["status"] = "w trakcie"
+        order.setdefault("historia", []).append({
+            "kiedy": when, "kto": who, "co": "status -> w trakcie (zapis operacji)",
+        })
+
+
 def can_start(order):
     return (
         not order.get("archiwum") and not order.get("production_started_at")
@@ -123,6 +162,7 @@ def mark_start_unlocked(order, path, *, who, now=None):
         order.get(key) for key in ("postep_operacji_polproduktow", "wykonano_polprodukty",
                                   "postep_operacji_partii")
     ))
+    order["status"] = "w trakcie"
     order["production_started_at"] = stamp
     order["production_start_after_progress"] = late
     order.setdefault("historia", []).append({

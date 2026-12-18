@@ -79,6 +79,37 @@ def test_product_card_and_order_history(tmp_path, monkeypatch):
         wizard.destroy()
         assert path.read_bytes() == before
 
+        def walk(widget):
+            yield widget
+            for child in widget.winfo_children():
+                yield from walk(child)
+
+        old_progress = dict(ZL._read_json(path), postep_operacji_polproduktow={"P1": {"Cięcie": 100}})
+        old_path = ZL._order_path("0005")
+        ZL._write_json(old_path, dict(old_progress, id="0005"))
+        panel.edit_order(order=ZL._read_json(old_path))
+        root.update()
+        editor = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
+        nodes = list(walk(editor))
+        history_button = next(w for w in nodes if isinstance(w, ttk.Button)
+                              and w.cget("text") == "Historia realizacji…")
+        assert history_button.winfo_ismapped()
+        heading = next(w for w in nodes if isinstance(w, ttk.Label) and w.cget("text") == "Przejdź do szczegółów")
+        assert history_button.winfo_rooty() + history_button.winfo_height() <= heading.winfo_rooty()
+        statuses = [w.getvar(w.cget("textvariable")) for w in nodes if isinstance(w, ttk.Label)
+                    and w.cget("textvariable")]
+        assert "w trakcie" in statuses
+        assert ZL._read_json(old_path)["status"] == "nowe"
+        editor.destroy()
+
+        panel.edit_order(order=ZL._read_json(path))
+        root.update()
+        editor = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
+        start_button = next(w for w in walk(editor) if isinstance(w, ttk.Button)
+                            and w.cget("text") == "Rozpocznij produkcję…")
+        assert start_button.winfo_ismapped()
+        editor.destroy()
+
         timing_ui.show_order_history(panel, order_id="0004", parent=root)
         root.update()
         history = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
@@ -88,6 +119,7 @@ def test_product_card_and_order_history(tmp_path, monkeypatch):
         start.invoke()
         root.update()
         assert ZL._read_json(path)["production_started_at"]
+        assert ZL._read_json(path)["status"] == "w trakcie"
         again = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
         assert not any(isinstance(child, ttk.Button) and child.cget("text") == "Rozpocznij produkcję"
                        for child in again.winfo_children()[0].winfo_children())

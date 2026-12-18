@@ -321,7 +321,8 @@ def test_wmm_batch_post_is_scoped_idempotent_and_updates_aggregate(monkeypatch, 
     assert post(1, "Cięcie", "cut-1", revision)[1]["replayed"]
     assert post(2, "Cięcie", "stale", revision)[0] == 409
     assert post(1, "Cięcie", "already-checked")[0] == 200
-    assert len(read()["historia"]) == 1
+    assert len(read()["historia"]) == 2
+    assert read()["historia"][-1]["co"].startswith("status -> w trakcie")
     assert read()["postep_operacji_polproduktow"]["P1"]["Cięcie"] == 40
     assert not read()["wykonano_polprodukty"]
     assert post(1, "Wiercenie", "drill-1")[0] == 200
@@ -329,7 +330,7 @@ def test_wmm_batch_post_is_scoped_idempotent_and_updates_aggregate(monkeypatch, 
     assert post(2, "Cięcie", "cut-2")[0] == 200
     assert post(2, "Wiercenie", "drill-2")[0] == 200
     assert read()["wykonano_polprodukty"]["P1"] == 96
-    assert read()["status"] == "w przygotowaniu"
+    assert read()["status"] == "w trakcie"
     assert read().get("wykonano", 0) == 0
 
 

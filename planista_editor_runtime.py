@@ -30,8 +30,10 @@ def _install_order_editor() -> None:
     from planista_order_parts import parse_parts, saved_parts, split_evenly
     from ui_context_help import SearchableCombobox, add_help_button
     from planista_catalog_draft import CatalogDraft
-    from planista_production_timing import recommendation, samples, timestamp
-    from planista_production_timing_ui import show_order_history
+    from planista_production_timing import (
+        can_start, first_progress, production_status, recommendation, samples, timestamp,
+    )
+    from planista_production_timing_ui import confirm_order_start, show_order_history
 
     Panel = GPP.PlanistaPanel
     old_build = Panel._build_orders
@@ -478,21 +480,41 @@ def _install_order_editor() -> None:
 
         ttk.Label(basic_tab, text="Status").grid(row=8, column=0, sticky="w", pady=4)
         ttk.Label(basic_tab, textvariable=status_var).grid(row=8, column=1, sticky="w", pady=4)
-        ttk.Button(basic_tab, text="Historia realizacji…",
+        timing_actions = ttk.Frame(basic_tab)
+        timing_actions.grid(row=9, column=0, columnspan=3, sticky="w", pady=(6, 0))
+
+        def start_production():
+            if confirm_order_start(self, order, dlg):
+                refresh_editor()
+                self.refresh()
+
+        start_button = ttk.Button(timing_actions, text="Rozpocznij produkcję…", command=start_production)
+        start_button.grid(row=0, column=0, sticky="w", padx=(0, 8))
+        ttk.Button(timing_actions, text="Historia realizacji…",
                    command=lambda: show_order_history(
                        self, order_id=order["id"], parent=dlg,
-                       on_start=lambda: refresh_editor())).grid(
-            row=9, column=0, sticky="w", pady=(4, 0))
+                       on_start=lambda: refresh_editor())).grid(row=0, column=1, sticky="w")
         timing_note = tk.StringVar(master=dlg)
         ttk.Label(basic_tab, textvariable=timing_note, justify="left", wraplength=520).grid(
-            row=9, column=1, columnspan=2, sticky="w", pady=(4, 0))
+            row=10, column=0, columnspan=3, sticky="w", pady=(4, 0))
         timing_snapshot = None
 
         def update_existing_start_hint(*_args):
             nonlocal timing_snapshot
+            if can_start(order) and production_status(order) != "w trakcie":
+                start_button.grid()
+            else:
+                start_button.grid_remove()  # Historia nadal dostępna dla trwającej produkcji.
             started = timestamp(order.get("production_started_at"))
             if started:
                 timing_note.set(f"Zapisany start: {started:%d.%m.%Y %H:%M}")
+                return
+            if production_status(order) == "w trakcie":
+                first = first_progress(order)
+                timing_note.set(
+                    f"Pierwszy zapis postępu: {first:%d.%m.%Y %H:%M}" if first else
+                    "Produkcja w toku. Brak zapisanej godziny startu."
+                )
                 return
             state = str(order.get("status") or "").casefold()
             if state not in {"nowe", "w przygotowaniu", "w trakcie", "w_trakcie"} or order.get("archiwum"):
@@ -544,11 +566,11 @@ def _install_order_editor() -> None:
         if modern:
             shortcuts = ttk.Frame(basic_tab, padding=(0, 6))
             ttk.Label(basic_tab, text="Przejdź do szczegółów", font=("Segoe UI", 10, "bold")).grid(
-                row=9, column=0, columnspan=3, sticky="w", pady=(14, 0),
+                row=11, column=0, columnspan=3, sticky="w", pady=(10, 0),
             )
         else:
             shortcuts = ttk.LabelFrame(basic_tab, text="Przejdź do szczegółów", padding=8)
-        shortcuts.grid(row=10, column=0, columnspan=3, sticky="ew",
+        shortcuts.grid(row=12, column=0, columnspan=3, sticky="ew",
                        pady=(0, 0) if modern else (12, 0))
         for index, (caption, page) in enumerate((
             ("Półprodukty", semis_tab), ("Gotowy produkt", realization_tab),
@@ -881,7 +903,7 @@ def _install_order_editor() -> None:
             part_caption = f"   |   Partie: {len(visible_parts)}" if visible_parts else ""
             refresh_product_photo(order)
             product_name = str(preview_state["record"].get("nazwa") or order.get("produkt") or "—")
-            subtitle_var.set(f"{product_name}   |   {order.get('status', '')}{part_caption}")
+            subtitle_var.set(f"{product_name}   |   {production_status(order)}{part_caption}")
             order_id_label.configure(text=str(order.get("id") or ""))
             from planista_order_version import newer_version
             next_version = newer_version(order)
@@ -892,7 +914,7 @@ def _install_order_editor() -> None:
             else:
                 version_label.configure(text=current_version)
                 version_button.pack_forget()
-            status_var.set(str(order.get("status") or ""))
+            status_var.set(production_status(order))
             update_existing_start_hint()
 
             if reset_inputs or reset_group == "metadata":

@@ -33,6 +33,7 @@ from tkinter import messagebox, ttk
 
 import zlecenia_logika as ZL
 import zlecenia_progress as ZP
+from planista_production_timing import production_status
 from config_manager import ConfigManager
 from planista_auto_print_runtime import dispatch_work_order_print
 from planista_batch_print_runtime import dispatch_batch_print, prepare_batch_pdf
@@ -121,7 +122,7 @@ def _summary_number(value) -> float:
 def _planista_order_visible(order: dict, mode: str, search: str = "", today: date | None = None) -> bool:
     """Filtr wyłącznie widoku; nie zmienia stanu zlecenia."""
     archived = bool(order.get("archiwum"))
-    status = str(order.get("status") or "").strip().casefold()
+    status = production_status(order).casefold()
     try:
         qty = float(order.get("ilosc") or 0)
         done = float(order.get("wykonano") or 0)
@@ -1022,7 +1023,7 @@ class PlanistaPanel(ttk.Frame):
                     continue
             elif print_mode != "Wszystkie" and state != print_mode:
                 continue
-            status_text = str(order.get("status") or "").strip().casefold()
+            status_text = production_status(order).casefold()
             archived = bool(order.get("archiwum"))
             finished = status_text in {"zakończone", "zakonczone"} or (qty > 0 and done >= qty)
             # Starsze zlecenia mogły mieć pełną ilość wykonaną, ale status nadal „nowe”.
@@ -1031,10 +1032,10 @@ class PlanistaPanel(ttk.Frame):
                 order_status_display = "Zakończone"
             elif _order_ready_to_close(order):
                 order_status_display = "Możliwe do zamknięcia"
-            elif done > 0 and status_text in {"nowe", "nowa"}:
+            elif status_text in {"w trakcie", "w_trakcie"}:
                 order_status_display = "W trakcie"
             else:
-                order_status_display = str(order.get("status") or "").strip()
+                order_status_display = production_status(order)
             try:
                 deadline = date.fromisoformat(str(order.get("termin") or "")[:10])
                 overdue = deadline < date.today()

@@ -402,7 +402,8 @@ def test_wmm_bulk_records_only_the_remainder_after_desktop_entry(case):
     tick(path, 1, "P1", "Wiercenie")
     complete = tick(path, 1, "P1", "Spawanie")
     assert complete["wykonano_polprodukty"]["P1"] == 10
-    assert len(complete["historia"]) == 6
+    assert sum(ev["co"].startswith("Partia ") for ev in complete["historia"]) == 6
+    assert sum(ev["co"].startswith("status -> w trakcie") for ev in complete["historia"]) == 1
 
 
 def test_unit_undo_only_subtracts_partially_recorded_steps(case):

@@ -56,6 +56,22 @@ def product_statistics_dialog(parent, code, version):
     ttk.Button(body, text="Zamknij", command=dialog.destroy).pack(anchor="e")
 
 
+def confirm_order_start(panel, order, parent):
+    """Jawny start, używany w Ogólnych i w Historii realizacji."""
+    late = timing.first_progress(order) or timing.has_operation_progress(order) or timing.number(order.get("wykonano"))
+    prompt = ("Zapisano już wykonanie. Zapisać teraz ręczny znacznik startu? "
+              "Nie zastąpi on daty pierwszej operacji w statystykach." if late else
+              "Zapisać aktualną godzinę jako start i zmienić status na „W trakcie”?")
+    if not messagebox.askyesno("Rozpocznij produkcję", prompt, parent=parent, default="no"):
+        return False
+    try:
+        timing.mark_start(order["id"], who=panel.login or "system")
+    except (OSError, ValueError, RuntimeError) as exc:
+        messagebox.showerror("Rozpocznij produkcję", str(exc), parent=parent)
+        return False
+    return True
+
+
 def show_order_history(panel, *, order_id=None, parent=None, on_start=None):
     import zlecenia_logika as ZL
     from planista_print_history import print_events
@@ -120,15 +136,7 @@ def show_order_history(panel, *, order_id=None, parent=None, on_start=None):
         ttk.Label(body, text=summary, justify="left", wraplength=650).pack(anchor="w", pady=(0, 7))
     if timing.can_start(order):
         def start():
-            if not messagebox.askyesno(
-                "Rozpocznij produkcję", "Zapisać aktualną godzinę jako start produkcji?",
-                parent=dialog, default="no",
-            ):
-                return
-            try:
-                timing.mark_start(oid, who=panel.login or "system")
-            except (OSError, ValueError, RuntimeError) as exc:
-                messagebox.showerror("Rozpocznij produkcję", str(exc), parent=dialog)
+            if not confirm_order_start(panel, order, dialog):
                 return
             close()
             panel.refresh()

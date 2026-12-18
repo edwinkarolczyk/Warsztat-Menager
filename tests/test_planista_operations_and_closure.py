@@ -345,4 +345,4 @@ def test_wmm_checkbox_completes_operations_in_order_and_is_idempotent(monkeypatc
     )
     assert state["postep_operacji_polproduktow"]["A"]["Spawanie"] == 6
     assert state["wykonano_polprodukty"]["A"] == 6
-    assert state["status"] == "w przygotowaniu"
+    assert state["status"] == "w trakcie"

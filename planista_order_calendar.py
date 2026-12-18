@@ -60,7 +60,7 @@ def order_entries(orders, products, *, today, include_starts=False):
             if _line(old.get("status")).casefold() in _DONE:
                 grouped[_product_key(old)].append(old)
     for row in orders:
-        status = _line(row.get("status"))
+        status = timing.production_status(row)
         normalized = status.casefold()
         oid = _line(row.get("id"))
         if not oid or row.get("archiwum") or normalized in _CANCELED:

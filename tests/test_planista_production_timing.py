@@ -49,7 +49,7 @@ def test_product_statistics_and_recommendations_do_not_mix_versions_or_estimates
     assert "0/3" in timing.recommendation(records * 3, 100, "2026-04-18")
 
 
-def test_declared_start_is_saved_once_without_rewriting_status_or_progress(tmp_path, monkeypatch):
+def test_declared_start_is_saved_once_and_changes_status_without_changing_quantity(tmp_path, monkeypatch):
     monkeypatch.setattr(ZL, "_data_dir", lambda: tmp_path)
     path = tmp_path / "zlecenia" / "0001.json"
     ZL._write_json(path, order(status="nowe", wykonano=0, historia=[], termin="2027-01-15"))
@@ -57,7 +57,7 @@ def test_declared_start_is_saved_once_without_rewriting_status_or_progress(tmp_p
     second = timing.mark_start("0001", who="Kolega")
     assert first == second and len(second["historia"]) == 1
     assert second["historia"][0]["kto"] == "Edwin"
-    assert second["status"] == "nowe" and second["wykonano"] == 0
+    assert second["status"] == "w trakcie" and second["wykonano"] == 0
     assert second["termin"] == "2027-01-15"
     assert not timing.can_start(second)
     from planista_order_version import change_block
@@ -124,3 +124,29 @@ def test_mobile_start_checks_revision_and_does_not_duplicate_on_replay(tmp_path,
     send("start", base)
     assert responses[-1][1]["replayed"]
     assert len(ZL._read_json(path)["historia"]) == 1
+
+
+def test_first_partial_cut_changes_status_without_claiming_a_start_time(tmp_path, monkeypatch):
+    import planista_semi_progress_runtime as PS
+
+    monkeypatch.setattr(ZL, "_data_dir", lambda: tmp_path)
+    target = {"P1": {"nazwa": "Rama", "potrzeba": 200, "czynnosci": ["Cięcie", "Wiercenie"]}}
+    monkeypatch.setattr(PS, "_full_semi_targets", lambda _order: target)
+    monkeypatch.setattr(PS, "_preview_stock_baseline", lambda *_args: {})
+    path = ZL._order_path("0001")
+    initial = {"id": "0001", "status": "nowe", "ilosc": 200, "wykonano": 0, "termin": "2027-01-15"}
+    ZL._write_json(path, initial)
+    assert PS.report_polprodukt_operation("0001", "P1", "Cięcie", 0)["status"] == "nowe"
+    result = PS.report_polprodukt_operation("0001", "P1", "Cięcie", 100, kto="Edwin")
+    assert result == ZL._read_json(path)
+    assert result["status"] == "w trakcie" and result["wykonano"] == 0
+    assert result["termin"] == initial["termin"] and "production_started_at" not in result
+    assert timing.first_progress(result) is not None
+    again = PS.report_polprodukt_operation("0001", "P1", "Cięcie", 100, kto="Edwin")
+    assert again["historia"] == result["historia"]
+
+    for protected in ("wstrzymane", "do akceptacji", "anulowane", "zakończone"):
+        item = {**initial, "status": protected, "postep_operacji_polproduktow": {"P1": {"Cięcie": 100}}}
+        assert timing.production_status(item) == protected
+        timing.advance_on_operation(item, who="Edwin", when="2026-12-18T07:00:00")
+        assert item["status"] == protected and "historia" not in item
