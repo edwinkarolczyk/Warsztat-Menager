@@ -121,6 +121,8 @@ def test_bar_count_rejects_piece_longer_than_standard_bar():
 
 def test_cutting_diagram_two_2900_pieces_has_two_kerfs_and_196_remainder(monkeypatch):
     import gui_planista as GP
+    import planista_order_parts as OP
+    monkeypatch.setattr(OP, "part_diagrams_enabled", lambda _cfg: True)
 
     order = _sample_order()
     order["ilosc"] = 2
@@ -155,6 +157,8 @@ def test_cutting_diagram_two_2900_pieces_has_two_kerfs_and_196_remainder(monkeyp
 
 def test_cutting_diagram_does_not_show_impossible_bar(monkeypatch):
     import gui_planista as GP
+    import planista_order_parts as OP
+    monkeypatch.setattr(OP, "part_diagrams_enabled", lambda _cfg: True)
 
     order = _sample_order()
     order["plan_polprodukty"]["PP-01"]["surowiec"]["ilosc_na_szt"] = 6100
@@ -172,6 +176,8 @@ def test_cutting_diagram_does_not_show_impossible_bar(monkeypatch):
 
 def test_cutting_diagram_repeats_pattern_instead_of_hundreds_of_drawings(monkeypatch):
     import gui_planista as GP
+    import planista_order_parts as OP
+    monkeypatch.setattr(OP, "part_diagrams_enabled", lambda _cfg: True)
 
     order = _sample_order()
     order["plan_polprodukty"]["PP-01"]["surowiec"]["ilosc_na_szt"] = 2900
@@ -188,8 +194,21 @@ def test_cutting_diagram_repeats_pattern_instead_of_hundreds_of_drawings(monkeyp
     assert rendered.count("class='cut-diagram'") == 1
 
 
-def test_a4_print_keeps_original_qr_operations_and_cutting_diagram():
-    rendered = _work_order_html(_sample_order())
+def test_a4_print_keeps_original_qr_operations_and_optional_cutting_diagram(monkeypatch):
+    from planista_batch_print_runtime import combined_work_orders_html
+    import planista_order_parts as OP
+
+    order = _sample_order()
+    monkeypatch.setattr(OP, "part_diagrams_enabled", lambda _cfg: False)
+    for rendered in (_work_order_html(order), combined_work_orders_html([order])):
+        assert "class='cut-diagram'" not in rendered
+        assert "Plan cięcia sztang" not in rendered
+        assert "Potrzeba sztang</th>" in rendered
+        assert "Standardowa sztanga" in rendered
+        assert "class='qty-major'" in rendered
+
+    monkeypatch.setattr(OP, "part_diagrams_enabled", lambda _cfg: True)
+    rendered = _work_order_html(order)
     assert "@page { size: A4 portrait; margin: 8mm;" in rendered
     assert "karta robocza A4" in rendered
     assert "WM:PLANISTA:ORDER:000123" in rendered

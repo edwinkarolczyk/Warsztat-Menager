@@ -540,3 +540,64 @@ def test_excel_1900_date_is_reported_and_never_carried_to_continuation_rows(tmp_
     assert first["data_wysylki_raw"] == "2.0"
     assert warnings[1]["source_row"] == 5
     assert "Brak daty wysyłki" in " ".join(warnings[1]["reasons"])
+
+
+def test_real_xlsx_hides_expired_january_year_but_does_not_overwrite_explicit_year(tmp_path, monkeypatch):
+    from datetime import datetime
+    from openpyxl import Workbook
+    from config_manager import ConfigManager
+    from planista_excel_orders import ACTION_CONFLICT, ACTION_CREATE, build_order_sync_plan, resolve_conflict_create, ExcelOrderSyncError
+
+    monkeypatch.setattr(ConfigManager, "path_data", lambda self: str(tmp_path / "data"))
+    path = tmp_path / "date_formats.xlsx"
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "PLAN 2026"
+    sheet.append(("Nr zlec.", "Produkt", "Ilość", "Data wysyłki", "Proces"))
+    old = datetime(2026, 1, 20)
+    sheet.append(("17", "WM-1", 40, old, "cięcie"))
+    sheet["D2"].number_format = "[$-pl-PL]d mmm"
+    sheet.append((None, "WM-2", 7, None, "cięcie"))
+    sheet.append(("18", "WM-3", 3, old, "cięcie"))
+    sheet["D4"].number_format = "dd.mm.yyyy"
+    sheet.append(("19", "WM-4", 5, datetime(2027, 1, 20), "cięcie"))
+    sheet["D5"].number_format = "d-mmm"
+    sheet.append(("20", "WM-5", 8, "20 sty", "cięcie"))
+    sheet.append(("21", "WM-6", 9, old, "cięcie"))
+    sheet["D7"].number_format = "d-mmm"  # built-in 16
+    book.save(path)
+    before = path.read_bytes()
+
+    payload = load_production_plan(path, today=date(2026, 12, 18))
+    assert path.read_bytes() == before
+    a, continued, explicit, upcoming, text, builtin = payload["rows"]
+    for row in (a, continued, builtin):
+        assert row["data_wysylki"] == "2027-01-20"
+        assert row["data_wysylki_rok_do_potwierdzenia"] == "2026-01-20"
+    assert explicit["data_wysylki"] == "2026-01-20"
+    assert upcoming["data_wysylki"] == "2027-01-20"
+    assert text["data_wysylki"] == "2027-01-20"
+    assert text["data_wysylki_rok_domyslny"] is True
+    assert all("data_wysylki_rok_do_potwierdzenia" not in row for row in (explicit, upcoming, text))
+
+    for row in payload["rows"]:
+        row.update(match_status=STATUS_FOUND, wm_symbol=row["produkt"])
+    sync = build_order_sync_plan(payload, orders=[])
+    blocked = next(x for x in sync["items"] if x["source_row"] == 2)
+    assert blocked["action"] == ACTION_CONFLICT
+    with pytest.raises(ExcelOrderSyncError, match="błędną datą"):
+        resolve_conflict_create(payload, blocked)
+    a.pop("data_wysylki_rok_do_potwierdzenia")
+    a.pop("data_wysylki_rok_domyslny")
+    a["data_wysylki_skorygowana"] = True
+    sync = build_order_sync_plan(payload, orders=[])
+    assert next(x for x in sync["items"] if x["source_row"] == 2)["action"] == ACTION_CREATE
+    assert next(x for x in sync["items"] if x["source_row"] == 3)["action"] == ACTION_CONFLICT
+
+
+def test_hidden_year_rollover_does_not_reinterpret_late_january_history():
+    from planista_excel_import import _rollover_suggestion
+    assert _rollover_suggestion("2026-01-20", date(2027, 1, 2)) == "2027-01-20"
+    assert _rollover_suggestion("2026-01-20", date(2027, 1, 21)) == ""
+    assert _rollover_suggestion("2026-01-20", date(2026, 7, 1)) == ""
+    assert _rollover_suggestion("2026-12-20", date(2026, 12, 18)) == ""

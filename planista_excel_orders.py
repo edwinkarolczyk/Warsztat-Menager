@@ -261,6 +261,14 @@ def build_order_sync_plan(payload: dict, orders: list[dict] | None = None) -> di
                 order=linked, identity=row_identity,
             ))
             continue
+        if row.get("data_wysylki_rok_do_potwierdzenia"):
+            planned.append(_plan_item(
+                row, ACTION_CONFLICT,
+                reason=(f"Excel ukrywa rok: zapisano {row['data_wysylki_rok_do_potwierdzenia']}, "
+                        f"proponowana data to {row.get('data_wysylki')}. Potwierdź termin przed zapisem."),
+                identity=row_identity,
+            ))
+            continue
         problem = invalid_rows.get(str(row.get("source_row")))
         if problem:
             is_1900_date = "rok 1900 lub wcześniejszy" in problem
@@ -533,7 +541,8 @@ def resolve_conflict_create(payload: dict, item: dict, *, autor: str = "Planista
     """Po jawnej decyzji utwórz osobne zlecenie dla jednego konfliktowego wiersza."""
     if item.get("action") != ACTION_CONFLICT:
         raise ExcelOrderSyncError("Wybrana pozycja nie jest konfliktem do rozstrzygnięcia.")
-    if "rok 1900 lub wcześniejszy" in _text(item.get("reason")):
+    if ("rok 1900 lub wcześniejszy" in _text(item.get("reason"))
+            or (item.get("row") or {}).get("data_wysylki_rok_do_potwierdzenia")):
         raise ExcelOrderSyncError(
             "Nie można utworzyć zlecenia z błędną datą Excel. Popraw datę w pliku i wczytaj plan ponownie."
         )
@@ -562,7 +571,8 @@ def resolve_conflict_link(
     """
     if item.get("action") != ACTION_CONFLICT:
         raise ExcelOrderSyncError("Wybrana pozycja nie jest konfliktem do rozstrzygnięcia.")
-    if "rok 1900 lub wcześniejszy" in _text(item.get("reason")):
+    if ("rok 1900 lub wcześniejszy" in _text(item.get("reason"))
+            or (item.get("row") or {}).get("data_wysylki_rok_do_potwierdzenia")):
         raise ExcelOrderSyncError(
             "Nie można połączyć pozycji z błędną datą Excel. Popraw datę w pliku i wczytaj plan ponownie."
         )
@@ -607,7 +617,10 @@ def apply_order_sync(
     for item in plan.get("items") or []:
         if (isinstance(item, dict) and item.get("identity") in approved
                 and item.get("action") in {ACTION_CREATE, ACTION_UPDATE}):
-            mapping = mappings.get(excel_mapping_key((item.get("row") or {}).get("produkt")))
+            row = item.get("row") or {}
+            if row.get("data_wysylki_rok_do_potwierdzenia"):
+                raise ExcelOrderSyncError("Potwierdź rok daty z Excela przed zapisaniem zlecenia.")
+            mapping = mappings.get(excel_mapping_key(row.get("produkt")))
             if isinstance(mapping, dict) and mapping.get("blocked") is True:
                 raise ExcelOrderSyncError(
                     "Dopasowanie produktu zostało cofnięte. Odśwież podgląd synchronizacji."

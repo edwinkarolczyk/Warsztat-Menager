@@ -191,7 +191,7 @@ def mount_settings(parent, cfg):
 
     from planista_order_parts import PRINT_DIAGRAMS_KEY, part_diagrams_enabled
 
-    print_box = ttk.LabelFrame(parent, text="Wydruki A4 partii", padding=12)
+    print_box = ttk.LabelFrame(parent, text="Wydruki kart A4", padding=12)
     print_box.pack(fill="x", padx=12, pady=(0, 12))
     diagrams = tk.BooleanVar(master=print_box, value=part_diagrams_enabled(cfg))
 
@@ -204,7 +204,7 @@ def mount_settings(parent, cfg):
         except Exception as exc:
             cfg.set(PRINT_DIAGRAMS_KEY, previous)
             diagrams.set(previous)
-            messagebox.showerror("Wydruki A4 partii", str(exc), parent=parent)
+            messagebox.showerror("Wydruki kart A4", str(exc), parent=parent)
 
     ttk.Checkbutton(print_box, text="Drukuj rysunki rozkroju profili",
                     variable=diagrams, command=save_diagrams).pack(anchor="w")

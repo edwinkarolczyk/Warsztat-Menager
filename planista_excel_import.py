@@ -12,7 +12,7 @@ Excela, ani do zleceń WM; synchronizacja należy do kolejnych etapów.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 import posixpath
 import re
@@ -101,14 +101,58 @@ def _cell_value(cell: ET.Element, shared: list[str]):
         return raw
     if cell_type == "b":
         return raw == "1"
+    if cell_type == "d":
+        try:
+            return datetime.fromisoformat(raw).date().isoformat()
+        except ValueError:
+            return raw
     try:
         return float(raw)
     except ValueError:
         return raw
 
 
-def _sheet_rows(archive: ZipFile, sheet_path: str, shared: list[str]) -> list[tuple[int, dict[int, object]]]:
+def _yearless_day_month_styles(archive: ZipFile) -> set[int]:
+    """Indices of styles displaying a date as day/month but hiding the year."""
+    try:
+        root = ET.fromstring(archive.read("xl/styles.xml"))
+    except KeyError:
+        return set()
+    formats = {node.get("numFmtId"): node.get("formatCode", "") for node in root.findall("m:numFmts/m:numFmt", _NS)}
+    result = set()
+    for style, node in enumerate(root.findall("m:cellXfs/m:xf", _NS)):
+        fmt_id = node.get("numFmtId")
+        if fmt_id == "16":  # built-in d-mmm
+            result.add(style)
+            continue
+        fmt = formats.get(fmt_id, "")
+        # Strip Excel literals, locale tags and escaped characters. Do not
+        # treat a clock format or an unrecognised format as a yearless date.
+        clean = re.sub(r'"(?:[^"]|"")*"|\[[^\]]*\]|\\.|_.|\*.', "", fmt).casefold()
+        section = clean.split(";", 1)[0]
+        if (re.search(r"(?<!d)d{1,2}(?!d)", section)
+                and "m" in section and not re.search(r"[yhsg]", section)):
+            result.add(style)
+    return result
+
+
+def _rollover_suggestion(iso: str, reference: date) -> str:
+    """A date stored almost a year ago, printed as day/month near New Year."""
+    try:
+        original = date.fromisoformat(iso)
+        proposed = original.replace(year=original.year + 1)
+    except ValueError:
+        return ""
+    if (reference.month in {11, 12, 1} and original.month == 1
+            and 0 <= (proposed - reference).days <= 75 and original < reference):
+        return proposed.isoformat()
+    return ""
+
+
+def _sheet_rows(archive: ZipFile, sheet_path: str, shared: list[str], *,
+                yearless_cells=None) -> list[tuple[int, dict[int, object]]]:
     root = ET.fromstring(archive.read(sheet_path))
+    yearless_styles = {str(i) for i in _yearless_day_month_styles(archive)} if yearless_cells is not None else set()
     rows = []
     for row_node in root.findall(".//m:sheetData/m:row", _NS):
         try:
@@ -119,7 +163,11 @@ def _sheet_rows(archive: ZipFile, sheet_path: str, shared: list[str]) -> list[tu
         for cell in row_node.findall("m:c", _NS):
             col = _column_index(cell.attrib.get("r") or "")
             if col >= 0:
-                cells[col] = _cell_value(cell, shared)
+                value = _cell_value(cell, shared)
+                cells[col] = value
+                if (cell.get("s", "0") in yearless_styles and
+                        (cell.get("t") == "d" or isinstance(value, float) and value >= 367)):
+                    yearless_cells.add((row_no, col))
         rows.append((row_no, cells))
     return rows
 
@@ -296,7 +344,8 @@ def load_production_plan(path, sheet_name: str = "PLAN 2026", *, today=None) -> 
         with ZipFile(source, "r") as archive:
             shared = _shared_strings(archive)
             sheet_path = _sheet_xml_path(archive, sheet_name)
-            rows = _sheet_rows(archive, sheet_path, shared)
+            yearless_cells = set()
+            rows = _sheet_rows(archive, sheet_path, shared, yearless_cells=yearless_cells)
     except PlanExcelError:
         raise
     except (BadZipFile, KeyError, ET.ParseError) as exc:
@@ -311,6 +360,7 @@ def load_production_plan(path, sheet_name: str = "PLAN 2026", *, today=None) -> 
     current_date = ""
     current_date_raw = ""
     current_date_year_inferred = False
+    current_date_rollover_source = ""
     reference_date = today or datetime.now().date()
 
     for row_no, cells in rows:
@@ -326,6 +376,12 @@ def load_production_plan(path, sheet_name: str = "PLAN 2026", *, today=None) -> 
         explicit_order = _as_order_number(cells.get(columns["order"], ""))
         raw_date_value = cells.get(columns["date"], "")
         explicit_date, explicit_date_year_inferred = _parse_excel_date(raw_date_value, today=reference_date)
+        rollover_source = ""
+        if (row_no, columns["date"]) in yearless_cells and not explicit_date_year_inferred:
+            proposed = _rollover_suggestion(explicit_date, reference_date)
+            if proposed:
+                rollover_source, explicit_date = explicit_date, proposed
+                explicit_date_year_inferred = True
         invalid_1900_date = False
         if explicit_date:
             try:
@@ -335,12 +391,14 @@ def load_production_plan(path, sheet_name: str = "PLAN 2026", *, today=None) -> 
         if explicit_order:
             current_order = explicit_order
             current_date = "" if invalid_1900_date else explicit_date
-            current_date_raw = "" if invalid_1900_date else str(raw_date_value or "").strip()
+            current_date_raw = "" if invalid_1900_date else rollover_source or str(raw_date_value or "").strip()
+            current_date_rollover_source = rollover_source
             current_date_year_inferred = bool(explicit_date_year_inferred and not invalid_1900_date)
         elif explicit_date:
             # Odrzucona data nie może przejść na kolejne wiersze kontynuacji zlecenia.
             current_date = "" if invalid_1900_date else explicit_date
-            current_date_raw = "" if invalid_1900_date else str(raw_date_value or "").strip()
+            current_date_raw = "" if invalid_1900_date else rollover_source or str(raw_date_value or "").strip()
+            current_date_rollover_source = rollover_source
             current_date_year_inferred = bool(explicit_date_year_inferred and not invalid_1900_date)
 
         product = str(cells.get(columns["product"], "") or "").strip()
@@ -380,6 +438,8 @@ def load_production_plan(path, sheet_name: str = "PLAN 2026", *, today=None) -> 
             "data_wysylki": current_date,
             "proces": process,
         }
+        if current_date_rollover_source:
+            result_row["data_wysylki_rok_do_potwierdzenia"] = current_date_rollover_source
         if current_date_year_inferred:
             result_row["data_wysylki_raw"] = current_date_raw
             result_row["data_wysylki_rok_domyslny"] = True

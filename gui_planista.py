@@ -530,9 +530,10 @@ def _work_order_html(order):
     from config_manager import ConfigManager
     from planista_order_parts import cutting_parts, part_diagrams_enabled, saved_parts
 
+    diagrams = part_diagrams_enabled(ConfigManager())
     parts = saved_parts(order)
     if not parts:
-        return _work_order_html_single(order)
+        return _work_order_html_single(order, show_part_diagrams=diagrams)
     try:
         raw = ZL.material_bar_summary(order, pack_bars=False)
     except Exception:
@@ -548,7 +549,6 @@ def _work_order_html(order):
     sheets = []
     from planista_batch_progress import batch_progress_rows
 
-    diagrams = part_diagrams_enabled(ConfigManager())
     progress = batch_progress_rows(order)
     for part in cutting_parts(order, raw, parts):
         part["progress"] = progress.get(part["number"], {})
@@ -719,7 +719,7 @@ def _work_order_html_single(order, *, part=None, part_count=0, show_part_diagram
     elif invalid_parts:
         cutting_diagrams_block = "<div class='bom-warning'>Plan cięcia wstrzymany do korekty partii.</div>"
     else:
-        cutting_diagrams_block = _cutting_diagrams_html(order, raw_summary)
+        cutting_diagrams_block = _cutting_diagrams_html(order, raw_summary) if show_part_diagrams else ""
 
     shortage_rows = []
     for rec in order.get("braki") or []:

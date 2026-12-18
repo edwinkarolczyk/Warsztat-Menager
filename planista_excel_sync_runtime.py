@@ -103,7 +103,7 @@ def _row_note(item: dict) -> str:
     row = item.get("row") if isinstance(item.get("row"), dict) else {}
     parts = []
     inferred_date_note = ""
-    if row.get("data_wysylki_rok_domyslny"):
+    if row.get("data_wysylki_rok_domyslny") and not row.get("data_wysylki_rok_do_potwierdzenia"):
         inferred_date_note = (
             f"Excel nie zawierał roku („{_text(row.get('data_wysylki_raw'))}”); "
             f"Planista zaproponował {str(row.get('data_wysylki') or '')[:4]}."
@@ -405,12 +405,13 @@ def show_excel_sync_preview(owner, payload: dict, *, preselect_safe: bool = Fals
             return
 
         row = item.get("row") if isinstance(item.get("row"), dict) else {}
-        if "rok 1900 lub wcześniejszy" in _text(item.get("reason")):
+        rollover_source = row.get("data_wysylki_rok_do_potwierdzenia")
+        if rollover_source or "rok 1900 lub wcześniejszy" in _text(item.get("reason")):
             date_dialog = tk.Toplevel(dlg)
             date_dialog.title("Planista — popraw datę konfliktową")
             date_dialog.transient(dlg)
             date_dialog.grab_set()
-            date_dialog.geometry("520x210")
+            date_dialog.geometry("540x260")
             date_form = ttk.Frame(date_dialog, padding=14)
             date_form.pack(fill="both", expand=True)
             ttk.Label(
@@ -419,6 +420,9 @@ def show_excel_sync_preview(owner, payload: dict, *, preselect_safe: bool = Fals
                     f"Wiersz Excel {item.get('source_row', '')} zawiera datę „"
                     f"{_text(row.get('data_wysylki_raw')) or 'nieznana wartość'}” z roku 1900 "
                     "lub wcześniejszego. Wybierz prawidłową datę, aby kontynuować."
+                    if not rollover_source else
+                    f"Excel pokazuje dzień i miesiąc, ale w komórce zapisano {rollover_source}. "
+                    f"Propozycja WM: {row.get('data_wysylki')}. Potwierdź albo zmień datę."
                 ),
                 wraplength=480,
                 justify="left",
@@ -429,7 +433,7 @@ def show_excel_sync_preview(owner, payload: dict, *, preselect_safe: bool = Fals
                 wraplength=480,
             ).pack(anchor="w", pady=(0, 10))
             ttk.Label(date_form, text="Nowa data wysyłki (RRRR-MM-DD):").pack(anchor="w")
-            corrected_date = tk.StringVar()
+            corrected_date = tk.StringVar(value=str(row.get("data_wysylki") or "") if rollover_source else "")
             ttk.Entry(date_form, textvariable=corrected_date, width=18).pack(
                 anchor="w", pady=(4, 12)
             )
@@ -465,9 +469,12 @@ def show_excel_sync_preview(owner, payload: dict, *, preselect_safe: bool = Fals
                     return
                 target_row["data_wysylki"] = parsed_date.isoformat()
                 target_row.pop("data_wysylki_rok_domyslny", None)
+                target_row.pop("data_wysylki_rok_do_potwierdzenia", None)
+                if rollover_source:
+                    target_row.pop("data_wysylki_raw", None)
                 target_row["data_wysylki_skorygowana"] = True
                 diagnostics = payload.get("import_diagnostics")
-                if isinstance(diagnostics, dict):
+                if isinstance(diagnostics, dict) and not rollover_source:
                     diagnostics["row_warnings"] = [
                         warning for warning in list(diagnostics.get("row_warnings") or [])
                         if str(warning.get("source_row", "")) != source_row

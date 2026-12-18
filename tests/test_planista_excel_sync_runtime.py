@@ -131,3 +131,55 @@ def test_sync_preview_marks_automatically_inferred_year():
 def test_context_help_for_sync_controls_stays_short():
     assert runtime._SELECT_HELP.count(".") <= 2
     assert runtime._APPLY_HELP.count(".") <= 2
+
+
+def test_hidden_year_dialog_prefills_proposed_date_without_saving(tmp_path, monkeypatch):
+    import os
+    import tkinter as tk
+    from tkinter import ttk
+    from types import SimpleNamespace
+    import pytest
+    from config_manager import ConfigManager
+    import planista_excel_orders as orders
+    from planista_excel_match import STATUS_FOUND
+    from planista_excel_sync_runtime import show_excel_sync_preview
+
+    monkeypatch.setattr(ConfigManager, "path_data", lambda self: str(tmp_path))
+    monkeypatch.setattr(orders.ZL, "list_zlecenia", lambda: [])
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        if os.environ.get("WM_REQUIRE_TK_TESTS"):
+            raise
+        pytest.skip(str(exc))
+
+    def children(widget):
+        for child in widget.winfo_children():
+            yield child
+            yield from children(child)
+
+    try:
+        row = dict(source_row=2, nr_zlec="99", produkt="Profil", wm_symbol="PR",
+                   match_status=STATUS_FOUND, ilosc=40, data_wysylki="2027-01-20",
+                   data_wysylki_raw="2026-01-20", data_wysylki_rok_domyslny=True,
+                   data_wysylki_rok_do_potwierdzenia="2026-01-20")
+        payload = {"rows": [row]}
+        show_excel_sync_preview(SimpleNamespace(root=root), payload)
+        root.update()
+        tree = next(w for w in children(root) if isinstance(w, ttk.Treeview))
+        tree.selection_set(tree.get_children()[0])
+        root.update()
+        next(w for w in children(root) if isinstance(w, ttk.Button)
+             and w.cget("text") == "Rozstrzygnij konflikt").invoke()
+        root.update()
+        dialog = next(w for w in children(root) if isinstance(w, tk.Toplevel)
+                      and "popraw datę" in w.title())
+        assert next(w for w in children(dialog) if isinstance(w, ttk.Entry)).get() == "2027-01-20"
+        next(w for w in children(dialog) if isinstance(w, ttk.Button)
+             and w.cget("text") == "Zastosuj datę").invoke()
+        root.update()
+        assert "data_wysylki_rok_do_potwierdzenia" not in row
+        assert row["data_wysylki"] == "2027-01-20"
+        assert not list(tmp_path.rglob("*.json"))
+    finally:
+        root.destroy()

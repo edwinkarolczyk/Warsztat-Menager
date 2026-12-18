@@ -394,7 +394,12 @@ def _show_excel_import_preview(owner, payload: dict) -> None:
                 str(row.get("excel_change_note") or "").strip(),
                 str(row.get("match_note") or "").strip(),
             ]
-            if row.get("data_wysylki_rok_domyslny"):
+            if row.get("data_wysylki_rok_do_potwierdzenia"):
+                note_parts.append(
+                    f"Excel ukrywa rok. Zapisano {row['data_wysylki_rok_do_potwierdzenia']}; "
+                    f"potwierdź propozycję {row.get('data_wysylki')} przed zapisem."
+                )
+            elif row.get("data_wysylki_rok_domyslny"):
                 note_parts.append(
                     f"Data Excel bez roku: „{row.get('data_wysylki_raw', '')}”; "
                     f"zaproponowano rok {str(row.get('data_wysylki') or '')[:4]} na podstawie dzisiejszej daty."
@@ -743,6 +748,7 @@ def _show_excel_import_preview(owner, payload: dict) -> None:
             row["data_wysylki"] = parsed.isoformat()
             row.pop("data_wysylki_raw", None)
             row.pop("data_wysylki_rok_domyslny", None)
+            row.pop("data_wysylki_rok_do_potwierdzenia", None)
             row["data_wysylki_skorygowana"] = True
 
             diagnostics = payload.get("import_diagnostics")
