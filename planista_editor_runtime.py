@@ -2086,6 +2086,17 @@ def _install_order_editor() -> None:
                 self.tree.focus(oid)
             self.print_work_order()
 
+        def print_semi_labels():
+            if edited(meta_fields) or edited(plan_fields) or target_edits() or auxiliary_dirty():
+                messagebox.showwarning(
+                    "Etykiety półproduktów A4",
+                    "Najpierw zapisz zmiany i potwierdź wpisane wykonanie. Etykiety korzystają z zapisanego planu.",
+                    parent=dlg,
+                )
+                return
+            from planista_semi_labels_ui import open_semi_labels
+            open_semi_labels(self, [str(order["id"])], parent=dlg)
+
         def confirm_order_draft():
             return not (edited(meta_fields) or edited(plan_fields) or target_edits() or auxiliary_dirty()) or messagebox.askyesno(
                 "Niezapisane zmiany",
@@ -2110,6 +2121,7 @@ def _install_order_editor() -> None:
         more.pack(side="left")
         ttk.Button(footer, text="Zamknij", command=close_editor).pack(side="right")
         ttk.Button(footer, text="Drukuj", command=print_current).pack(side="right", padx=(0, 6))
+        ttk.Button(footer, text="Drukuj etykiety…", command=print_semi_labels).pack(side="right", padx=(0, 6))
         dlg.protocol("WM_DELETE_WINDOW", close_editor)
         save_feedback = tk.StringVar()
         ttk.Label(footer, textvariable=save_feedback,

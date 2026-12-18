@@ -45,7 +45,7 @@ def test_label_resolves_product_name_with_the_order_version(monkeypatch):
     monkeypatch.setattr(bom, "get_produkt", get_product)
     assert label_rows([order])[0].product_name == "Wózek z kartoteki"
     monkeypatch.setattr(bom, "get_produkt", lambda *_args, **_kw: {})
-    assert label_rows([order])[0].product_name == "WOZ"
+    assert label_rows([order])[0].product_caption == "WOZ"
 
 
 @pytest.mark.parametrize("layout,count", [(next(iter(LAYOUTS)), 8), (list(LAYOUTS)[1], 3)])
@@ -71,8 +71,8 @@ def test_pdf_a4_pagination_and_qr_targets(layout, count, tmp_path, monkeypatch):
     first, last = (page.extract_text() for page in pages)
     assert first.count("Zawias do szafy") == count
     assert first.count("Partia 1/2") == count
-    assert " ".join(first.split()).count("Do produktu: Szafa warsztatowa") == count
-    assert "Do produktu: Wózek serwisowy" in " ".join(last.split())
+    assert " ".join(first.split()).count("Do produktu: SZ · Szafa warsztatowa") == count
+    assert "Do produktu: WOZ · Wózek serwisowy" in " ".join(last.split())
     assert first.index("Zawias do szafy") < first.index("Do produktu:")
     assert first.count("R02") == count
     assert "Zawias do wózka" in last and "ZLECENIE WM" in last
@@ -122,7 +122,7 @@ def test_dialog_reads_selected_orders_and_previews_chosen_number(tmp_path, monke
 
         tree = next(w for w in descendants(root) if isinstance(w, ttk.Treeview))
         assert len(tree.get_children()) == 4
-        assert tree.set(tree.get_children()[0], "product") == "Szafa warsztatowa"
+        assert tree.set(tree.get_children()[0], "product") == "SZ · Szafa warsztatowa"
         tree.selection_set(tree.get_children()[0])
         spinner = next(w for w in descendants(root) if isinstance(w, ttk.Spinbox))
         spinner.set("3")

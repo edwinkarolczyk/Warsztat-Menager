@@ -29,6 +29,13 @@ class SemiLabel:
     deadline: str
     revision: str
     product_name: str
+    product_code: str
+
+    @property
+    def product_caption(self):
+        if self.product_code and self.product_code.casefold() != self.product_name.casefold():
+            return f"{self.product_code} · {self.product_name}"
+        return self.product_name
 
     @property
     def key(self):
@@ -53,6 +60,7 @@ def label_rows(orders):
         if order.get("partie") and not parts:
             raise ValueError(f"WM {oid}: zapisany podział na partie nie jest prawidłowy.")
         product_name = _product_print_name(order)
+        product_code = str(order.get("produkt") or order.get("product_code") or "").strip()
         scopes = [(row["numer"], row["polprodukty"]) for row in order_parts_for_mobile(order)] if parts else [(None, plan)]
         for part, quantities in scopes:
             for code, row in quantities.items():
@@ -68,7 +76,7 @@ def label_rows(orders):
                 result.append(SemiLabel(
                     oid, str(order.get("zlec_wew") or "").strip(),
                     str(code), str(planned.get("nazwa") or code), part, len(parts), qty,
-                    str(order.get("termin") or ""), revision_label(order), product_name,
+                    str(order.get("termin") or ""), revision_label(order), product_name, product_code,
                 ))
     return result
 
@@ -125,7 +133,7 @@ def _description(text, font, width, large, *, product=False):
     steps = (23, 21, 19, 17, 15, 13, 11) if large else (15, 14, 13, 12, 11, 10, 9)
     max_lines = 2 if product else 3
     if product:
-        steps = (13, 12, 11, 10, 9) if large else (10, 9.5, 9, 8.5, 8)
+        steps = (11, 10.5, 10, 9.5, 9) if large else (9, 8.5, 8)
     for size in steps:
         lines = [""]
         for word in words:
@@ -189,7 +197,7 @@ def _render_label(c, row, x, y, w, h, large, regular, bold):
     for i, line in enumerate(lines):
         text(left, baseline - i*spacing, line, size, weight=True)
     product_lines, product_size = _description(
-        f"Do produktu: {row.product_name}", regular, width, large, product=True
+        f"Do produktu: {row.product_caption}", regular, width, large, product=True
     )
     product_y = baseline - (len(lines)-1)*spacing - (5.4 if large else 4.2)
     product_spacing = 4.6 if large else 3.5

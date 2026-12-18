@@ -87,6 +87,23 @@ def test_order_editor_guides_semi_operations_without_changing_order(monkeypatch,
         root.update_idletasks()
         window = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
         widgets = list(_widgets(window))
+        label_button = next(w for w in widgets if isinstance(w, ttk.Button)
+                            and w.cget("text") == "Drukuj etykiety…")
+        assert label_button.winfo_ismapped()
+        read_order_paths = []
+        monkeypatch.setattr(ZL, "_order_path", lambda oid: read_order_paths.append(oid) or "dummy.json")
+        label_button.invoke()
+        root.update()
+        labels = next(w for w in window.winfo_children() if isinstance(w, tk.Toplevel))
+        label_tree = next(w for w in _widgets(labels) if isinstance(w, ttk.Treeview))
+        assert {label_tree.set(i, "code") for i in label_tree.get_children()} == {"POL-003", "POL-002"}
+        assert read_order_paths == ["000014"]
+        assert root.grab_current() is labels
+        next(w for w in _widgets(labels) if isinstance(w, ttk.Button)
+             and w.cget("text") == "Zamknij").invoke()
+        root.update()
+        assert root.grab_current() is window
+
         notebook, details = [w for w in widgets if isinstance(w, ttk.Notebook)]
         assert [notebook.tab(w, "text") for w in notebook.tabs()] == ["Ogólne", "Szczegóły"]
         notebook.select(notebook.tabs()[1])
@@ -118,6 +135,12 @@ def test_order_editor_guides_semi_operations_without_changing_order(monkeypatch,
         root.update()
         style = ttk.Style(root)
         assert not save.instate(["disabled"])
+        warnings = []
+        monkeypatch.setattr(editor.messagebox, "showwarning", lambda *args, **kwargs: warnings.append(args))
+        label_button.invoke()
+        assert "Najpierw zapisz zmiany" in warnings[0][1]
+        assert not any(isinstance(w, tk.Toplevel) for w in window.winfo_children())
+
         assert style.lookup(save.cget("style"), "background", ()) == "#ffeb00"
         assert style.lookup(save.cget("style"), "foreground", ()) == "#111111"
         assert style.lookup(save.cget("style"), "foreground", ("active",)) == "#111111"

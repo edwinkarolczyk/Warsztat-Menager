@@ -21,7 +21,7 @@ def _open_pdf(path):
             raise RuntimeError("Nie udało się otworzyć przeglądarki PDF.")
 
 
-def open_semi_labels(owner, order_ids):
+def open_semi_labels(owner, order_ids, *, parent=None):
     import zlecenia_logika as ZL
 
     def load():
@@ -33,11 +33,11 @@ def open_semi_labels(owner, order_ids):
         if not rows:
             raise ValueError("Wybrane zlecenia nie mają półproduktów w zapisanym planie.")
     except (OSError, ValueError, TypeError) as exc:
-        messagebox.showwarning(title, str(exc), parent=owner)
+        messagebox.showwarning(title, str(exc), parent=parent or owner)
         return
-    window = tk.Toplevel(owner)
+    window = tk.Toplevel(parent or owner)
     window.title(title)
-    window.transient(owner.winfo_toplevel())
+    window.transient(parent or owner.winfo_toplevel())
     window.geometry(f"{min(980, window.winfo_screenwidth()-40)}x{min(620, window.winfo_screenheight()-90)}")
     window.rowconfigure(2, weight=1)
     window.columnconfigure(0, weight=1)
@@ -102,9 +102,10 @@ def open_semi_labels(owner, order_ids):
         term = search.get().strip().casefold()
         for iid, row in by_iid.items():
             shown = f"{row.internal} / {row.order_id}" if row.internal else f"WM {row.order_id}"
-            if term and term not in " ".join((shown, row.name, row.code, row.part_text, row.product_name)).casefold():
+            if term and term not in " ".join((shown, row.name, row.code, row.part_text, row.product_name, row.product_code)).casefold():
                 continue
-            tree.insert("", "end", iid=iid, values=(copies[row.key], shown, row.part_text, row.code, row.name, row.product_name,
+            product = row.product_caption
+            tree.insert("", "end", iid=iid, values=(copies[row.key], shown, row.part_text, row.code, row.name, product,
                                                     f"{row.qty:g}".replace(".", ",")))
             if iid in selected:
                 tree.selection_add(iid)
@@ -225,3 +226,17 @@ def open_semi_labels(owner, order_ids):
     if len(rows) == 1:
         copies[rows[0].key] = 1
     render()
+    if parent is not None:
+        previous = parent.grab_current()
+
+        def restore_parent_grab(event):
+            if event.widget is window and previous is not None:
+                try:
+                    if previous.winfo_exists():
+                        previous.grab_set()
+                except tk.TclError:
+                    pass
+
+        window.bind("<Destroy>", restore_parent_grab, add="+")
+        window.update_idletasks()
+        window.grab_set()
