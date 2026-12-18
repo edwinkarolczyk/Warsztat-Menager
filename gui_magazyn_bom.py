@@ -1084,9 +1084,19 @@ class MagazynBOM(ttk.Frame):
                 self.pp_raw_combo.grid(row=row, column=1, sticky="ew", padx=4, pady=2)
                 self.pp_raw_combo.bind("<<ComboboxSelected>>", self._on_raw_selected, add="+")
                 self.pp_raw_combo.bind("<FocusOut>", self._on_raw_selected, add="+")
+            elif key == "sr_ilosc":
+                controls = ttk.Frame(form)
+                controls.grid(row=row, column=1, sticky="ew", padx=4, pady=2)
+                self.pp_qty_entry = ttk.Entry(controls, textvariable=self.pp_vars[key])
+                self.pp_qty_button = ttk.Button(controls, text="Zmień zużycie surowca…",
+                                               command=self._toggle_pp_quantity)
+                self._pp_qty_expanded = False
+                self.pp_qty_entry.pack(side="left", fill="x", expand=True)
             else:
                 ttk.Entry(form, textvariable=self.pp_vars[key], state="readonly" if key == "sr_jednostka" else "normal").grid(row=row, column=1, sticky="ew", padx=4, pady=2)
-            self._help(form, row, help_text)
+            help_button = self._help(form, row, help_text)
+            if key == "sr_ilosc":
+                self.pp_qty_help = help_button
         ttk.Label(form, text="Operacje").grid(row=4, column=0, sticky="nw", padx=4, pady=2)
         from planista_operations_grid import OperationsGrid
         self.pp_operation_grid = OperationsGrid(form, single_column=True)
@@ -1150,6 +1160,7 @@ class MagazynBOM(ttk.Frame):
         self.pp_vars["norma_strat"].set("0")
         self.pp_raw_choice.set("")
         self.pp_operation_grid.set_selection(())
+        self._pp_qty_expanded = False
         self._update_pp_quantity_label()
         self.pp_draft.mark_clean()
 
@@ -1177,6 +1188,33 @@ class MagazynBOM(ttk.Frame):
             else "Ilość surowca na szt. (długość 1 sztuki)"
         )
 
+        if not hasattr(self, "pp_qty_button"):
+            return
+        pieces = unit == "szt"
+        visible = not pieces or self._pp_qty_expanded
+        if visible:
+            self.pp_qty_label.grid()
+            self.pp_qty_help.grid()
+            if not self.pp_qty_entry.winfo_manager():
+                opts = {"before": self.pp_qty_button} if self.pp_qty_button.winfo_manager() else {}
+                self.pp_qty_entry.pack(side="left", fill="x", expand=True, **opts)
+        else:
+            self.pp_qty_label.grid_remove()
+            self.pp_qty_help.grid_remove()
+            self.pp_qty_entry.pack_forget()
+        if pieces:
+            self.pp_qty_button.configure(text="Schowaj" if visible else "Zmień zużycie surowca…")
+            if not self.pp_qty_button.winfo_manager():
+                self.pp_qty_button.pack(side="left", padx=(4, 0) if visible else 0)
+        else:
+            self.pp_qty_button.pack_forget()
+
+    def _toggle_pp_quantity(self) -> None:
+        self._pp_qty_expanded = not self._pp_qty_expanded
+        self._update_pp_quantity_label()
+        if self._pp_qty_expanded:
+            self.pp_qty_entry.focus_set()
+
     def _on_raw_selected(self, _event=None) -> None:
         item_id = self._raw_display_to_id.get(self.pp_raw_choice.get().strip())
         if not item_id:
@@ -1186,8 +1224,11 @@ class MagazynBOM(ttk.Frame):
         unit = rec.get("jednostka") or rec.get("unit") or "mm"
         family = self._pp_unit_family(unit)
         qty_var = self.pp_vars["sr_ilosc"]
-        # Never reinterpret a measurement as a count (or a count as a length).
-        if old_family and old_family != family:
+        changed_raw = self.pp_vars["sr_kod"].get() != item_id
+        if changed_raw:
+            self._pp_qty_expanded = False
+        # Never reinterpret an amount for a different unit or piece material.
+        if (old_family and old_family != family) or (family == "szt" and changed_raw):
             qty_var.set("")
         if family == "szt" and not qty_var.get().strip():
             code = self.pp_vars["kod"].get().strip()
@@ -1228,6 +1269,7 @@ class MagazynBOM(ttk.Frame):
         self.pp_vars["sr_jednostka"].set(_raw_unit_display(
             current_raw.get("jednostka") or current_raw.get("unit") or raw.get("jednostka", "")
         ))
+        self._pp_qty_expanded = False
         self._update_pp_quantity_label(current_raw)
         self.pp_vars["norma_strat"].set(_fmt_num(rec.get("norma_strat_procent", 0)))
         self.pp_operation_grid.set_selection(rec.get("czynnosci", []) or [])

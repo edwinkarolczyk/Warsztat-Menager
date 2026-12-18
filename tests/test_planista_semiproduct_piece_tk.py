@@ -62,10 +62,21 @@ def test_semiproduct_piece_quantity_in_planista(tmp_path, monkeypatch, modern):
         choose("SUR-002")
         qty.set("400")
         assert "długość" in card.pp_qty_label.cget("text")
+        assert card.pp_qty_entry.winfo_manager() == "pack"
+        assert not card.pp_qty_button.winfo_manager()
         choose("SUR-001")
         assert card.pp_qty_label.cget("text") == "Sztuki surowca na 1 półprodukt"
         assert qty.get() == "1"
-        qty.set("")
+        assert not card.pp_qty_entry.winfo_manager()
+        assert not card.pp_qty_label.winfo_manager()
+        assert not card.pp_qty_help.winfo_manager()
+        assert card.pp_qty_button.cget("text") == "Zmień zużycie surowca…"
+        card.pp_qty_button.invoke()
+        assert card.pp_qty_entry.winfo_manager() == "pack"
+        assert card.pp_qty_label.winfo_manager() == "grid"
+        assert card.pp_qty_button.cget("text") == "Schowaj"
+        card.pp_qty_button.invoke()
+        assert not card.pp_qty_entry.winfo_manager()
         card.pp_draft.button.invoke()
         assert not errors
         record = catalog.WarehouseModel().polprodukty["POL-001"]
@@ -77,11 +88,15 @@ def test_semiproduct_piece_quantity_in_planista(tmp_path, monkeypatch, modern):
 
         select_saved()
         assert "Sztuki" in card.pp_qty_label.cget("text")
+        assert not card.pp_qty_entry.winfo_manager()
+        card.pp_qty_button.invoke()
         qty.set("2,1255")
+        card.pp_qty_button.invoke()
+        assert not card.pp_qty_entry.winfo_manager()
         card.pp_draft.button.invoke()
         select_saved()
+        assert not card.pp_qty_entry.winfo_manager()
         assert qty.get() == "2.1255"
-        qty.set("")
         card.pp_vars["nazwa"].set("Zawias poprawiona nazwa")
         card.pp_draft.button.invoke()
         assert catalog.WarehouseModel().polprodukty["POL-001"]["surowiec"]["ilosc_na_szt"] == 2.1255
@@ -90,6 +105,8 @@ def test_semiproduct_piece_quantity_in_planista(tmp_path, monkeypatch, modern):
         choose("SUR-003")
         assert qty.get() == ""
         assert card.pp_qty_label.cget("text") == "Ilość oczek"
+        assert card.pp_qty_entry.winfo_manager() == "pack"
+        assert not card.pp_qty_button.winfo_manager()
         card.pp_draft.button.invoke()
         assert len(errors) == 1
         qty.set("13")

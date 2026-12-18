@@ -1,3 +1,4 @@
+# 10.9: WM 1.16.4 - domyślnie zwinięte zużycie surowca w sztukach.
 # 10.8: WM 1.16.3 - lokalna rewizja planu niewykonanych półproduktów i ilość w sztukach.
 # 10.7: WM 1.16.2 - status W trakcie po pierwszej operacji oraz widoczny start i historia.
 # 10.6: WM 1.16.1 - oznaczenia weekendów i świąt w kalendarzu Planisty.
@@ -92,7 +93,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.16.3"
+__version__ = "1.16.4"
 
 
 def get_version() -> str:
