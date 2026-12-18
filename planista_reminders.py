@@ -137,16 +137,17 @@ def collect_reminders(orders, registry, options, *, now=None):
     return [row for _, row in sorted(alerts, key=lambda item: item[0])]
 
 
-def login_reminders():
+def login_reminders(*, read_only=False):
     from config_manager import ConfigManager
-    from planista_print_history import ensure_print_registry
+    from planista_print_history import ensure_print_registry, load_print_history
     from zlecenia_logika import list_zlecenia
 
     options = read_options(ConfigManager())
     orders = list_zlecenia()
     if not orders:
         return []
-    return collect_reminders(orders, ensure_print_registry(orders), options)
+    registry = load_print_history() if read_only else ensure_print_registry(orders)
+    return collect_reminders(orders, registry, options)
 
 
 def mount_settings(parent, cfg):

@@ -1,3 +1,4 @@
+# 10.11: WM 1.16.6 - etykiety półproduktów na A4 i odświeżane podsumowanie.
 # 10.10: WM 1.16.5 - kontrola ukrytego roku na przełomie lat i rysunki rozkroju w kartach A4.
 # 10.9: WM 1.16.4 - domyślnie zwinięte zużycie surowca w sztukach.
 # 10.8: WM 1.16.3 - lokalna rewizja planu niewykonanych półproduktów i ilość w sztukach.
@@ -94,7 +95,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.16.5"
+__version__ = "1.16.6"
 
 
 def get_version() -> str:

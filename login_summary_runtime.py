@@ -19,6 +19,7 @@ from typing import Any, Iterable, Mapping
 
 _GUESTS = {"", "guest", "gość", "gosc", "niezalogowany"}
 _STATE_FILE = "login_summary_state.json"
+_REFRESH_MS = 30_000
 
 
 def _login_key(value: object) -> str:
@@ -459,6 +460,42 @@ def reset_login_summary_session(root) -> None:
     root._wm_login_summary_shown = ""
 
 
+def _read_planista_summary(root, snapshot, *, previous=None):
+    """Odczytaj tylko istniejący stan; nie skanuj źródeł ani nie drukuj."""
+    can_view = getattr(root, "_wm_planista_reminders_allowed", None)
+    try:
+        if not (callable(can_view) and can_view()):
+            return
+    except Exception:
+        snapshot["planista_refresh_incomplete"] = True
+        return
+
+    try:
+        from planista_reminders import login_reminders
+        snapshot["planista_reminders"] = (
+            login_reminders(read_only=True) if previous is not None else login_reminders()
+        )
+    except Exception:
+        # Awaria rejestru nie blokuje logowania ani pozostałych podsumowań.
+        import logging
+        logging.getLogger(__name__).exception("Nie można odczytać przypomnień Planisty")
+        snapshot["planista_refresh_incomplete"] = True
+        snapshot["planista_reminders"] = (previous or {}).get("planista_reminders", [])
+
+    try:
+        from planista_excel_auto_runtime import load_auto_state
+        from planista_excel_dual_runtime import saved_dual_conflicts
+        sources = load_auto_state()
+        snapshot["planista_excel_conflicts"] = saved_dual_conflicts(
+            sources["source_path"], sources["source_path_b"],
+        )
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Nie można odczytać konfliktów Excel Planisty")
+        snapshot["planista_refresh_incomplete"] = True
+        snapshot["planista_excel_conflicts"] = (previous or {}).get("planista_excel_conflicts", [])
+
+
 def show_login_summary(root, login: str, *, from_profile: bool = False) -> bool:
     """Pokaż jednym oknem podsumowanie logowania lub otwórz je ręcznie."""
 
@@ -477,6 +514,9 @@ def show_login_summary(root, login: str, *, from_profile: bool = False) -> bool:
                 if getattr(existing, "_wm_summary_login", "") != key:
                     reset_login_summary_session(root)
                 elif from_profile:
+                    refresher = getattr(existing, "_wm_refresh_summary", None)
+                    if callable(refresher):
+                        refresher()
                     existing.deiconify()
                     existing.lift()
                     existing.focus_set()
@@ -504,28 +544,7 @@ def show_login_summary(root, login: str, *, from_profile: bool = False) -> bool:
     except Exception:
         return False
 
-    try:
-        can_view = getattr(root, "_wm_planista_reminders_allowed", None)
-        if callable(can_view) and can_view():
-            from planista_reminders import login_reminders
-            snapshot["planista_reminders"] = login_reminders()
-    except Exception:
-        # Awaria rejestru nie blokuje logowania ani pozostałych podsumowań.
-        import logging
-        logging.getLogger(__name__).exception("Nie można odczytać przypomnień Planisty")
-
-    try:
-        can_view = getattr(root, "_wm_planista_reminders_allowed", None)
-        if callable(can_view) and can_view():
-            from planista_excel_auto_runtime import load_auto_state
-            from planista_excel_dual_runtime import saved_dual_conflicts
-            sources = load_auto_state()
-            snapshot["planista_excel_conflicts"] = saved_dual_conflicts(
-                sources["source_path"], sources["source_path_b"],
-            )
-    except Exception:
-        import logging
-        logging.getLogger(__name__).exception("Nie można odczytać konfliktów Excel Planisty")
+    _read_planista_summary(root, snapshot)
 
     if not from_profile and not _should_show_summary(snapshot):
         return False
@@ -566,17 +585,14 @@ def show_login_summary(root, login: str, *, from_profile: bool = False) -> bool:
 
     stats = ttk.Frame(outer, style="WM.TFrame")
     stats.pack(fill="x", pady=(0, 10))
-    unread = snapshot["unread_pm"]
-    active_dysp = snapshot["active_dysp"]
-    tasks = snapshot["tool_tasks"]
-    activity = snapshot["activity"]
-    for text in (
-        f"PM nieprzeczytane: {len(unread)}",
-        f"Aktywne Dyspozycje: {len(active_dysp)}",
-        f"Zadania narzędzi: {len(tasks)}",
-        f"Zmiany konta: {len(activity)}",
-    ):
-        ttk.Label(stats, text=text, style="WM.Card.TLabel", padding=(10, 6)).pack(side="left", padx=(0, 8))
+    stat_vars = [tk.StringVar(master=win) for _ in range(4)]
+    for value in stat_vars:
+        ttk.Label(stats, textvariable=value, style="WM.Card.TLabel",
+                  padding=(10, 6)).pack(side="left", padx=(0, 8))
+    checked = tk.StringVar(master=win)
+    ttk.Label(outer, textvariable=checked, style="WM.Muted.TLabel").pack(
+        anchor="w", pady=(0, 4),
+    )
 
     from ui_theme import get_theme_color
 
@@ -646,6 +662,7 @@ def show_login_summary(root, login: str, *, from_profile: bool = False) -> bool:
                                  f"Od: {message.get('from') or '—'} · {_fmt_dt(message.get('ts'))}",
                                  str(message.get("body") or message.get("tresc") or ""))
                     mark_read(login, object_id)
+                    refresh_summary()
                     return
             elif target == "history":
                 show_details(win, "Zmiana konta", entry["text"], entry.get("details", ""))
@@ -701,37 +718,105 @@ def show_login_summary(root, login: str, *, from_profile: bool = False) -> bool:
         elif y + widget.winfo_height() > canvas.canvasy(canvas.winfo_height()):
             canvas.yview_moveto((y + widget.winfo_height() - canvas.winfo_height()) / max(1, area[3]))
 
-    sections = summary_sections(snapshot)
-    for title, entries in sections:
-        heading = ttk.Label(card_list, text=title, style="WM.H1.TLabel")
-        heading.pack(fill="x", pady=(7, 4))
-        bind_wheel(heading)
-        for entry in entries:
-            fg = colors[entry["severity"]]
-            options = dict(text=entry["text"], background=background, foreground=fg,
-                           anchor="w", justify="left", padx=12, pady=7, wraplength=700)
-            if entry.get("target"):
-                row = tk.Button(
-                    card_list, **options, activebackground=background, activeforeground=fg,
-                    highlightthickness=1, highlightbackground=background, highlightcolor=focus_color,
-                    relief="flat", borderwidth=0, cursor="hand2", takefocus=True,
-                    command=lambda item=entry: open_entry(item),
-                )
-                row.bind("<Return>", lambda _event, item=row: item.invoke())
-                row.bind("<FocusIn>", lambda _event, item=row: keep_focused_visible(item))
-            else:
-                row = tk.Label(card_list, **options)
-            row.pack(fill="x", pady=(0, 4))
-            wrap_widgets.append(row)
-            bind_wheel(row)
-    if not sections:
-        ttk.Label(card_list, text="Brak spraw wymagających uwagi.", style="WM.Muted.TLabel").pack(anchor="w")
+    last_sections = None
+
+    def render(current):
+        nonlocal last_sections
+        for var, name, key_name in zip(
+            stat_vars,
+            ("PM nieprzeczytane", "Aktywne Dyspozycje", "Zadania narzędzi", "Zmiany konta"),
+            ("unread_pm", "active_dysp", "tool_tasks", "activity"),
+        ):
+            var.set(f"{name}: {len(current.get(key_name) or [])}")
+        if current.get("planista_refresh_incomplete"):
+            checked.set("Nie udało się odczytać części danych Planisty.")
+        else:
+            checked.set("Widok z: " + _now_utc().astimezone().strftime("%H:%M:%S"))
+        sections = summary_sections(current)
+        if sections == last_sections:
+            return
+        last_sections = sections
+        position = canvas.yview()[0]
+        for widget in card_list.winfo_children():
+            widget.destroy()
+        wrap_widgets.clear()
+        for title, entries in sections:
+            heading = ttk.Label(card_list, text=title, style="WM.H1.TLabel")
+            heading.pack(fill="x", pady=(7, 4))
+            bind_wheel(heading)
+            for entry in entries:
+                fg = colors[entry["severity"]]
+                options = dict(text=entry["text"], background=background, foreground=fg,
+                               anchor="w", justify="left", padx=12, pady=7, wraplength=700)
+                if entry.get("target"):
+                    row = tk.Button(
+                        card_list, **options, activebackground=background, activeforeground=fg,
+                        highlightthickness=1, highlightbackground=background, highlightcolor=focus_color,
+                        relief="flat", borderwidth=0, cursor="hand2", takefocus=True,
+                        command=lambda item=entry: open_entry(item),
+                    )
+                    row.bind("<Return>", lambda _event, item=row: item.invoke())
+                    row.bind("<FocusIn>", lambda _event, item=row: keep_focused_visible(item))
+                else:
+                    row = tk.Label(card_list, **options)
+                row.pack(fill="x", pady=(0, 4))
+                wrap_widgets.append(row)
+                bind_wheel(row)
+        if not sections:
+            ttk.Label(card_list, text="Brak spraw wymagających uwagi.", style="WM.Muted.TLabel").pack(anchor="w")
+
+        # Płótno nie zawsze zmienia szerokość przy podmianie wierszy.
+        for widget in wrap_widgets:
+            widget.configure(wraplength=max(100, canvas.winfo_width() - 34))
+        canvas.yview_moveto(position)
+
+    baseline = (snapshot.get("previous"), snapshot.get("_previous_tool_tasks", []))
+
+    def refresh_summary():
+        nonlocal snapshot
+        if not is_own_login_summary(root, login):
+            win.destroy()
+            return
+        try:
+            fresh = build_login_summary(login, save_marker=False, baseline=baseline)
+            _read_planista_summary(root, fresh, previous=snapshot)
+            render(fresh)
+            snapshot = fresh
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception("Nie można odświeżyć podsumowania")
+            checked.set("Nie udało się odświeżyć. Spróbuj ponownie.")
+
+    pending = None
+
+    def tick():
+        nonlocal pending
+        pending = None
+        if win.winfo_viewable():
+            refresh_summary()
+        if win.winfo_exists():
+            pending = win.after(_REFRESH_MS, tick)
+
+    def stop_refresh(event):
+        nonlocal pending
+        if event.widget is win and pending is not None:
+            win.after_cancel(pending)
+            pending = None
+
+    win._wm_refresh_summary = refresh_summary
+    win.bind("<F5>", lambda _event: refresh_summary(), add="+")
+    win.bind("<Destroy>", stop_refresh, add="+")
+    render(snapshot)
+    pending = win.after(_REFRESH_MS, tick)
 
     footer = ttk.Frame(outer, style="WM.TFrame")
     footer.pack(fill="x", pady=(12, 0))
     ttk.Label(footer, text="Kliknij pozycję lub wybierz ją klawiszem Tab i naciśnij Enter.",
               style="WM.Muted.TLabel").pack(side="left")
     ttk.Button(footer, text="Zamknij", command=win.destroy, style="WM.Side.TButton").pack(side="right")
+    ttk.Button(footer, text="Odśwież", command=refresh_summary, style="WM.Side.TButton").pack(
+        side="right", padx=(0, 6),
+    )
 
     try:
         win.bind("<Escape>", lambda _event: win.destroy())

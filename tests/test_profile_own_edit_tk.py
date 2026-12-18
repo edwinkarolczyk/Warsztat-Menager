@@ -104,7 +104,7 @@ def test_profile_reopens_same_login_summary_without_touching_marker(monkeypatch,
         button.invoke()
         second = root._wm_login_summary_window
         assert second is not first and second.winfo_exists()
-        assert seen_thresholds == [old, old, old]
+        assert seen_thresholds == [old, old, old, old]
         assert marker.read_bytes() == before
 
         assert not summary.show_login_summary(root, "Inny", from_profile=True)

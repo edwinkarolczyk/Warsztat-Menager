@@ -229,3 +229,97 @@ def test_planista_link_reveals_exact_order_hidden_by_filters(monkeypatch):
     assert ui.PlanistaPanel.focus_object(panel, "0072")
     assert selections == ["0072"]
     assert ui.PlanistaPanel.focus_object(panel, "brak") is False
+
+
+def test_summary_refresh_reads_current_state_without_changing_login_baseline(monkeypatch, tmp_path):
+    import os
+    import tkinter as tk
+    from tkinter import ttk
+
+    import pytest
+    import planista_excel_auto_runtime as auto
+    import planista_excel_dual_runtime as dual
+    import planista_excel_runtime as excel
+    import planista_reminders
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        if os.environ.get("WM_REQUIRE_TK_TESTS"):
+            raise
+        pytest.skip(str(exc))
+    root.active_login = "Edwin"
+    root._wm_planista_reminders_allowed = lambda: True
+    mark_path = tmp_path / "session.json"
+    monkeypatch.setattr(LSR, "_state_path", lambda: mark_path)
+    marker = LSR._now_utc()
+    LSR._save_login_marker("Edwin", marker)
+    inbox = [{"id": "p1", "subject": "Powitanie", "ts": marker.isoformat()}]
+    current = {"conflicts": [
+        {"key": "740", "A": [], "B": [], "reason": "Wymaga decyzji"},
+        {"key": "741", "A": [], "B": [], "reason": "Wymaga decyzji"},
+    ]}
+    monkeypatch.setattr(LSR, "_unread_pm", lambda who: list(inbox))
+    monkeypatch.setattr(LSR, "_active_user_dysp", lambda who: ([], []))
+    monkeypatch.setattr(LSR, "_active_tool_tasks", lambda who: [])
+    monkeypatch.setattr(LSR, "_activity_since", lambda *args: [])
+    monkeypatch.setattr(auto, "load_auto_state", lambda: {"source_path": "A.xlsx", "source_path_b": "B.xlsx"})
+    def conflicts(*args):
+        if current.get("unavailable"):
+            raise OSError("błąd rejestru")
+        return current["conflicts"]
+
+    monkeypatch.setattr(dual, "saved_dual_conflicts", conflicts)
+    monkeypatch.setattr(LSR, "_REFRESH_MS", 15)
+    monkeypatch.setattr(planista_reminders, "login_reminders", lambda **kwargs: [])
+    monkeypatch.setattr(excel, "_load_auto_payload", lambda *args: pytest.fail("Nie skanuj Exceli"))
+
+    def widgets(widget):
+        yield widget
+        for child in widget.winfo_children():
+            yield from widgets(child)
+
+    def shown(win):
+        return [w.getvar(w.cget("textvariable")) if isinstance(w, ttk.Label) and w.cget("textvariable")
+                else w.cget("text") for w in widgets(win)
+                if isinstance(w, (tk.Button, ttk.Button, ttk.Label))]
+
+    try:
+        assert LSR.show_login_summary(root, "Edwin")
+        win = root._wm_login_summary_window
+        root.update()
+        assert "PM nieprzeczytane: 1" in shown(win)
+        assert any("Konflikt 740" in text for text in shown(win))
+        assert any("Konflikt 741" in text for text in shown(win))
+        since = next(text for text in shown(win) if text.startswith("Zmiany od ostatniego logowania"))
+        state = mark_path.read_bytes()
+        current["conflicts"] = current["conflicts"][1:]
+        inbox.clear()
+        next(w for w in widgets(win) if isinstance(w, ttk.Button)
+             and w.cget("text") == "Odśwież").invoke()
+        root.update()
+        assert "PM nieprzeczytane: 0" in shown(win)
+        assert not any("Konflikt 740" in text for text in shown(win))
+        assert any("Konflikt 741" in text for text in shown(win))
+        assert since in shown(win)
+        current["unavailable"] = True
+        win._wm_refresh_summary()
+        assert any("Konflikt 741" in text for text in shown(win))
+        assert "Nie udało się odczytać części danych Planisty." in shown(win)
+        current["unavailable"] = False
+        inbox.append({"id": "p2", "subject": "Nowa wiadomość", "ts": marker.isoformat()})
+        flag = tk.BooleanVar(master=root)
+        root.after(100, lambda: flag.set(True))
+        root.wait_variable(flag)
+        assert "PM nieprzeczytane: 1" in shown(win)
+        current["conflicts"] = []
+        assert LSR.show_login_summary(root, "Edwin", from_profile=True)
+        assert root._wm_login_summary_window is win
+        root.update()
+        assert not any("Konflikt 741" in text for text in shown(win))
+        assert mark_path.read_bytes() == state
+        root.active_login = "Ktoś inny"
+        win._wm_refresh_summary()
+        assert not win.winfo_exists()
+    finally:
+        root.destroy()

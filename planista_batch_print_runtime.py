@@ -169,7 +169,7 @@ def _find_sumatra() -> Path | None:
     return next((p for p in names if p.is_file()), None)
 
 
-def _print_one_pdf(path: Path) -> str:
+def _print_one_pdf(path: Path, *, no_scale=False) -> str:
     """Zleć wydruk jednego pliku PDF, nigdy osobnych HTML."""
     if os.name != "nt":
         raise BatchPrintError(
@@ -180,7 +180,8 @@ def _print_one_pdf(path: Path) -> str:
     if sumatra is not None:
         try:
             subprocess.run(
-                [str(sumatra), "-print-to-default", "-silent", str(path)],
+                [str(sumatra), "-print-to-default", "-silent",
+                 *(["-print-settings", "paper=A4,noscale"] if no_scale else []), str(path)],
                 check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 timeout=60,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),

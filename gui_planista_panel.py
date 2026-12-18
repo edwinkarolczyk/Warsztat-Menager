@@ -690,6 +690,7 @@ class PlanistaPanel(ttk.Frame):
             )
         print_menu.add_cascade(label="Filtr wydruków", menu=print_filter)
 
+        print_menu.add_command(label="Etykiety półproduktów A4…", command=self.open_semi_labels)
         labels_menu = tk.Menu(print_menu, tearoff=False)
         print_menu.add_cascade(label="Etykiety A5", menu=labels_menu)
         labels_menu.add_command(label="Podgląd etykiet A5", command=self.preview_labels_a5)
@@ -1444,6 +1445,15 @@ class PlanistaPanel(ttk.Frame):
             )
             return
         self._print_orders(order_ids, preview=True)
+
+    def open_semi_labels(self):
+        from planista_semi_labels_ui import open_semi_labels
+
+        ids = self._selected_ids_for_pdf()
+        if not ids:
+            messagebox.showinfo("Etykiety półproduktów A4", "Zaznacz zlecenia na liście.", parent=self)
+            return
+        open_semi_labels(self, ids)
 
     def preview_labels_a5(self):
         order_ids = self._selected_ids_for_pdf()
