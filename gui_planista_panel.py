@@ -1739,9 +1739,9 @@ class PlanistaPanel(ttk.Frame):
         body.pack(fill="both", expand=True)
         sent = sum(1 for event in events if event.get("stan") == PRINT_SENT)
         versions = list(dict.fromkeys(
-            str(event.get("wersja") or "")
+            str(event.get("wersja_karty_a4") or event.get("wersja"))
             for event in events
-            if event.get("stan") == PRINT_SENT and event.get("wersja")
+            if event.get("stan") == PRINT_SENT and (event.get("wersja_karty_a4") or event.get("wersja"))
         ))
         ttk.Label(
             body,

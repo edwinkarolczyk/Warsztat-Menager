@@ -608,6 +608,16 @@ def _sync_material_dispositions(order, autor="system"):
     return [x for x in created if x]
 
 
+def _record_excel_provenance(order, meta, who):
+    """Dołącz informację o źródle do tego samego zapisu co dane zlecenia."""
+    order["planista_excel"] = dict(meta)
+    order.setdefault("historia", []).append({
+        "kiedy": datetime.now().isoformat(timespec="seconds"),
+        "kto": who,
+        "co": f"synchronizacja Excel: {meta.get('nr_zlec', '')} / {meta.get('wm_symbol', '')}",
+    })
+
+
 def create_zlecenie(
     kod_produktu,
     ilosc,
@@ -623,6 +633,7 @@ def create_zlecenie(
     allow_overproduction: bool = False,
     wmm_request_id: str = "",
     partie=None,
+    excel_provenance=None,
 ):
     from planista_order_parts import validate_parts
 
@@ -653,6 +664,8 @@ def create_zlecenie(
         zlec["korekty_polproduktow"] = {str(k): float(v) for k, v in overrides.items()}
     if braki:
         zlec["braki"] = braki
+    if excel_provenance is not None:
+        _record_excel_provenance(zlec, excel_provenance, autor)
     _write_json(_orders_dir() / f"{zlec['id']}.json", zlec)
     if auto_dyspozycje:
         _sync_execution_disposition(zlec, autor=autor)
@@ -835,8 +848,10 @@ def _replan_order(j, *, kto):
     return j
 
 
-def update_zlecenie(zlec_id, *, ilosc=None, uwagi=None, zlec_wew=None, termin=None, rzaz_mm=None, korekty_polproduktow=None, kto="system"):
+def update_zlecenie(zlec_id, *, ilosc=None, uwagi=None, zlec_wew=None, termin=None, rzaz_mm=None, korekty_polproduktow=None, expected_fields=None, excel_provenance=None, kto="system"):
     p, j, changed, requires_replan = _order_path(zlec_id), _read_json(_order_path(zlec_id)), [], False
+    if expected_fields and any(j.get(key) != value for key, value in expected_fields.items()):
+        raise ValueError("Zlecenie zmieniło się przed aktualizacją z Excela.")
     if ilosc is not None:
         new_qty = float(ilosc)
         if new_qty < 0:
@@ -868,7 +883,11 @@ def update_zlecenie(zlec_id, *, ilosc=None, uwagi=None, zlec_wew=None, termin=No
         j = _replan_order(j, kto=kto)
     if changed:
         j.setdefault("historia", []).append({"kiedy": datetime.now().isoformat(timespec="seconds"), "kto": kto, "co": "; ".join(changed)})
+    if excel_provenance is not None:
+        _record_excel_provenance(j, excel_provenance, kto)
+    if changed or excel_provenance is not None:
         _write_json(p, j)
+    if changed:
         _sync_execution_disposition(j, autor=kto)
         _sync_material_dispositions(j, autor=kto)
     return j

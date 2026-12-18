@@ -7,6 +7,8 @@ from math import ceil, isfinite
 import re
 from statistics import median
 
+from planista_holidays import is_workday, weekday_holidays_between
+
 MIN_SAMPLES = 3
 BUFFER_DAYS = 2
 _ACTIVE = {"nowe", "w przygotowaniu", "w trakcie", "w_trakcie"}
@@ -191,7 +193,8 @@ def record_finish(order, when=None):
 def _weekday_span(start, finish):
     days = (finish - start).days
     weeks, rest = divmod(days, 7)
-    return max(1, weeks * 5 + sum((start.weekday() + i) % 7 < 5 for i in range(rest)))
+    weekdays = weeks * 5 + sum((start.weekday() + i) % 7 < 5 for i in range(rest))
+    return max(1, weekdays - weekday_holidays_between(start, finish))
 
 
 def _sample(order):
@@ -214,6 +217,11 @@ def _sample(order):
     return number(order.get("ilosc")), _weekday_span(start.date(), done.date()), reliable, wait
 
 
+def uses_catalog_timing(order):
+    """Nie mieszaj prób dla lokalnie zmienionego składu z kartotekowym BOM."""
+    return "lokalny_sklad" not in order and (number(order.get("rewizja_planu")) or 1) < 2
+
+
 def samples(orders, code, version):
     code, version = str(code or "").strip(), str(version or "").strip()
     if not code or not version:
@@ -222,7 +230,7 @@ def samples(orders, code, version):
     for order in orders:
         if str(order.get("produkt") or "").strip() != code or str(order.get("version") or "").strip() != version:
             continue
-        if _status(order) not in _DONE:
+        if _status(order) not in _DONE or not uses_catalog_timing(order):
             continue
         row = _sample(order)
         if row:
@@ -242,11 +250,11 @@ def product_statistics(rows):
 
 
 def _subtract_weekdays(day, count):
-    while day.weekday() >= 5:
+    while not is_workday(day):
         day -= timedelta(days=1)
     while count:
         day -= timedelta(days=1)
-        if day.weekday() < 5:
+        if is_workday(day):
             count -= 1
     return day
 
@@ -278,8 +286,9 @@ def recommendation(rows, quantity, due, *, today=None):
     if latest is None:
         return f"Za mało historii z zapisanym startem: {count}/{MIN_SAMPLES} podobnych zleceń."
     warning = " · sugerowana data już minęła" if latest < (today or date.today()) else ""
-    return (f"Zacznij najpóźniej {latest:%d.%m.%Y} · {typical} dni + {BUFFER_DAYS} dni zapasu"
-            f" · {count} zleceń{warning}\nDni liczone pon.–pt., bez kalendarza świąt.")
+    duration = "1 dzień" if typical == 1 else f"{typical} dni"
+    return (f"Zacznij najpóźniej {latest:%d.%m.%Y} · {duration} + {BUFFER_DAYS} dni zapasu"
+            f" · {count} zleceń{warning}\nDni liczone pon.–pt., bez świąt ustawowych; nie uwzględniają grafiku zakładu.")
 
 
 def milestones(order, print_events):

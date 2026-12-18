@@ -31,7 +31,7 @@ def _install_order_editor() -> None:
     from ui_context_help import SearchableCombobox, add_help_button
     from planista_catalog_draft import CatalogDraft
     from planista_production_timing import (
-        can_start, first_progress, production_status, recommendation, samples, timestamp,
+        can_start, first_progress, production_status, recommendation, samples, timestamp, uses_catalog_timing,
     )
     from planista_production_timing_ui import confirm_order_start, show_order_history
 
@@ -519,6 +519,9 @@ def _install_order_editor() -> None:
             state = str(order.get("status") or "").casefold()
             if state not in {"nowe", "w przygotowaniu", "w trakcie", "w_trakcie"} or order.get("archiwum"):
                 timing_note.set("")
+                return
+            if not uses_catalog_timing(order):
+                timing_note.set("Brak sugestii startu dla lokalnie zmienionego składu.")
                 return
             key = (order.get("produkt"), order.get("version"))
             if timing_snapshot is None or timing_snapshot[0] != key:

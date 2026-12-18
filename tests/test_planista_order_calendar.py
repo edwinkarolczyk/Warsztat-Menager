@@ -256,3 +256,12 @@ def test_calendar_colors_holiday_name_and_preserves_order_click(monkeypatch, lig
         assert view.entries[date(2026, 12, 26)][0].kind == "Termin"
     finally:
         root.destroy()
+
+
+
+def test_calendar_does_not_show_catalog_suggestion_for_a_local_revision():
+    ordinary = _order("0001")
+    local = _order("0002", rewizja_planu=2, lokalny_sklad={"X": {}})
+    result, _ = cal.order_entries([ordinary, local, *_histories()], {}, today=date(2026, 4, 1), include_starts=True)
+    assert sorted(row.order_id for entries in result.values() for row in entries if row.kind == "Termin") == ["0001", "0002"]
+    assert [row.order_id for entries in result.values() for row in entries if row.kind.startswith("Start")] == ["0001"]

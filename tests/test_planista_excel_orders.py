@@ -116,7 +116,6 @@ def test_explicit_duplicate_conflict_can_create_separate_order(monkeypatch):
     item = plan["items"][0]
 
     created = []
-    provenance = []
 
     monkeypatch.setattr(sync.ZL, "list_zlecenia", lambda: [])
     monkeypatch.setattr(
@@ -128,11 +127,6 @@ def test_explicit_duplicate_conflict_can_create_separate_order(monkeypatch):
             [],
         ),
     )
-    monkeypatch.setattr(
-        sync,
-        "_write_order_provenance",
-        lambda order_id, meta, *, autor: provenance.append((order_id, meta, autor)) or {},
-    )
 
     result = sync.resolve_conflict_create(payload, item, autor="test")
 
@@ -140,7 +134,7 @@ def test_explicit_duplicate_conflict_can_create_separate_order(monkeypatch):
     assert created[0][0] == "1.327.50"
     assert created[0][1] == 100
     assert created[0][2]["zlec_wew"] == "659"
-    assert provenance[0][1]["identity"].endswith("|wiersz:4")
+    assert created[0][2]["excel_provenance"]["identity"].endswith("|wiersz:4")
 
 
 def test_explicit_duplicate_conflict_can_link_existing_order(monkeypatch):
@@ -163,9 +157,9 @@ def test_explicit_duplicate_conflict_can_link_existing_order(monkeypatch):
 
     monkeypatch.setattr(sync.ZL, "list_zlecenia", lambda: [existing])
     monkeypatch.setattr(
-        sync,
-        "_write_order_provenance",
-        lambda order_id, meta, *, autor: provenance.append((order_id, meta, autor)) or {},
+        sync.ZL,
+        "update_zlecenie",
+        lambda order_id, **kwargs: provenance.append((order_id, kwargs["excel_provenance"], kwargs["kto"])) or {},
     )
 
     result = sync.resolve_conflict_link(payload, item, "000902", autor="test")
@@ -191,9 +185,9 @@ def test_duplicate_conflict_can_link_legacy_imported_order(monkeypatch):
     provenance = []
     monkeypatch.setattr(sync.ZL, "list_zlecenia", lambda: [legacy])
     monkeypatch.setattr(
-        sync,
-        "_write_order_provenance",
-        lambda order_id, meta, *, autor: provenance.append((order_id, meta, autor)) or {},
+        sync.ZL,
+        "update_zlecenie",
+        lambda order_id, **kwargs: provenance.append((order_id, kwargs["excel_provenance"], kwargs["kto"])) or {},
     )
 
     result = sync.resolve_conflict_link(payload, item, "000903", autor="test")
@@ -295,7 +289,6 @@ def test_apply_requires_explicit_approval_and_writes_provenance(monkeypatch):
         sync.apply_order_sync(payload, plan, approved_identities=set())
 
     created = []
-    provenance = []
 
     def fake_create(product, qty, **kwargs):
         created.append((product, qty, kwargs))
@@ -303,11 +296,6 @@ def test_apply_requires_explicit_approval_and_writes_provenance(monkeypatch):
 
     monkeypatch.setattr(sync.ZL, "list_zlecenia", lambda: [])
     monkeypatch.setattr(sync.ZL, "create_zlecenie", fake_create)
-    monkeypatch.setattr(
-        sync,
-        "_write_order_provenance",
-        lambda order_id, meta, *, autor: provenance.append((order_id, meta, autor)) or {},
-    )
 
     result = sync.apply_order_sync(
         payload,
@@ -320,10 +308,9 @@ def test_apply_requires_explicit_approval_and_writes_provenance(monkeypatch):
     assert created[0][0] == "1.327.50"
     assert created[0][2]["zlec_wew"] == "659"
     assert created[0][2]["termin"] == "2026-09-14"
-    assert provenance[0][0] == "000777"
-    assert provenance[0][1]["nr_zlec"] == "659"
-    assert provenance[0][1]["wm_symbol"] == "1.327.50"
-    assert "source_row" not in provenance[0][1]
+    assert created[0][2]["excel_provenance"]["nr_zlec"] == "659"
+    assert created[0][2]["excel_provenance"]["wm_symbol"] == "1.327.50"
+    assert "source_row" not in created[0][2]["excel_provenance"]
 
 
 def test_apply_rechecks_duplicate_before_create(monkeypatch):
@@ -386,3 +373,34 @@ def test_1900_excel_date_is_a_non_resolvable_import_conflict():
         sync.resolve_conflict_create(payload, item)
     with pytest.raises(sync.ExcelOrderSyncError, match="błędną datą Excel"):
         sync.resolve_conflict_link(payload, item, "000999")
+
+
+def test_transaction_writes_excel_source_once_and_keeps_wmm_progress(tmp_path, monkeypatch):
+    import zlecenia_progress as progress
+
+    path = tmp_path / "0042.json"
+    existing = {"id": "0042", "produkt": "1.327.50", "status": "w trakcie", "ilosc": 10,
+                "wykonano": 1, "postep_operacji_polproduktow": {"SUR": {"Cięcie": 8}},
+                "termin": "2026-12-21", "historia": [{"co": "operacja z WMM"}]}
+    write = sync.ZL._write_json
+    write(path, existing)
+    calls = []
+
+    def spy(target, data):
+        if target == path:
+            calls.append(target)
+        return write(target, data)
+
+    monkeypatch.setattr(sync.ZL, "_order_path", lambda _id: path)
+    monkeypatch.setattr(sync.ZL, "_write_json", spy)
+    monkeypatch.setattr(sync.ZL, "_sync_execution_disposition", lambda *a, **k: None)
+    monkeypatch.setattr(progress, "_sync_material_dispositions", lambda *a, **k: None)
+    meta = {"nr_zlec": "42", "wm_symbol": "1.327.50"}
+    progress.update_zlecenie("0042", termin="2026-12-22",
+                             expected_fields={"termin": "2026-12-21"}, excel_provenance=meta)
+    assert calls == [path]
+    actual = sync.ZL._read_json(path)
+    assert actual["wykonano"] == 1
+    assert actual["postep_operacji_polproduktow"] == existing["postep_operacji_polproduktow"]
+    assert actual["planista_excel"] == meta and actual["termin"] == "2026-12-22"
+    assert actual["historia"][0] == existing["historia"][0]

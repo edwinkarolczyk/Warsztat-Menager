@@ -52,7 +52,7 @@ def test_product_card_and_order_history(tmp_path, monkeypatch):
         card = host.winfo_children()[0]
         card.tree_pr.selection_set(card.tree_pr.get_children()[0])
         root.update()
-        assert "20 szt. · 2 dni · próba: 3" == card.pr_timing_text.get()
+        assert "20 szt. · 1 dni · próba: 3" == card.pr_timing_text.get()
         assert not card.pr_draft.pending
         card.pr_timing_button.invoke()
         root.update()
@@ -75,7 +75,7 @@ def test_product_card_and_order_history(tmp_path, monkeypatch):
         wizard.setvar(term.cget("textvariable"), "15-01-27")
         root.update()
         hint = next(widget for widget in form.grid_slaves(row=9) if isinstance(widget, ttk.Label))
-        assert "11.01.2027" in hint.getvar(hint.cget("textvariable"))
+        assert "12.01.2027" in hint.getvar(hint.cget("textvariable"))
         wizard.destroy()
         assert path.read_bytes() == before
 

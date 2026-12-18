@@ -51,3 +51,18 @@ def _holiday_dates(year):
 def holiday_name(day):
     """Zwróć nazwę święta lub pusty tekst; weekendy liczymy w widoku."""
     return _holiday_dates(day.year).get(day, "")
+
+
+
+def is_workday(day):
+    """Kalendarz planistyczny: pon.–pt., z pominięciem polskich świąt."""
+    return day.weekday() < 5 and not holiday_name(day)
+
+
+def weekday_holidays_between(start, finish):
+    """Święta w dni powszednie w przedziale [start, finish)."""
+    return sum(
+        start <= day < finish and day.weekday() < 5
+        for year in range(start.year, finish.year + 1)
+        for day in _holiday_dates(year)
+    )

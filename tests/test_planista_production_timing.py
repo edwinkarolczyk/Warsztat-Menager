@@ -42,10 +42,10 @@ def test_product_statistics_and_recommendations_do_not_mix_versions_or_estimates
     records = timing.samples([*mixed_codes, approx, order(), order(
         production_start_after_progress=True, production_started_at=stamp(6), historia=approx["historia"],
     )], "R1", "2.0")
-    assert timing.product_statistics(records) == [(20.0, True, 1, 2, 3), (20.0, False, 2, 3, 2)]
+    assert timing.product_statistics(records) == [(20.0, True, 1, 1, 3), (20.0, False, 2, 2, 2)]
     assert "1/3" in timing.recommendation(records, 20, "16-04-26")
     due = timing.recommendation(records + records[:1] * 2, 20, "2026-04-18", today=date(2026, 4, 1))
-    assert "13.04.2026" in due and "2 dni + 2 dni" in due and "3 zleceń" in due
+    assert "14.04.2026" in due and "1 dzień + 2 dni" in due and "3 zleceń" in due
     assert "0/3" in timing.recommendation(records * 3, 100, "2026-04-18")
 
 
@@ -150,3 +150,15 @@ def test_first_partial_cut_changes_status_without_claiming_a_start_time(tmp_path
         assert timing.production_status(item) == protected
         timing.advance_on_operation(item, who="Edwin", when="2026-12-18T07:00:00")
         assert item["status"] == protected and "historia" not in item
+
+
+
+def test_suggestion_excludes_statutory_holidays_and_local_revisions():
+    baseline = order(historia=[], production_started_at="2026-11-02T08:00:00+01:00",
+                     production_finished_at="2026-11-09T14:00:00+01:00")
+    revised = order(**{**baseline, "rewizja_planu": 2, "lokalny_sklad": {"NOWY": {}}})
+    assert timing.samples([revised] * 3, "R1", "2.0") == []
+    rows = timing.samples([baseline] * 3 + [revised], "R1", "2.0")
+    assert timing.suggested_start(rows, 20, "2026-12-29") == (date(2026, 12, 16), 5, 3)
+    assert timing._weekday_span(date(2026, 12, 23), date(2026, 12, 29)) == 2
+    assert timing._subtract_weekdays(date(2026, 12, 24), 1) == date(2026, 12, 22)

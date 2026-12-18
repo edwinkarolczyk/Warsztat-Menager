@@ -21,6 +21,7 @@ from gui_planista import _work_order_html, _work_order_output_path
 from planista_auto_print_runtime import _find_browser
 from planista_print_history import (
     PRINT_ERROR, PRINT_SENT, begin_print_attempts, finish_print_attempts,
+    snapshot_a4_cards, verified_a4_dispatch,
 )
 
 
@@ -205,14 +206,15 @@ def dispatch_batch_print(
     source: str = "Planista – wydruk zbiorczy", confirmed_retry_ids=(),
 ) -> Path:
     """Wspólne zadanie PDF, lecz odrębna historia dla każdego zlecenia."""
-    rows = _validated_orders(orders)
+    rows = snapshot_a4_cards(_validated_orders(orders))
     token = begin_print_attempts(
         rows, user=user, source=source, confirmed_retry_ids=confirmed_retry_ids,
     )
     path = None
     try:
         path = prepare_batch_pdf(rows)
-        method = _print_one_pdf(path)
+        with verified_a4_dispatch(rows, source=source):
+            method = _print_one_pdf(path)
     except Exception as exc:
         try:
             finish_print_attempts(

@@ -342,6 +342,7 @@ def update_zlecenie(
     version_change=None,
     semi_target_patch=None,
     work_revision=None,
+    excel_provenance=None,
     kto="system",
 ):
     from math import isfinite
@@ -355,7 +356,7 @@ def update_zlecenie(
 
         if przelicz_bom or any(value is not None for value in (
             ilosc, uwagi, zlec_wew, termin, rzaz_mm, korekty_polproduktow,
-            allow_overproduction, partie, version_change, semi_target_patch,
+            allow_overproduction, partie, version_change, semi_target_patch, excel_provenance,
         )):
             raise ValueError("Zatwierdź rewizję osobno od innych zmian.")
         code, value, add, token = work_revision
@@ -466,6 +467,24 @@ def update_zlecenie(
             for code in order["postep_operacji_partii"]:
                 if _f((previous.get(code) or {}).get("potrzeba")) != _f((candidate.get(code) or {}).get("potrzeba")):
                     raise ValueError(f"{code}: nie można zmienić ilości po odhaczeniu operacji w partii.")
+        elif not (order.get("partie") or previous_layout.get("partie")):
+            import planista_semi_progress_runtime as PS
+
+            previous = PS._full_semi_targets(previous_layout)
+            candidate = PS._full_semi_targets({**order, "korekty_polproduktow": vals})
+            baseline = PS._preview_stock_baseline(previous_layout, previous)
+            made = previous_layout.get("wykonano_polprodukty") or {}
+            operations = previous_layout.get("postep_operacji_polproduktow") or {}
+            for code in made.keys() | operations.keys():
+                before = _f((previous.get(code) or {}).get("potrzeba"))
+                after = _f((candidate.get(code) or {}).get("potrzeba"))
+                if after + 1e-9 >= before:
+                    continue
+                op_rows = operations.get(code) or {}
+                done = max(_f(made.get(code)), max((_f(v) for v in op_rows.values()), default=0.0))
+                from_stock = min(after, max(0.0, _f(baseline.get(code))))
+                if done > after - from_stock + 1e-9:
+                    raise ValueError(f"{code}: nie można obniżyć planu poniżej zgłoszonego postępu ({done:g} szt.).")
         order["korekty_polproduktow"] = vals
         replan = True
         changed.append("korekty półproduktów")
@@ -552,10 +571,13 @@ def update_zlecenie(
                 "co": "; ".join(changed),
             }
         )
+    if excel_provenance is not None:
+        ZL._record_excel_provenance(order, excel_provenance, kto)
+    if changed or excel_provenance is not None:
         ZL._write_json(p, order)
-        if changed != ["podział na partie"]:
-            ZL._sync_execution_disposition(order, autor=kto)
-            _sync_material_dispositions(order, kto)
+    if changed and changed != ["podział na partie"]:
+        ZL._sync_execution_disposition(order, autor=kto)
+        _sync_material_dispositions(order, kto)
     return order
 
 
@@ -604,7 +626,16 @@ def report_wykonano(zlec_id, wykonano, kto="system"):
     """Zapisz postęp produkcji bez rozliczania magazynu."""
     p = ZL._order_path(zlec_id)
     order = ZL._read_json(p)
+    from math import isfinite
+    from planista_operation_undo import is_closed
+
     old, new = _f(order.get("wykonano")), float(wykonano)
+    if not isfinite(new):
+        raise ValueError("Wykonana ilość musi być skończoną liczbą.")
+    if is_closed(order):
+        if new == old and str(order.get("status", "")).casefold() == "zakończone":
+            return order  # Bezpieczne ponowienie zapisu ostatniej sztuki.
+        raise ValueError("Nie można zgłosić wykonania zamkniętego lub anulowanego zlecenia.")
     qty = _f(order.get("ilosc"))
 
     if new < old:

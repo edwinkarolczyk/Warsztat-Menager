@@ -530,7 +530,11 @@ def _work_order_html(order):
     from config_manager import ConfigManager
     from planista_order_parts import cutting_parts, part_diagrams_enabled, saved_parts
 
-    diagrams = part_diagrams_enabled(ConfigManager())
+    from planista_print_history import A4_DIAGRAMS_SNAPSHOT
+
+    diagrams = order.get(A4_DIAGRAMS_SNAPSHOT)
+    if diagrams is None:
+        diagrams = part_diagrams_enabled(ConfigManager())
     parts = saved_parts(order)
     if not parts:
         return _work_order_html_single(order, show_part_diagrams=diagrams)

@@ -340,8 +340,7 @@ def install(impl: Any) -> None:
                     if number is not None:
                         updated = _complete_batch(current, order_path, number, semi_code, operation, author, marker)
                         return _mobile_order(impl, updated)
-                    from planista_order_parts import saved_parts
-                    if saved_parts(current) or current.get("postep_operacji_partii"):
+                    if current.get("partie") or current.get("postep_operacji_partii"):
                         raise ValueError("To zlecenie jest podzielone. Wybierz partię w aktualnym WMM.")
                     updated = PS._complete_polprodukt_operation_unlocked(
                         order_id,

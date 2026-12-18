@@ -180,8 +180,10 @@ def dispatch_work_order_print(
     """Wyślij kartę A4 i zapisz wynik; 'Wysłano' nie oznacza wydruku fizycznego."""
     from planista_print_history import (
         PRINT_ERROR, PRINT_SENT, begin_print_attempts, finish_print_attempts,
+        snapshot_a4_cards, verified_a4_dispatch,
     )
 
+    order = snapshot_a4_cards([order])[0]
     token = begin_print_attempts(
         [order], user=user, source=source, confirmed_retry_ids=confirmed_retry_ids,
     )
@@ -192,7 +194,8 @@ def dispatch_work_order_print(
             raise AutoPrintError(
                 f"Karta została zapisana: {path}. Automatyczny druk jest obsługiwany w Windows."
             )
-        method = _windows_print(path)
+        with verified_a4_dispatch([order], source=source):
+            method = _windows_print(path)
     except Exception as exc:
         try:
             finish_print_attempts([order], PRINT_ERROR, user=user, source=source,

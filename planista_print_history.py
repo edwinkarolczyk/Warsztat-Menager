@@ -9,6 +9,8 @@ Dla zleceń starszych niż rejestr zachowujemy 'Brak informacji'.
 
 from __future__ import annotations
 
+from contextlib import ExitStack, contextmanager
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -57,6 +59,85 @@ def order_print_fingerprint(order: dict) -> str:
         view["wydruk_partii_format"] = 5
     payload = json.dumps(view, ensure_ascii=False, sort_keys=True, default=str)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+# Only in an in-memory render snapshot; never written to an order file.
+A4_DIAGRAMS_SNAPSHOT = "__wm_a4_diagrams"
+_A4_PART_CONTENT_FIELDS = (
+    "postep_operacji_partii", "postep_operacji_polproduktow",
+    "wykonano_polprodukty", "polprodukty_z_magazynu_baza", "korekty_polproduktow",
+    "lokalny_sklad",
+)
+
+
+def _a4_diagrams_enabled() -> bool:
+    from planista_order_parts import part_diagrams_enabled
+    return part_diagrams_enabled(ConfigManager())
+
+
+def snapshot_a4_cards(orders):
+    """Freeze the order payload and the shared render setting for one print job."""
+    diagrams = _a4_diagrams_enabled()
+    return [dict(deepcopy(order), **{A4_DIAGRAMS_SNAPSHOT: diagrams}) for order in orders]
+
+
+def a4_content_fingerprint(order: dict, *, diagrams=None) -> str:
+    """Compare visible order content/settings rather than delivery time or log fields."""
+    from planista_order_parts import saved_parts
+
+    if diagrams is None:
+        diagrams = order.get(A4_DIAGRAMS_SNAPSHOT)
+        if diagrams is None:
+            diagrams = _a4_diagrams_enabled()
+    view = {
+        "zamowienie": order_print_fingerprint(order),
+        "rysunki": bool(diagrams) and not (order.get("partie") and not saved_parts(order)),
+        "nazwa_produktu": str(order.get("produkt_nazwa") or order.get("nazwa_produktu") or "").strip(),
+        "kod_produktu": str(order.get("produkt") or order.get("product_code") or "").strip(),
+    }
+    # Operation checkmarks/amounts are rendered on part sheets only.
+    if saved_parts(order):
+        view["postep_partii"] = {field: order.get(field) or {} for field in _A4_PART_CONTENT_FIELDS}
+    payload = json.dumps(view, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+@contextmanager
+def _check_a4_cards(orders, *, source):
+    """Ensure queued cards match the latest saved data; share locks with revisions."""
+    import zlecenia_logika as ZL
+
+    with ExitStack() as locks:
+        if source != "Excel przed akceptacją":
+            diagrams = _a4_diagrams_enabled()
+            for order in sorted(orders, key=lambda row: str(row["id"])):
+                key = str(order["id"]).strip()
+                if A4_DIAGRAMS_SNAPSHOT in order and order[A4_DIAGRAMS_SNAPSHOT] != diagrams:
+                    raise ValueError("Ustawienie rysunków rozkroju zmieniło się. Przygotuj kartę A4 ponownie.")
+                if not key.isascii() or not key.isdigit():
+                    continue
+                opath = ZL._order_path(key)
+                if opath.is_file():
+                    locks.enter_context(file_write_lock(opath, label="treści drukowanego zlecenia"))
+                    saved = ZL._read_json(opath)
+                    if saved.get("rewizja_planu") != order.get("rewizja_planu"):
+                        raise ValueError(f"{key}: zmieniła się rewizja karty. Odśwież i przygotuj PDF ponownie.")
+                    if a4_content_fingerprint(saved, diagrams=diagrams) != a4_content_fingerprint(order, diagrams=diagrams):
+                        raise ValueError(f"{key}: zmieniła się treść karty A4. Odśwież i przygotuj PDF ponownie.")
+        yield
+
+
+@contextmanager
+def verified_a4_dispatch(orders, *, source):
+    """Trzymaj blokady zleceń od końcowej kontroli do przekazania zadania."""
+    with _check_a4_cards(orders, source=source):
+        yield
+
+
+def recheck_a4_cards(orders, *, source):
+    """Also reject an obsolete card if a save happened during PDF/HTML generation."""
+    with _check_a4_cards(orders, source=source):
+        pass
 
 
 def _load(path: Path) -> dict:
@@ -143,6 +224,7 @@ def record_print_event(
             "uzytkownik": str(user or "system"),
             "zrodlo": str(source or "Planista"),
             "wersja": order_print_fingerprint(order),
+            "wersja_karty_a4": a4_content_fingerprint(order),
             "szczegoly": str(details or ""),
         }
         events.append(event)
@@ -176,6 +258,7 @@ def _attempt_event(order, state, *, user, source, details, token):
         "czas": datetime.now().astimezone().isoformat(timespec="seconds"),
         "stan": state, "uzytkownik": str(user or "system"),
         "zrodlo": str(source or "Planista"), "wersja": order_print_fingerprint(order),
+        "wersja_karty_a4": a4_content_fingerprint(order),
         "szczegoly": str(details or ""), "proba": token,
     }
 
@@ -192,22 +275,8 @@ def begin_print_attempts(orders, *, user, source, confirmed_retry_ids=()) -> str
     if not path.exists():
         from zlecenia_logika import list_zlecenia
         ensure_print_registry(list_zlecenia())
-    # Ta sama kolejność blokad co przy rewizji: najpierw zlecenie, potem historia.
-    # Gotowy podgląd starej karty nie może trafić do kolejki po zatwierdzeniu R02.
-    from contextlib import ExitStack
-    import zlecenia_logika as ZL
-
-    with ExitStack() as locks:
-        if source != "Excel przed akceptacją":
-            for key, order in sorted(zip(keys, rows)):
-                if not key.isascii() or not key.isdigit():
-                    continue
-                opath = ZL._order_path(key)
-                if opath.is_file():
-                    locks.enter_context(file_write_lock(opath, label="rewizji drukowanego zlecenia"))
-                    saved = ZL._read_json(opath)
-                    if saved.get("rewizja_planu") != order.get("rewizja_planu"):
-                        raise ValueError(f"{key}: zmieniła się rewizja karty. Odśwież i przygotuj PDF ponownie.")
+    # Ta sama kolejność blokad co przy rewizji: zlecenie, potem historia.
+    with _check_a4_cards(rows, source=source):
         with file_write_lock(path, label="historii wydruków zleceń"):
             data = _load(path)
             for key in keys:
@@ -244,9 +313,14 @@ def finish_print_attempts(orders, state, *, user, source, details="", token):
             events = data["orders"].get(_attempt_key(order, source))
             if not events or events[-1].get("proba") != token or events[-1].get("stan") != PRINT_PENDING:
                 continue
-            events.append(_attempt_event(
+            event = _attempt_event(
                 order, state, user=user, source=source, details=details, token=token,
-            ))
+            )
+            # Result describes what was queued, never a later control/config state.
+            for field in ("wersja", "wersja_karty_a4"):
+                if field in events[-1]:
+                    event[field] = events[-1][field]
+            events.append(event)
             changed = True
         if changed:
             _save(path, data)
@@ -260,8 +334,11 @@ def print_status(order: dict, registry: dict | None = None, *, now=None) -> str:
         return PRINT_UNKNOWN if oid in data.get("legacy_ids", []) else PRINT_NEW
     last = events[-1]
     state = _event_state(last, now=now)
-    if state == PRINT_SENT and last.get("wersja") != order_print_fingerprint(order):
-        return PRINT_CHANGED
+    if state == PRINT_SENT:
+        recorded = last.get("wersja_karty_a4")
+        fresh = a4_content_fingerprint(order) if recorded else order_print_fingerprint(order)
+        if (recorded or last.get("wersja")) != fresh:
+            return PRINT_CHANGED
     if state in {PRINT_SENT, PRINT_PENDING, PRINT_UNCONFIRMED, PRINT_ERROR}:
         return state
     return PRINT_UNKNOWN

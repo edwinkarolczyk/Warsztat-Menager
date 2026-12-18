@@ -474,44 +474,6 @@ def build_order_sync_plan(payload: dict, orders: list[dict] | None = None) -> di
     }
 
 
-def _orders_dir() -> Path:
-    return Path(ConfigManager().path_data()) / "zlecenia"
-
-
-def _write_order_provenance(order_id: str, meta: dict, *, autor: str) -> dict:
-    path = _orders_dir() / f"{order_id}.json"
-    if not path.is_file():
-        raise ExcelOrderSyncError(f"Nie znaleziono zlecenia WM {order_id} po zapisie.")
-    try:
-        order = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ExcelOrderSyncError(f"Nie można odczytać zlecenia WM {order_id}: {exc}") from exc
-    if not isinstance(order, dict):
-        raise ExcelOrderSyncError(f"Zlecenie WM {order_id} ma nieprawidłowy format.")
-
-    order[PROVENANCE_FIELD] = dict(meta)
-    order.setdefault("historia", []).append(
-        {
-            "kiedy": datetime.now().isoformat(timespec="seconds"),
-            "kto": autor,
-            "co": f"synchronizacja Excel: {meta.get('nr_zlec', '')} / {meta.get('wm_symbol', '')}",
-        }
-    )
-    temp = path.with_name(path.name + ".excel-sync.tmp")
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temp.write_text(json.dumps(order, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(temp, path)
-    except OSError as exc:
-        try:
-            temp.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise ExcelOrderSyncError(f"Nie można zapisać pochodzenia Excel dla zlecenia {order_id}: {exc}") from exc
-    return order
-
-
-
 def conflict_link_candidates(item: dict, orders: list[dict] | None = None) -> list[dict]:
     """Zwróć bezpiecznych kandydatów do ręcznego połączenia konfliktu."""
     current_orders = list(ZL.list_zlecenia() if orders is None else orders)
@@ -597,7 +559,10 @@ def resolve_conflict_link(
         dict(item.get("row") or {}),
         identity=target_identity,
     )
-    _write_order_provenance(order_id, meta, autor=autor)
+    ZL.update_zlecenie(
+        order_id, kto=autor, excel_provenance=meta,
+        expected_fields={PROVENANCE_FIELD: current.get(PROVENANCE_FIELD), "produkt": current.get("produkt")},
+    )
     return {"order_id": order_id, "identity": target_identity, "status": "ok"}
 
 
@@ -661,9 +626,9 @@ def apply_order_sync(
                 autor=autor,
                 zlec_wew=item["nr_zlec"],
                 termin=item["termin"],
+                excel_provenance=source_meta,
             )
             order_id = _text(order.get("id"))
-            _write_order_provenance(order_id, source_meta, autor=autor)
             results.append(
                 {
                     "identity": item["identity"],
@@ -689,13 +654,15 @@ def apply_order_sync(
                 f"Zlecenie WM {order_id} zmieniło status i jest teraz chronione przed automatyczną aktualizacją."
             )
 
-        kwargs = {"kto": autor}
+        expected = {key: current.get(key) for key in (PROVENANCE_FIELD, "status", "produkt")}
+        kwargs = {"kto": autor, "excel_provenance": source_meta, "expected_fields": expected}
         if "Ilość" in list(item.get("changes") or []):
             kwargs["ilosc"] = item["ilosc"]
+            expected["ilosc"] = current.get("ilosc")
         if "Data wysyłki" in list(item.get("changes") or []):
             kwargs["termin"] = item["termin"]
+            expected["termin"] = current.get("termin")
         ZL.update_zlecenie(order_id, **kwargs)
-        _write_order_provenance(order_id, source_meta, autor=autor)
         results.append(
             {
                 "identity": item["identity"],

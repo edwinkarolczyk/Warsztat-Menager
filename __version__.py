@@ -1,3 +1,4 @@
+# 10.14: WM 1.16.9 - poprawki po audycie Planisty: Excel, wykonanie, wydruki i kalendarz.
 # 10.13: WM 1.16.8 - symbol produktu na etykiecie i druk etykiet w edycji zlecenia.
 # 10.12: WM 1.16.7 - produkt końcowy na etykietach półproduktów.
 # 10.11: WM 1.16.6 - etykiety półproduktów na A4 i odświeżane podsumowanie.
@@ -97,7 +98,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.16.8"
+__version__ = "1.16.9"
 
 
 def get_version() -> str:

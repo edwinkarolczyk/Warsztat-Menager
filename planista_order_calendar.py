@@ -82,7 +82,8 @@ def order_entries(orders, products, *, today, include_starts=False):
         )
         entries[due].append(CalendarEntry(**params, overdue=due < today and not finished))
         if (include_starts and not finished and not done and timing.can_start(row)
-                and normalized in {"nowe", "w przygotowaniu"} and not timing.first_progress(row)):
+                and normalized in {"nowe", "w przygotowaniu"} and not timing.first_progress(row)
+                and timing.uses_catalog_timing(row)):
             key = code, version
             if key not in history:
                 history[key] = timing.samples(grouped[key], *key)
@@ -302,7 +303,7 @@ class OrderCalendar(ttk.Frame):
         holiday = f"  ·  {name}" if name else ""
         self.day_label.configure(text=f"{WEEKDAYS[chosen.weekday()]}  {chosen:%d.%m.%Y}{today}{holiday}   ·   {counts}")
         self.help.configure(text="Nie udało się odczytać zleceń" if self._load_failed else
-                            "Starty: pon.–pt. · bez korekty na święta" if self.start_var.get() else
+                            "Starty: pon.–pt. · bez świąt ustawowych" if self.start_var.get() else
                             f"Aktywne bez terminu: {self.missing}" if self.missing else "")
         self.tree.delete(*self.tree.get_children())
         self._entry_by_item.clear()

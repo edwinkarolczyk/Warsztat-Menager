@@ -382,6 +382,10 @@ def load_production_plan(path, sheet_name: str = "PLAN 2026", *, today=None) -> 
             if proposed:
                 rollover_source, explicit_date = explicit_date, proposed
                 explicit_date_year_inferred = True
+        if (explicit_date_year_inferred and not rollover_source
+                and explicit_date[:4] != str(reference_date.year)):
+            # Niezmieniony dzień/miesiąc nie może sam przeskoczyć do przyszłego roku.
+            rollover_source = str(raw_date_value).strip()
         invalid_1900_date = False
         if explicit_date:
             try:

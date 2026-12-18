@@ -40,8 +40,8 @@ def product_statistics_dialog(parent, code, version):
     dialog.geometry("800x350")
     body = ttk.Frame(dialog, padding=12)
     body.pack(fill="both", expand=True)
-    ttk.Label(body, text="Mediana dla zakończonych zleceń tej wersji produktu.").pack(anchor="w")
-    ttk.Label(body, text=("Dni pon.–pt., z przerwami w realizacji; nie są to roboczogodziny. "
+    ttk.Label(body, text="Mediana dla zakończonych zleceń tej wersji, bez lokalnych zmian składu.").pack(anchor="w")
+    ttk.Label(body, text=("Dni pon.–pt. z pominięciem świąt, z przerwami w realizacji; nie są to roboczogodziny. "
                           "Szacunki nie wpływają na podpowiedź terminu startu."),
               wraplength=750, justify="left").pack(anchor="w", pady=4)
     if stats:

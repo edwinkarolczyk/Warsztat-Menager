@@ -217,6 +217,10 @@ def _report_polprodukt_wykonano_unlocked(zlec_id, kod_polproduktu, wykonano, kto
 
     path = ZL._order_path(zlec_id)
     order = ZL._read_json(path)
+    from planista_operation_undo import is_closed
+
+    if is_closed(order):
+        raise ValueError("Nie można zgłosić postępu zamkniętego lub anulowanego zlecenia.")
     _ensure_tracking_baseline(order)
     code = str(kod_polproduktu or "").strip()
     targets = _full_semi_targets(order)
@@ -358,6 +362,10 @@ def _report_polprodukt_operation_unlocked(zlec_id, code, operation, wykonano, kt
 
     path = ZL._order_path(zlec_id)
     order = ZL._read_json(path)
+    from planista_operation_undo import is_closed
+
+    if is_closed(order):
+        raise ValueError("Nie można zgłosić postępu zamkniętego lub anulowanego zlecenia.")
     from planista_order_parts import saved_parts
 
     if saved_parts(order) or order.get("postep_operacji_partii"):
@@ -436,6 +444,10 @@ def _complete_polprodukt_operation_unlocked(
 
     path = ZL._order_path(zlec_id)
     order = ZL._read_json(path)
+    from planista_operation_undo import is_closed
+
+    if is_closed(order):
+        raise ValueError("Nie można zgłosić postępu zamkniętego lub anulowanego zlecenia.")
     targets = _full_semi_targets(order)
     code = str(code or "").strip()
     target_rec = targets.get(code)

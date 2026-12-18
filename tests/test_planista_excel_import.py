@@ -141,6 +141,7 @@ def test_import_marks_dates_with_inferred_year(tmp_path):
     assert first["data_wysylki_rok_domyslny"] is True
     assert second["data_wysylki"] == "2027-02-22"
     assert second["data_wysylki_rok_domyslny"] is True
+    assert first["data_wysylki_rok_do_potwierdzenia"] == second["data_wysylki_rok_do_potwierdzenia"] == "22.02"
 
 
 def test_import_requires_expected_sheet(tmp_path):
@@ -578,7 +579,8 @@ def test_real_xlsx_hides_expired_january_year_but_does_not_overwrite_explicit_ye
     assert upcoming["data_wysylki"] == "2027-01-20"
     assert text["data_wysylki"] == "2027-01-20"
     assert text["data_wysylki_rok_domyslny"] is True
-    assert all("data_wysylki_rok_do_potwierdzenia" not in row for row in (explicit, upcoming, text))
+    assert text["data_wysylki_rok_do_potwierdzenia"] == "20 sty"
+    assert all("data_wysylki_rok_do_potwierdzenia" not in row for row in (explicit, upcoming))
 
     for row in payload["rows"]:
         row.update(match_status=STATUS_FOUND, wm_symbol=row["produkt"])
@@ -601,3 +603,28 @@ def test_hidden_year_rollover_does_not_reinterpret_late_january_history():
     assert _rollover_suggestion("2026-01-20", date(2027, 1, 21)) == ""
     assert _rollover_suggestion("2026-01-20", date(2026, 7, 1)) == ""
     assert _rollover_suggestion("2026-12-20", date(2026, 12, 18)) == ""
+
+
+@pytest.mark.parametrize("cell", ["15.12", 15.12])
+def test_unmodified_yearless_date_cannot_silently_move_overdue_order_by_a_year(tmp_path, cell):
+    from openpyxl import Workbook
+    from planista_excel_match import STATUS_FOUND
+    import planista_excel_orders as sync
+
+    path = tmp_path / "termin.xlsx"
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "PLAN 2026"
+    sheet.append(("Nr zlec.", "Produkt", "Ilość", "Data wysyłki", "Proces"))
+    sheet.append(("17", "WM-1", 40, cell, "cięcie"))
+    book.save(path)
+    current = load_production_plan(path, today=date(2026, 12, 15))["rows"][0]
+    assert current["data_wysylki"] == "2026-12-15"
+    assert "data_wysylki_rok_do_potwierdzenia" not in current
+    payload = load_production_plan(path, today=date(2026, 12, 16))
+    proposal = payload["rows"][0]
+    proposal.update(wm_symbol="WM-1", match_status=STATUS_FOUND)
+    assert proposal["data_wysylki"] == "2027-12-15"
+    assert proposal["data_wysylki_rok_do_potwierdzenia"] == "15.12"
+    item, = sync.build_order_sync_plan(payload, orders=[])["items"]
+    assert item["action"] == sync.ACTION_CONFLICT

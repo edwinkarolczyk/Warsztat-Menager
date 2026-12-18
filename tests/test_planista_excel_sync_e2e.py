@@ -135,6 +135,8 @@ class _TempOrders:
             "version": f"BOM-{product}",
             "historia": [],
         }
+        if kwargs.get("excel_provenance") is not None:
+            sync.ZL._record_excel_provenance(record, kwargs["excel_provenance"], kwargs["autor"])
         self._path(order_id).write_text(
             json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8"
         )
@@ -147,6 +149,8 @@ class _TempOrders:
             record["ilosc"] = float(kwargs["ilosc"])
         if "termin" in kwargs:
             record["termin"] = str(kwargs["termin"] or "")
+        if kwargs.get("excel_provenance") is not None:
+            sync.ZL._record_excel_provenance(record, kwargs["excel_provenance"], kwargs["kto"])
         path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
         return record
 
@@ -230,7 +234,7 @@ def test_full_excel_sync_flow_is_idempotent_and_preserves_order_identity(monkeyp
     assert first_a["version"] == "BOM-1.327.50"
     assert first_a["planista_excel"]["identity"] == "659|1.327.50"
     assert "source_row" not in first_a["planista_excel"]
-    assert sync._orders_dir() == root / "data" / "zlecenia"
+    assert backend.orders == root / "data" / "zlecenia"
 
     # Ten sam biznesowy plan przeniesiony w inne wiersze Excela nie może tworzyć duplikatów.
     _write_plan_xlsx(source, initial_records, start_row=20)
