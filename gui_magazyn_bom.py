@@ -1368,10 +1368,9 @@ class MagazynBOM(ttk.Frame):
         form.pack(fill="x", padx=6, pady=(2, 6))
         self.pr_vars = {"symbol": tk.StringVar(), "nazwa": tk.StringVar()}
         ttk.Label(form, text="Oznaczenie produktu").grid(row=0, column=0, sticky="w", padx=4, pady=2)
-        ttk.Entry(form, textvariable=self.pr_vars["symbol"], width=26).grid(
-            row=0, column=1, sticky="w", padx=4, pady=2,
-        )
-        self._help(form, 0, HELP["product_code"])
+        self.pr_symbol_entry = ttk.Entry(form, textvariable=self.pr_vars["symbol"], width=26)
+        self.pr_symbol_entry.grid(row=0, column=1, sticky="w", padx=4, pady=2)
+        self._help(form, 0, HELP["product_code"] + " Zapisany produkt zachowuje oznaczenie.")
         ttk.Label(form, text="Nazwa").grid(row=1, column=0, sticky="w", padx=4, pady=2)
         ttk.Entry(form, textvariable=self.pr_vars["nazwa"], width=54).grid(
             row=1, column=1, sticky="w", padx=4, pady=2,
@@ -1464,6 +1463,7 @@ class MagazynBOM(ttk.Frame):
             return
         self.pr_photo.load_record({})
         self.tree_pr.selection_remove(*self.tree_pr.selection())
+        self.pr_symbol_entry.state(["!readonly"])
         self.pr_vars["symbol"].set("")
         self.pr_vars["nazwa"].set("")
         self._product_bom_rows = []
@@ -1574,13 +1574,33 @@ class MagazynBOM(ttk.Frame):
         self._render_bom_rows()
         self.pr_semi_choice.set("")
         self._refresh_semi_selector()
+        self.pr_symbol_entry.state(["readonly"])
         self.pr_draft.mark_clean(symbol)
+
+    def _product_save_identity_ok(self, symbol: str) -> bool:
+        """Zapis karty ma zmieniać tylko wczytany produkt lub utworzyć jawnie nowy."""
+        original = self.pr_draft.identity
+        if original and symbol != original:
+            _msg_error(self, "Produkty", "Nie można zmienić oznaczenia zapisanej karty. "
+                       f"Przywrócono {original}; pozostałe zmiany nie zostały zapisane.")
+            self.pr_vars["symbol"].set(original)
+            return False
+        if not original and any(
+            str(existing).strip().casefold() == symbol.casefold()
+            for existing in self.model.produkty
+        ):
+            _msg_error(self, "Produkty", "Produkt o tym oznaczeniu już istnieje. "
+                       "Aby go edytować, wybierz jego kartę z listy.")
+            return False
+        return True
 
     def _save_produkt(self) -> None:
         symbol = self.pr_vars["symbol"].get().strip()
         name = self.pr_vars["nazwa"].get().strip()
         if not symbol or not name:
             _msg_error(self, "Produkty", "Wymagane pola: oznaczenie produktu i nazwa.")
+            return
+        if not self._product_save_identity_ok(symbol):
             return
         rec = {"symbol": symbol, "nazwa": name, "BOM": [dict(row) for row in self._product_bom_rows]}
         if not self.pr_photo.save_with(

@@ -169,6 +169,8 @@ def install_planista_versions_runtime() -> None:
         if not symbol or not name:
             GMB._msg_error(self, "Produkty", "Wymagane pola: oznaczenie produktu i nazwa.")
             return
+        if not self._product_save_identity_ok(symbol):
+            return
         if not version:
             GMB._msg_error(self, "Produkty", "Wersja produktu nie może być pusta.")
             return

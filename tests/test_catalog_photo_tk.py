@@ -643,3 +643,70 @@ def test_edit_assigned_semiproduct_quantity_keeps_filter_and_old_version(tmp_pat
         assert order_path.read_bytes() == order_before
     finally:
         root.destroy()
+
+
+def test_product_editor_preserves_selected_symbol_and_explicit_new(tmp_path, monkeypatch):
+    """Use Planista's live button so the versioned save override is exercised."""
+    import os
+    import gui_magazyn_bom as catalog
+    import gui_planowanie  # Registers Planista's versioned card.
+    from config_manager import ConfigManager
+    from gui_planista_panel import PlanistaPanel
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        if os.environ.get("WM_REQUIRE_TK_TESTS"):
+            raise
+        pytest.skip(str(exc))
+    root.geometry("1250x830")
+    try:
+        data = tmp_path / "data"
+        monkeypatch.setattr(catalog, "_data_dir", lambda: data)
+        monkeypatch.setattr(catalog, "get_path", lambda name: None)
+        monkeypatch.setattr(ConfigManager, "path_data", lambda self: str(data))
+        monkeypatch.setattr(PlanistaPanel, "refresh", lambda self: None)
+        monkeypatch.setattr(PlanistaPanel, "_update_clock", lambda self: None)
+        errors = []
+        monkeypatch.setattr(catalog, "_msg_error", lambda parent, title, text: errors.append(text))
+        model = catalog.WarehouseModel()
+        model.add_or_update_produkt({"symbol": "5.W", "nazwa": "Kraft 16", "BOM": []})
+        original = data / "produkty" / "5.W.json"
+        original_bytes = original.read_bytes()
+        new_card = original.with_name("5.W-20.json")
+
+        panel = PlanistaPanel(root)
+        panel.pack(fill="both", expand=True)
+        host = panel._catalog_hosts["Produkty"]
+        panel.nb.select(host)
+        root.update()
+        editor = host.winfo_children()[0]
+        editor.tree_pr.selection_set(editor.tree_pr.get_children()[0])
+        root.update()
+        assert editor.pr_symbol_entry.instate(["readonly"])
+        editor.pr_symbol_entry.insert("end", "-20")
+        assert editor.pr_vars["symbol"].get() == "5.W"
+
+        # Even a programmatic change must not bypass the save guard.
+        editor.pr_vars["symbol"].set("5.W-20")
+        editor.pr_vars["nazwa"].set("Kraft 16 poprawiony")
+        editor.pr_draft.button.invoke()
+        assert errors and "Przywrócono 5.W" in errors[-1]
+        assert original.read_bytes() == original_bytes and not new_card.exists()
+        assert editor.pr_vars["nazwa"].get() == "Kraft 16 poprawiony"
+        editor.pr_draft.button.invoke()
+        assert json.loads(original.read_text(encoding="utf-8"))["nazwa"] == "Kraft 16 poprawiony"
+        assert not new_card.exists()
+        root.update()
+        assert not editor.pr_symbol_entry.instate(["readonly"])
+
+        editor.pr_vars["symbol"].set("5.w")
+        editor.pr_vars["nazwa"].set("Kraft 20")
+        editor.pr_draft.button.invoke()
+        assert "już istnieje" in errors[-1]
+        editor.pr_vars["symbol"].set("5.W-20")
+        editor.pr_draft.button.invoke()
+        assert json.loads(new_card.read_text(encoding="utf-8"))["nazwa"] == "Kraft 20"
+        assert json.loads(original.read_text(encoding="utf-8"))["nazwa"] == "Kraft 16 poprawiony"
+    finally:
+        root.destroy()
