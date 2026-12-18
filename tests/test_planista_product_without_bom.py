@@ -16,6 +16,8 @@ def test_product_card_allows_empty_bom_with_version(monkeypatch, tmp_path):
             saved.append(dict(record))
 
     class UI:
+        _product_save_identity_ok = GMB.MagazynBOM._product_save_identity_ok
+
         def _build_produkty(self, parent):
             pass
 
@@ -41,7 +43,7 @@ def test_product_card_allows_empty_bom_with_version(monkeypatch, tmp_path):
     ui.pr_photo = SimpleNamespace(
         save_with=lambda record, _id, save, _existing: (save(record), True)[1],
     )
-    ui.pr_draft = SimpleNamespace(mark_clean=lambda: None)
+    ui.pr_draft = SimpleNamespace(identity=None, mark_clean=lambda *_: None)
     ui._product_bom_rows = []
     ui._save_produkt()
     assert not errors

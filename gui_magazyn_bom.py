@@ -59,7 +59,7 @@ HELP = {
     "semi_code": "ID półproduktu jest nadawane automatycznie. W normalnej pracy rozpoznajesz półprodukt po nazwie oraz ilości surowca na jedną sztukę.",
     "semi_name": "Podaj nazwę półproduktu, np. Hak prosty. Gdy nazwa się powtarza, WM pokazuje obok długość lub ilość surowca na jedną sztukę.",
     "raw_select": "Wybierz surowiec z kartoteki. Lista pokazuje nazwę, rozmiar i ID techniczne.",
-    "raw_qty": "Podaj ilość surowca potrzebną na jedną sztukę półproduktu — dla surowca liniowego jest to długość jednej sztuki. Dla trybu Ilość oczek podaj liczbę oczek.",
+    "raw_qty": "Podaj ilość surowca potrzebną na jedną sztukę półproduktu — dla surowca liniowego jest to długość jednej sztuki. Dla trybu Ilość oczek podaj liczbę oczek. Przy surowcu w sztukach podaj liczbę sztuk, nie długość. Jeśli zostawisz pole puste, WM użyje 1 szt. dla nowego surowca albo zachowa dotychczasową ilość.",
     "ops": "Zaznacz operacje technologiczne potrzebne do wykonania półproduktu.",
     "loss": "Opcjonalny procent dodatkowej straty materiału. Rzaz zlecenia jest liczony osobno przez Planistę.",
     "product_code": "Oznaczenie produktu, np. 1.775.250. Jest stałym symbolem produktu.",
@@ -1083,6 +1083,7 @@ class MagazynBOM(ttk.Frame):
                 self.pp_raw_combo = SearchableCombobox(form, textvariable=self.pp_raw_choice, state="normal", open_on_click=True)
                 self.pp_raw_combo.grid(row=row, column=1, sticky="ew", padx=4, pady=2)
                 self.pp_raw_combo.bind("<<ComboboxSelected>>", self._on_raw_selected, add="+")
+                self.pp_raw_combo.bind("<FocusOut>", self._on_raw_selected, add="+")
             else:
                 ttk.Entry(form, textvariable=self.pp_vars[key], state="readonly" if key == "sr_jednostka" else "normal").grid(row=row, column=1, sticky="ew", padx=4, pady=2)
             self._help(form, row, help_text)
@@ -1152,16 +1153,27 @@ class MagazynBOM(ttk.Frame):
         self._update_pp_quantity_label()
         self.pp_draft.mark_clean()
 
+    @staticmethod
+    def _pp_unit_family(unit) -> str:
+        value = str(unit or "").strip().casefold().rstrip(".")
+        if value in {"szt", "sztuka", "sztuki", "sztuk"}:
+            return "szt"
+        if value in {"oczko", "oczka", "oczek"}:
+            return "oczka"
+        return value
+
     def _update_pp_quantity_label(self, rec: dict | None = None) -> None:
         if not hasattr(self, "pp_qty_label"):
             return
         if rec is None:
             item_id = self._raw_display_to_id.get(self.pp_raw_choice.get().strip())
             rec = self._raw_by_id.get(item_id, {}) if item_id else {}
-        kind = str((rec or {}).get("rodzaj") or "").strip()
-        mode = str(self._kind_dimension_modes.get(kind) or "").casefold()
+        unit = self._pp_unit_family(
+            rec.get("jednostka") or rec.get("unit") or self.pp_vars["sr_jednostka"].get()
+        )
         self.pp_qty_label.configure(
-            text="Ilość oczek" if mode == "oczka"
+            text="Sztuki surowca na 1 półprodukt" if unit == "szt"
+            else "Ilość oczek" if unit == "oczka"
             else "Ilość surowca na szt. (długość 1 sztuki)"
         )
 
@@ -1170,11 +1182,25 @@ class MagazynBOM(ttk.Frame):
         if not item_id:
             return
         rec = self._raw_by_id.get(item_id, {})
+        old_family = self._pp_unit_family(self.pp_vars["sr_jednostka"].get())
+        unit = rec.get("jednostka") or rec.get("unit") or "mm"
+        family = self._pp_unit_family(unit)
+        qty_var = self.pp_vars["sr_ilosc"]
+        # Never reinterpret a measurement as a count (or a count as a length).
+        if old_family and old_family != family:
+            qty_var.set("")
+        if family == "szt" and not qty_var.get().strip():
+            code = self.pp_vars["kod"].get().strip()
+            saved_raw = (self.model.polprodukty.get(code) or {}).get("surowiec") or {}
+            qty_var.set(self._pp_saved_quantity_text(saved_raw) if saved_raw.get("kod") == item_id else "1")
         self.pp_vars["sr_kod"].set(item_id)
-        self.pp_vars["sr_jednostka"].set(
-            _raw_unit_display(rec.get("jednostka") or rec.get("unit") or "mm")
-        )
+        self.pp_vars["sr_jednostka"].set(_raw_unit_display(unit))
         self._update_pp_quantity_label(rec)
+
+    @staticmethod
+    def _pp_saved_quantity_text(raw: dict) -> str:
+        qty = _num(raw.get("ilosc_na_szt", 0))
+        return str(int(qty)) if qty.is_integer() else str(qty)
 
     def _resolve_raw_id(self) -> str:
         display = self.pp_raw_choice.get().strip()
@@ -1197,9 +1223,12 @@ class MagazynBOM(ttk.Frame):
         raw_id = str(raw.get("kod") or "")
         self.pp_vars["sr_kod"].set(raw_id)
         self.pp_raw_choice.set(self._raw_id_to_display.get(raw_id, raw_id))
-        self.pp_vars["sr_ilosc"].set(_fmt_num(raw.get("ilosc_na_szt", 0)))
-        self.pp_vars["sr_jednostka"].set(_raw_unit_display(raw.get("jednostka", "")))
-        self._update_pp_quantity_label(self._raw_by_id.get(raw_id, {}))
+        self.pp_vars["sr_ilosc"].set(self._pp_saved_quantity_text(raw))
+        current_raw = self._raw_by_id.get(raw_id, {})
+        self.pp_vars["sr_jednostka"].set(_raw_unit_display(
+            current_raw.get("jednostka") or current_raw.get("unit") or raw.get("jednostka", "")
+        ))
+        self._update_pp_quantity_label(current_raw)
         self.pp_vars["norma_strat"].set(_fmt_num(rec.get("norma_strat_procent", 0)))
         self.pp_operation_grid.set_selection(rec.get("czynnosci", []) or [])
         self.pp_draft.mark_clean(code)
@@ -1209,12 +1238,19 @@ class MagazynBOM(ttk.Frame):
         code = self.pp_vars["kod"].get().strip() or _next_code(self.model.polprodukty.keys(), "POL")
         name = self.pp_vars["nazwa"].get().strip()
         raw_id = self._resolve_raw_id()
-        qty = _num(self.pp_vars["sr_ilosc"].get())
-        if not name or not raw_id or qty <= 0:
+        if raw_id and raw_id != self.pp_vars["sr_kod"].get().strip():
+            self._on_raw_selected()
+        raw_rec = self._raw_by_id.get(raw_id, {})
+        unit = str(raw_rec.get("jednostka") or raw_rec.get("unit") or "mm")
+        qty_text = self.pp_vars["sr_ilosc"].get().strip()
+        if not qty_text and self._pp_unit_family(unit) == "szt":
+            saved_raw = (self.model.polprodukty.get(code) or {}).get("surowiec") or {}
+            # Blank means keep the existing amount, or use one for a new relation.
+            qty_text = self._pp_saved_quantity_text(saved_raw) if saved_raw.get("kod") == raw_id else "1"
+        qty = _num(qty_text)
+        if not name or not raw_id or not isfinite(qty) or qty <= 0:
             _msg_error(self, "Półprodukty", "Wymagane: nazwa półproduktu, istniejący surowiec i ilość większa od zera.")
             return
-        raw_rec = self._raw_by_id[raw_id]
-        unit = str(raw_rec.get("jednostka") or raw_rec.get("unit") or "mm")
         rec = {
             "kod": code, "nazwa": name,
             "surowiec": {"kod": raw_id, "ilosc_na_szt": qty, "jednostka": unit},

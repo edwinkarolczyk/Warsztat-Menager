@@ -300,4 +300,4 @@ def milestones(order, print_events):
 def history_is_relevant(event):
     text = str(event.get("co") or "").casefold()
     return _is_progress(event) or text.startswith(("status -> ", "rozpoczęto produkcję",
-                                                     "cofnięto ", "korekta "))
+                                                     "cofnięto ", "korekta ", "rewizja planu "))

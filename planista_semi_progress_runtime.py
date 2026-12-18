@@ -41,7 +41,8 @@ def _full_semi_targets(order: dict) -> dict[str, dict]:
 
     if product and qty > 0:
         try:
-            expanded = bom.compute_bom_for_prd(product, qty, version=order.get("version"))
+            from planista_work_revision import expanded_components
+            expanded = expanded_components(order, qty)
         except Exception:
             expanded = {}
         for code, rec in (expanded or {}).items():
@@ -53,7 +54,9 @@ def _full_semi_targets(order: dict) -> dict[str, dict]:
             targets[code] = {
                 "nazwa": str(rec.get("nazwa") or code),
                 "potrzeba": max(0.0, target),
-                "czynnosci": list(plan_rec.get("czynnosci") or rec.get("czynnosci") or []),
+                "czynnosci": list((plan_rec.get("czynnosci", rec.get("czynnosci"))
+                                       if "lokalny_sklad" in order else
+                                       (plan_rec.get("czynnosci") or rec.get("czynnosci"))) or []),
             }
 
     for code, value in overrides.items():
@@ -267,10 +270,14 @@ def _report_polprodukt_wykonano_unlocked(zlec_id, kod_polproduktu, wykonano, kto
         import planista_audit_runtime as PAR
         import zlecenia_progress as ZP
 
+        local = (order.get("lokalny_sklad") or {}).get(code)
+        if local and local.get("bez_zapasu_polproduktu"):
+            raise ValueError("Nie można zaksięgować zmienionego wymiaru pod kodem standardowego półproduktu. Zweryfikuj nadwyżkę w Magazynie.")
         raw = ZL._raw_need_for_pp(
             code,
             surplus_delta,
             float(order.get("rzaz_mm", ZL.DEFAULT_CUT_MM) or 0),
+            **({"card": local} if local is not None else {}),
         )
         shortages = []
         for raw_code, rec in raw.items():

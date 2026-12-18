@@ -95,8 +95,11 @@ def _output_path(orders: list[dict]) -> Path:
         re.sub(r"[^A-Za-z0-9_-]", "_", str(order["id"]))
         for order in orders
     ]
+    from planista_work_revision import revision_label
     first = identifiers[0][:24]
     last = identifiers[-1][:24]
+    if len(orders) == 1 and (tag := revision_label(orders[0])):
+        last += "_" + tag
     return root / f"zlecenia_{first}-{last}_{date_id}_A4.pdf"
 
 

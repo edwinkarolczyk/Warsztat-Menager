@@ -1907,6 +1907,144 @@ def _install_order_editor() -> None:
             window.protocol("WM_DELETE_WINDOW", close_compare)
             window.bind("<Escape>", lambda _event: close_compare())
 
+        def open_work_revision():
+            from planista_work_revision import preview_revision, revision_label, row_locked
+            from planista_order_version import comparison_lines
+
+            nonlocal order
+            if edited(meta_fields) or edited(plan_fields) or target_edits() or auxiliary_dirty():
+                messagebox.showwarning("Rewizja planu", "Najpierw zapisz zmiany lub potwierdź wpisane wykonanie.", parent=dlg)
+                return
+            current = load_order()
+            current_plan = current.get("plan_polprodukty") or {}
+            import bom
+            from config_manager import ConfigManager
+            from pathlib import Path
+            folder = Path(ConfigManager().path_data()) / "polprodukty"
+            catalog = {}
+            for file in sorted(folder.glob("*.json")):
+                try:
+                    row = bom.get_polprodukt(file.stem)
+                    catalog[file.stem] = str(row.get("nazwa") or file.stem)
+                except (OSError, ValueError, TypeError):
+                    continue
+
+            window = tk.Toplevel(dlg)
+            window.title("Zmień plan niewykonanych prac")
+            window.transient(dlg)
+            window.grab_set()
+            window.geometry("760x590")
+            window.rowconfigure(2, weight=1)
+            window.columnconfigure(0, weight=1)
+            ttk.Label(window, text="Zmiana dotyczy tylko tego zlecenia. Rozpoczęte pozycje są zablokowane.",
+                      wraplength=670).grid(row=0, column=0, padx=12, pady=10, sticky="w")
+            form = ttk.Frame(window)
+            form.grid(row=1, column=0, padx=12, sticky="ew")
+            form.columnconfigure(1, weight=1)
+            mode = tk.BooleanVar(window)
+            choice = tk.StringVar(window)
+            quantity = tk.StringVar(window)
+            instruction = tk.StringVar(window, value="Nowa długość odcinka [mm]")
+            ttk.Checkbutton(form, text="Dodaj półprodukt z kartoteki", variable=mode,
+                            command=lambda: fill_choices()).grid(row=0, column=0, columnspan=2, sticky="w")
+            ttk.Label(form, text="Półprodukt").grid(row=1, column=0, sticky="w", padx=(0, 10))
+            picker = ttk.Combobox(form, state="readonly", textvariable=choice)
+            picker.grid(row=1, column=1, sticky="ew")
+            ttk.Label(form, textvariable=instruction).grid(row=2, column=0, sticky="w", padx=(0, 10))
+            ttk.Entry(form, textvariable=quantity).grid(row=2, column=1, sticky="ew")
+            view = tk.Text(window, wrap="word", height=12, state="disabled")
+            view.grid(row=2, column=0, padx=12, pady=10, sticky="nsew")
+            options = {}
+            approved = []
+
+            def show(text):
+                view.configure(state="normal")
+                view.delete("1.0", "end")
+                view.insert("1.0", text)
+                view.configure(state="disabled")
+
+            def invalidate(*_args):
+                approved.clear()
+                save.configure(state="disabled")
+
+            def fill_choices():
+                options.clear()
+                if mode.get():
+                    names = {code: name for code, name in catalog.items() if code not in current_plan}
+                    instruction.set("Sztuk półproduktu na wyrób")
+                else:
+                    from planista_work_revision import LINEAR
+                    names = {code: str(row.get("nazwa") or code)
+                             for code, row in current_plan.items()
+                             if not row_locked(current, code)
+                             and str((row.get("surowiec") or {}).get("jednostka") or "").lower() in LINEAR}
+                    instruction.set("Nowa długość odcinka [mm]")
+                options.update({f"{name} [{code}]": code for code, name in names.items()})
+                picker.configure(values=sorted(options))
+                choice.set(next(iter(sorted(options)), ""))
+                prefill()
+                show("Najpierw wybierz pozycję i kliknij „Pokaż różnice”." if options
+                     else "Brak pasujących pozycji. Rozpoczętych pozycji nie można zmienić.")
+
+            def prefill(_event=None):
+                sr = (current_plan.get(options.get(choice.get()), {}).get("surowiec") or {})
+                quantity.set("1" if mode.get() else str(sr.get("ilosc_na_szt") or ""))
+
+            def prepare():
+                invalidate()
+                code = options.get(choice.get())
+                try:
+                    if not code:
+                        raise ValueError("Wybierz półprodukt.")
+                    revision = preview_revision(current, code=code, value=quantity.get(), add=mode.get())
+                    lines = comparison_lines(current, revision)
+                    previous_ops = ", ".join(current_plan.get(code, {}).get("czynnosci") or []) or "—"
+                    next_ops = ", ".join(revision["plan_polprodukty"][code].get("czynnosci") or []) or "—"
+                    lines.extend(["", f"Operacje {code}: {previous_ops} → {next_ops}", "", "REZERWACJE SUROWCÓW"])
+                    for raw, row in sorted(revision["zapotrzebowanie_surowce"].items()):
+                        demand = float(row["ilosc"])
+                        available = revision["raw_available"][raw]
+                        old = float((current.get("rezerwacje_surowce") or {}).get(raw) or 0)
+                        lines.append(f"{raw}: {old:g} → {min(demand, available):g} {row.get('jednostka', '')}; brak {max(0, demand - available):g}")
+                    show("\n".join(lines))
+                    approved.append((code, quantity.get(), mode.get(), revision["token"]))
+                    save.configure(state="normal")
+                except Exception as exc:
+                    show(str(exc))
+
+            def commit():
+                nonlocal order
+                if not approved or not messagebox.askyesno(
+                    "Wydaj rewizję planu", "Zapisać nowy plan i przeliczyć rezerwacje? Wcześniejszy wydruk trzeba wymienić.",
+                    default=messagebox.NO, parent=window,
+                ):
+                    return
+                try:
+                    order = ZP.update_zlecenie(current["id"], work_revision=approved[0], kto=self.login or "system")
+                except Exception as exc:
+                    invalidate()
+                    messagebox.showerror("Rewizja planu", str(exc), parent=window)
+                    return
+                window.destroy()
+                refresh_main_selection()
+                refresh_editor(reset_inputs=False)
+                if messagebox.askyesno(
+                    "Rewizja planu", f"Zapisano {revision_label(order)}. Otworzyć podgląd nowej karty PDF?",
+                    default=messagebox.YES, parent=dlg,
+                ):
+                    self._print_orders([str(order["id"])], preview=True, single=True)
+
+            actions = ttk.Frame(window)
+            actions.grid(row=3, column=0, padx=12, pady=(0, 12), sticky="ew")
+            ttk.Button(actions, text="Pokaż różnice", command=prepare).pack(side="left")
+            save = ttk.Button(actions, text="Zatwierdź rewizję", state="disabled", command=commit)
+            save.pack(side="right")
+            ttk.Button(actions, text="Anuluj", command=window.destroy).pack(side="right", padx=8)
+            choice.trace_add("write", invalidate)
+            quantity.trace_add("write", invalidate)
+            picker.bind("<<ComboboxSelected>>", prefill)
+            fill_choices()
+
         def replan_current_bom():
             nonlocal order
             if target_edits():
@@ -1966,6 +2104,8 @@ def _install_order_editor() -> None:
         more_menu.add_command(label="Przelicz wg BOM…", command=replan_current_bom)
         more_menu.add_separator()
         more_menu.add_command(label="Usuń zlecenie…", command=delete_order)
+        more_menu.add_separator()
+        more_menu.add_command(label="Zmień plan niewykonanych prac…", command=open_work_revision)
         more.configure(menu=more_menu)
         more.pack(side="left")
         ttk.Button(footer, text="Zamknij", command=close_editor).pack(side="right")

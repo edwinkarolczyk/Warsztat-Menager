@@ -28,6 +28,8 @@ def newer_version(order: dict) -> str | None:
 
 
 def change_block(order: dict) -> str:
+    if order.get("lokalny_sklad"):
+        return "Zlecenie ma lokalną rewizję. Zmiana wersji całego BOM nadpisałaby jej skład."
     status = str(order.get("status") or "").strip().casefold()
     if order.get("archiwum") or status in {
         "zakończone", "zakończony", "anulowane", "anulowany", "zamknięte",

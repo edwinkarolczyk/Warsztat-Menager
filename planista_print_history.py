@@ -48,6 +48,8 @@ def print_history_path() -> Path:
 def order_print_fingerprint(order: dict) -> str:
     """Odcisk danych widocznych na karcie, niezależny od historii wydruków."""
     view = {field: order.get(field) for field in _FINGERPRINT_FIELDS}
+    if order.get("rewizja_planu"):
+        view["rewizja_planu"] = order["rewizja_planu"]
     # Bez podziału zachowujemy odcisk dotychczasowych wydruków.
     if order.get("partie"):
         view["partie"] = order["partie"]
@@ -190,27 +192,43 @@ def begin_print_attempts(orders, *, user, source, confirmed_retry_ids=()) -> str
     if not path.exists():
         from zlecenia_logika import list_zlecenia
         ensure_print_registry(list_zlecenia())
-    with file_write_lock(path, label="historii wydruków zleceń"):
-        data = _load(path)
-        for key in keys:
-            events = data["orders"].setdefault(key, [])
-            if not isinstance(events, list):
-                raise RuntimeError(f"Historia wydruków {key} jest uszkodzona.")
-            if not events:
-                continue
-            state = _event_state(events[-1])
-            if state == PRINT_PENDING:
-                raise RuntimeError(f"{key}: trwa poprzednia próba wysłania. Nie wysłano ponownie.")
-            if state == PRINT_UNCONFIRMED and key not in confirmed:
-                raise RuntimeError(
-                    f"{key}: nie potwierdzono wysłania. "
-                    "Sprawdź drukarkę i kolejkę Windows; ponów ręcznie."
-                )
-        for order, key in zip(rows, keys):
-            data["orders"][key].append(_attempt_event(
-                order, PRINT_PENDING, user=user, source=source, details="", token=token,
-            ))
-        _save(path, data)
+    # Ta sama kolejność blokad co przy rewizji: najpierw zlecenie, potem historia.
+    # Gotowy podgląd starej karty nie może trafić do kolejki po zatwierdzeniu R02.
+    from contextlib import ExitStack
+    import zlecenia_logika as ZL
+
+    with ExitStack() as locks:
+        if source != "Excel przed akceptacją":
+            for key, order in sorted(zip(keys, rows)):
+                if not key.isascii() or not key.isdigit():
+                    continue
+                opath = ZL._order_path(key)
+                if opath.is_file():
+                    locks.enter_context(file_write_lock(opath, label="rewizji drukowanego zlecenia"))
+                    saved = ZL._read_json(opath)
+                    if saved.get("rewizja_planu") != order.get("rewizja_planu"):
+                        raise ValueError(f"{key}: zmieniła się rewizja karty. Odśwież i przygotuj PDF ponownie.")
+        with file_write_lock(path, label="historii wydruków zleceń"):
+            data = _load(path)
+            for key in keys:
+                events = data["orders"].setdefault(key, [])
+                if not isinstance(events, list):
+                    raise RuntimeError(f"Historia wydruków {key} jest uszkodzona.")
+                if not events:
+                    continue
+                state = _event_state(events[-1])
+                if state == PRINT_PENDING:
+                    raise RuntimeError(f"{key}: trwa poprzednia próba wysłania. Nie wysłano ponownie.")
+                if state == PRINT_UNCONFIRMED and key not in confirmed:
+                    raise RuntimeError(
+                        f"{key}: nie potwierdzono wysłania. "
+                        "Sprawdź drukarkę i kolejkę Windows; ponów ręcznie."
+                    )
+            for order, key in zip(rows, keys):
+                data["orders"][key].append(_attempt_event(
+                    order, PRINT_PENDING, user=user, source=source, details="", token=token,
+                ))
+            _save(path, data)
     return token
 
 

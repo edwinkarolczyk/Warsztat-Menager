@@ -31,8 +31,9 @@ def _remaining_overrides(order, remaining):
     if not overrides:
         return None
     done = _f(order.get("wykonano"))
+    from planista_work_revision import expanded_components
     completed = (
-        bom.compute_bom_for_prd(order["produkt"], done, version=order.get("version"))
+        expanded_components(order, done)
         if done > 0
         else {}
     )
@@ -65,7 +66,7 @@ def _pending_materials(order):
     return {"ilosc": covered, "polprodukty": semis, "surowce": raw}
 
 
-def _replan_remaining(order, kto="system", pending_snapshot=None):
+def _replan_remaining(order, kto="system", pending_snapshot=None, frozen_stock=None):
     """Zwalnia tylko rezerwacje tego zlecenia i planuje pozostala ilosc."""
     from planista_batch_progress import guard_replan_result, guard_replan_scope
 
@@ -103,6 +104,8 @@ def _replan_remaining(order, kto="system", pending_snapshot=None):
         ),
         version=order.get("version"),
         overrides=_remaining_overrides(order, remaining),
+        **({"local_components": order["lokalny_sklad"], "frozen_stock": frozen_stock}
+           if "lokalny_sklad" in order else {}),
     )
     previous_plan = order.get("plan_polprodukty") or {}
     order["pozostalo"] = remaining
@@ -200,7 +203,7 @@ def _unreserved_consumption(order, quantity):
             if order.get("rzaz_mm") is not None
             else ZL.DEFAULT_CUT_MM
         ),
-        version=order.get("version"),
+        version=order.get("version"), local_components=order.get("lokalny_sklad"),
     )
     semis = {
         str(code): _f(rec.get("z_magazynu"))
@@ -264,9 +267,10 @@ def _credit_new_surplus(order, old_qty, new_qty, kto):
     if delta_prod <= 0:
         return {}
 
-    expanded = bom.compute_bom_for_prd(
-        order["produkt"], delta_prod, version=order.get("version")
-    )
+    from planista_work_revision import expanded_components
+    expanded = expanded_components(order, delta_prod)
+    if any(row.get("bez_zapasu_polproduktu") for row in expanded.values()):
+        raise ValueError("Nie można zaksięgować lokalnego wymiaru jako standardowego półproduktu.")
     credited_semis = {}
     for code, rec in expanded.items():
         qty = _f(rec.get("ilosc"))
@@ -337,6 +341,7 @@ def update_zlecenie(
     expected_fields=None,
     version_change=None,
     semi_target_patch=None,
+    work_revision=None,
     kto="system",
 ):
     from math import isfinite
@@ -345,6 +350,38 @@ def update_zlecenie(
     order = ZL._read_json(p)
     if expected_fields and any(order.get(key) != value for key, value in expected_fields.items()):
         raise ValueError("Inny użytkownik zapisał zmianę w edytowanych polach. Otwórz ponownie edycję i porównaj dane.")
+    if work_revision is not None:
+        from planista_work_revision import preview_revision, revision_label
+
+        if przelicz_bom or any(value is not None for value in (
+            ilosc, uwagi, zlec_wew, termin, rzaz_mm, korekty_polproduktow,
+            allow_overproduction, partie, version_change, semi_target_patch,
+        )):
+            raise ValueError("Zatwierdź rewizję osobno od innych zmian.")
+        code, value, add, token = work_revision
+        proposal = preview_revision(order, code=code, value=value, add=add)
+        if proposal["token"] != token:
+            raise ValueError("Zlecenie lub zapasy zmieniły się po podglądzie. Porównaj ponownie.")
+        old_plan = order["plan_polprodukty"]
+        old_raw = order.get("zapotrzebowanie_surowce") or {}
+        frozen = {key: float(row.get("z_magazynu") or 0) for key, row in old_plan.items() if key != code}
+        order["lokalny_sklad"] = proposal["lokalny_sklad"]
+        order["polprodukty_z_magazynu_baza"] = proposal["polprodukty_z_magazynu_baza"]
+        _replan_remaining(order, kto, frozen_stock=frozen)
+        if any(order.get(key) != proposal[key] for key in ("plan_polprodukty", "zapotrzebowanie_surowce")):
+            raise ValueError("Plan zmienił się podczas zapisu. Porównaj ponownie.")
+        number = int(order.get("rewizja_planu") or 1) + 1
+        order["rewizja_planu"] = number
+        reason = "dodano do zlecenia" if add else "zmieniono długość odcinka"
+        order.setdefault("historia", []).append({
+            "kiedy": datetime.now().isoformat(timespec="seconds"), "kto": kto,
+            "co": f"Rewizja planu {revision_label(order)}: {code}, {reason}",
+            "rewizja_planu": number, "poprzedni_plan": old_plan, "poprzednie_surowce": old_raw,
+        })
+        ZL._write_json(p, order)
+        ZL._sync_execution_disposition(order, autor=kto)
+        _sync_material_dispositions(order, kto)
+        return order
     if semi_target_patch:
         import planista_semi_progress_runtime as PS
 
@@ -363,6 +400,8 @@ def update_zlecenie(
     pending_snapshot = None
 
     if version_change is not None:
+        if order.get("lokalny_sklad"):
+            raise ValueError("Zlecenie ma lokalną rewizję. Zmiana wersji całego BOM nadpisałaby jej skład.")
         from planista_order_version import preview_change
 
         if przelicz_bom or any(value is not None for value in (
@@ -482,7 +521,7 @@ def update_zlecenie(
         if _f(order.get("ilosc")) <= _f(order.get("wykonano")):
             raise ValueError("Brak pozostałych wyrobów do ponownego przeliczenia.")
         replan = True
-        changed.append("przeliczenie wg aktualnego BOM")
+        changed.append("przeliczenie wg lokalnego składu" if order.get("lokalny_sklad") else "przeliczenie wg aktualnego BOM")
 
     qty_changed = _f(order.get("ilosc")) != old_qty
     layout_changed = qty_changed or (order.get("partie") or []) != (previous_layout.get("partie") or [])

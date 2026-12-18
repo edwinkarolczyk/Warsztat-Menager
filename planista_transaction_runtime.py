@@ -27,14 +27,14 @@ def install_planista_transaction_runtime() -> None:
 
     current_replan = ZP._replan_remaining
     if not getattr(current_replan, "_wm_warehouse_transaction", False):
-        def transactional_replan(order, kto="system", pending_snapshot=None):
+        def transactional_replan(order, kto="system", pending_snapshot=None, **kwargs):
             snapshot = _warehouse_snapshot()
             order_snapshot = copy.deepcopy(order)
             try:
                 return current_replan(
                     order,
                     kto,
-                    pending_snapshot=pending_snapshot,
+                    pending_snapshot=pending_snapshot, **kwargs,
                 )
             except Exception:
                 try:

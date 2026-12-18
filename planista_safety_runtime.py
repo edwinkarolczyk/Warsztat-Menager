@@ -123,7 +123,7 @@ def _install_progress_guard() -> None:
     if not getattr(ZP._replan_remaining, "_wm_safe_replan", False):
         original_replan = ZP._replan_remaining
 
-        def safe_replan(order, kto="system", pending_snapshot=None):
+        def safe_replan(order, kto="system", pending_snapshot=None, **kwargs):
             # Najpierw sprawdź, czy BOM w ogóle daje się rozwinąć, zanim zwolnimy
             # istniejące rezerwacje tego zlecenia.
             _sync_bom_root()
@@ -135,6 +135,7 @@ def _install_progress_guard() -> None:
                     cut_mm=float(order.get("rzaz_mm", ZL.DEFAULT_CUT_MM) or 0),
                     version=order.get("version"),
                     overrides=ZP._remaining_overrides(order, remaining),
+                    **({"local_components": order["lokalny_sklad"]} if "lokalny_sklad" in order else {}),
                 )
             old_pp = dict(order.get("rezerwacje_polprodukty") or {})
             old_raw = dict(order.get("rezerwacje_surowce") or {})
@@ -143,7 +144,7 @@ def _install_progress_guard() -> None:
                 result = original_replan(
                     order,
                     kto,
-                    pending_snapshot=pending_snapshot,
+                    pending_snapshot=pending_snapshot, **kwargs,
                 )
                 return _set_reservation_state(result)
             except Exception:

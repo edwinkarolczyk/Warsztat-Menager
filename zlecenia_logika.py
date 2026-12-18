@@ -268,10 +268,10 @@ def material_bar_summary(order: dict, *, pack_bars=True) -> dict:
     )
 
 
-def _raw_need_for_pp(kod_pp: str, qty: float, cut_mm: float):
+def _raw_need_for_pp(kod_pp: str, qty: float, cut_mm: float, *, card=None):
     if qty <= 0:
         return {}
-    card = bom.get_polprodukt(kod_pp)
+    card = bom.get_polprodukt(kod_pp) if card is None else card
     sr = card.get("surowiec") or {}
     raw_code = str(sr.get("kod") or sr.get("id") or "").strip()
     if not raw_code:
@@ -290,8 +290,12 @@ def _raw_need_for_pp(kod_pp: str, qty: float, cut_mm: float):
     return {raw_code: {"ilosc": per_piece * float(qty) * (1.0 + loss / 100.0), "jednostka": unit}}
 
 
-def build_production_plan(kod_produktu, ilosc, *, cut_mm=DEFAULT_CUT_MM, version=None, overrides=None, released_semis=None):
-    raw_pp = bom.compute_bom_for_prd(kod_produktu, float(ilosc), version=version)
+def build_production_plan(kod_produktu, ilosc, *, cut_mm=DEFAULT_CUT_MM, version=None, overrides=None, released_semis=None, local_components=None, frozen_stock=None):
+    if local_components is None:
+        raw_pp = bom.compute_bom_for_prd(kod_produktu, float(ilosc), version=version)
+    else:
+        raw_pp = {code: {**row, "ilosc": row["na_wyrob"] * float(ilosc)}
+                  for code, row in local_components.items()}
     overrides = overrides or {}
     raw_definitions = _raw_definitions()
     plan_pp, raw_total = {}, {}
@@ -304,7 +308,14 @@ def build_production_plan(kod_produktu, ilosc, *, cut_mm=DEFAULT_CUT_MM, version
             credit = min(stock["rezerwacje"], float(released_semis.get(code, 0) or 0))
             booked = max(0.0, stock["rezerwacje"] - credit)
             stock = {**stock, "rezerwacje": booked, "dostepne": max(0.0, stock["stan"] - booked)}
-        from_stock = min(target, stock["dostepne"])
+        if rec.get("bez_zapasu_polproduktu"):
+            from_stock = 0.0
+        elif frozen_stock is not None and code in frozen_stock:
+            from_stock = min(target, frozen_stock[code])
+            if from_stock > stock["dostepne"] + 1e-9:
+                raise ValueError(f"{code}: zmienił się stan zarezerwowanego półproduktu.")
+        else:
+            from_stock = min(target, stock["dostepne"])
         to_make = max(0.0, target - from_stock)
         raw_ref = dict(rec.get("surowiec") or {})
         raw_code = str(raw_ref.get("kod") or raw_ref.get("id") or "").strip()
@@ -312,7 +323,10 @@ def build_production_plan(kod_produktu, ilosc, *, cut_mm=DEFAULT_CUT_MM, version
         if current_unit:
             raw_ref["jednostka"] = current_unit
         plan_pp[code] = {"nazwa": rec.get("nazwa") or code, "potrzeba": target, "wyliczone": calculated, "z_magazynu": from_stock, "do_wykonania": to_make, "stan": stock["stan"], "zarezerwowane": stock["rezerwacje"], "czynnosci": list(rec.get("czynnosci") or []), "surowiec": raw_ref, "norma_strat_procent": float(rec.get("norma_strat_procent", 0) or 0)}
-        for raw_code, raw_info in _raw_need_for_pp(code, to_make, cut_mm).items():
+        raw_needs = _raw_need_for_pp(
+            code, to_make, cut_mm, **({"card": rec} if local_components is not None else {}),
+        )
+        for raw_code, raw_info in raw_needs.items():
             ent = raw_total.setdefault(raw_code, {"ilosc": 0.0, "jednostka": raw_info.get("jednostka", "")})
             ent["ilosc"] += float(raw_info.get("ilosc", 0) or 0)
     return plan_pp, _attach_bar_plan(plan_pp, raw_total, cut_mm)

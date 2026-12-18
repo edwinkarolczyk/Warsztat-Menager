@@ -176,7 +176,9 @@ def _work_order_output_path(order):
     safe_id = "".join(ch for ch in raw_id if ch.isalnum() or ch in ("-", "_")) or "bez_id"
     folder = get_data_root() / "zlecenia" / "karty"
     folder.mkdir(parents=True, exist_ok=True)
-    return folder / f"zlecenie_{safe_id}.html"
+    from planista_work_revision import revision_label
+    tag = revision_label(order)
+    return folder / f"zlecenie_{safe_id}{'_' + tag if tag else ''}.html"
 
 
 def _work_order_qr_payload(order, *, part_number=None) -> str:
@@ -584,6 +586,9 @@ def _work_order_html_single(order, *, part=None, part_count=0, show_part_diagram
                 if isinstance(rec, dict)
             }
 
+    from planista_work_revision import revision_label
+    tag = revision_label(order)
+    revision_meta = (f"<div><b>Rewizja karty:</b> {tag} · zastępuje wcześniejszy wydruk</div>" if tag else "")
     rows = []
     previous_group = None
     for position, (code, rec) in enumerate(_sorted_work_order_items(order, raw_summary), 1):
@@ -877,6 +882,7 @@ thead {{ display:table-header-group; }}
 <div class='meta'>
 <div><b>Zlecenie warsztatowe:</b> {html.escape(str(order.get('id') or ''))}</div>
 <div><b>Zlecenie wew:</b> {html.escape(str(order.get('zlec_wew') or '—'))}</div>
+{revision_meta}
 <div><b>Termin:</b> {html.escape(_display_date(order.get('termin')) or '—')}</div>
 {quant_meta}
 <div><b>Wersja BOM:</b> {html.escape(str(order.get('version') or '—'))}</div>
