@@ -120,6 +120,10 @@ def synchronize_stock_snapshot(item_id: str, new_stock: Any, item: dict | None =
         _write_json_atomic(path, states)
 
 
+class StockAdjustmentConflict(RuntimeError):
+    """Stan lub identyfikator żądania zmienił się od chwili podglądu."""
+
+
 def adjust_actual_stock(
     item_id: str,
     new_stock: Any,
@@ -128,6 +132,9 @@ def adjust_actual_stock(
     user: str,
     reason: str,
     item: dict[str, Any] | None = None,
+    expected_stock: Any = None,
+    request_id: str = "",
+    existing_item=None,
 ) -> dict[str, Any]:
     """Ustaw stan faktyczny i zachowaj pełny ślad korekty w ``stany.json``."""
 
@@ -149,12 +156,31 @@ def adjust_actual_stock(
         states = _read_json(states_path, {})
         if not isinstance(states, dict):
             raise RuntimeError("Nieprawidłowy plik stany.json.")
+        # WMM sprawdza istnienie i aktualny stan pod tą samą blokadą co zapis.
+        if existing_item is not None:
+            item = existing_item()
+            if item is None:
+                raise ValueError("Nie znaleziono surowca w Magazynie.")
+            fallback = _number(item.get("stan", item.get("ilosc", 0)), "Aktualny stan")
         raw = states.get(key)
         state = dict(raw) if isinstance(raw, dict) else {}
+        history = state.get("historia")
+        history = list(history) if isinstance(history, list) else []
+        if request_id:
+            for event in reversed(history):
+                if not isinstance(event, dict) or event.get("request_id") != request_id:
+                    continue
+                if (event.get("user"), event.get("stan_przed"), event.get("stan_po"), event.get("comment")) == (
+                    actor, _number(expected_stock, "Stan przed korektą"), requested, comment
+                ):
+                    return event
+                raise StockAdjustmentConflict("Identyfikator korekty został już użyty.")
         before = _number(
-            state.get("stan", raw if raw is not None and not isinstance(raw, dict) else fallback),
+            state.get("stan", state.get("ilosc", raw if raw is not None and not isinstance(raw, dict) else fallback)),
             "Aktualny stan",
         )
+        if expected_stock is not None and before != _number(expected_stock, "Stan przed korektą"):
+            raise StockAdjustmentConflict("Stan zmienił się od podglądu. Odśwież Magazyn.")
         record = {
             "ts": datetime.now().isoformat(timespec="seconds"),
             "typ": "KOREKTA_STANU",
@@ -166,15 +192,14 @@ def adjust_actual_stock(
             "stan_po": requested,
             "roznica": requested - before,
         }
+        if request_id:
+            record.update(request_id=request_id, source="WMM")
         state["stan"] = requested
         if "ilosc" in state:
             state["ilosc"] = requested
         source = item if isinstance(item, dict) else {}
         state.setdefault("nazwa", str(source.get("nazwa") or key))
         state.setdefault("jednostka", str(source.get("jednostka") or ""))
-        history = state.get("historia")
-        if not isinstance(history, list):
-            history = []
         history.append(record)
         state["historia"] = history[-200:]
         # Korekta jest operacją magazynową, dlatego edytor i tabela muszą
@@ -182,13 +207,35 @@ def adjust_actual_stock(
         import logika_magazyn as LM
 
         canonical = LM.load_magazyn(include_external=False)
-        current_item = (canonical.get("items") or {}).get(key)
-        if isinstance(current_item, dict):
+        canonical_items = canonical.get("items") or {}
+        current_item = canonical_items.get(key)
+        previous = dict(current_item) if isinstance(current_item, dict) else None
+        added = False
+        if previous is None and existing_item is not None:
+            catalog_item = (LM.load_magazyn().get("items") or {}).get(key)
+            if isinstance(catalog_item, dict):
+                # W Planiscie i magazynie jest ten sam stan, także przy
+                # pierwszej korekcie surowca pochodzącego z kartoteki.
+                current_item = dict(catalog_item)
+                canonical_items = canonical["items"]
+                canonical_items[key] = current_item
+                added = True
+        if previous is not None or added:
             current_item["stan"] = requested
             LM.save_magazyn(canonical)
         # Stare instalacje dopuszczały korekty pozycji zapisanych wyłącznie
         # w stany.json; nie blokuj ich historii, jeśli brak kartoteki.
 
         states[key] = state
-        _write_json_atomic(states_path, states)
+        try:
+            _write_json_atomic(states_path, states)
+        except Exception:
+            if added:
+                canonical_items.pop(key, None)
+            elif previous is not None:
+                current_item.clear()
+                current_item.update(previous)
+            if added or previous is not None:
+                LM.save_magazyn(canonical)
+            raise
         return record

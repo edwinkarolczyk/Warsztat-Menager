@@ -829,6 +829,15 @@ def _install_order_editor() -> None:
                         lines.append(
                             f"{code}: {GPP._fmt_amount(rec.get('ilosc', 0), rec.get('jednostka', ''))}"
                         )
+            from planista_stock_view import order_availability
+
+            availability = order_availability(current)
+            if availability:
+                lines += ["", "DOSTĘPNOŚĆ SUROWCÓW (według zapisanego planu):"]
+                lines.extend(
+                    f"{label}: {GPP._fmt_amount(amount, unit)}" if amount is not None else label
+                    for label, unit, amount in availability
+                )
             shortages = current.get("braki") or []
             if shortages:
                 lines += ["", "BRAKI SUROWCA:"]

@@ -1034,6 +1034,16 @@ class PlanistaWindow:
         for code, rec in (order.get("plan_polprodukty") or {}).items():
             if isinstance(rec, dict):
                 lines.append(f"{rec.get('nazwa') or code}: potrzeba {_fmt_qty(rec.get('potrzeba', rec.get('ilosc', 0)))} | z magazynu {_fmt_qty(rec.get('z_magazynu', 0))} | do wykonania {_fmt_qty(rec.get('do_wykonania', rec.get('ilosc', 0)))}")
+        from planista_stock_view import order_availability
+        from gui_planista_panel import _fmt_amount as _display_availability_amount
+
+        availability = order_availability(order)
+        if availability:
+            lines += ["", "DOSTĘPNOŚĆ SUROWCÓW (według zapisanego planu):"]
+            lines.extend(
+                f"{label}: {_display_availability_amount(amount, unit)}" if amount is not None else label
+                for label, unit, amount in availability
+            )
         if order.get("braki"):
             lines += ["", "BRAKI SUROWCA:"]
             for rec in order["braki"]:

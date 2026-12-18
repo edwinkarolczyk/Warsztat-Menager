@@ -1378,6 +1378,15 @@ class PlanistaPanel(ttk.Frame):
                 for code, rec in raw.items()
                 if isinstance(rec, dict)
             ]
+        from planista_stock_view import order_availability
+
+        availability = order_availability(order)
+        if availability:
+            lines += ["", "DOSTĘPNOŚĆ SUROWCÓW (według zapisanego planu):"]
+            lines.extend(
+                f"{label}: {_fmt_amount(amount, unit)}" if amount is not None else label
+                for label, unit, amount in availability
+            )
         reservation_lines = []
         for field in ("rezerwacje_polprodukty", "rezerwacje_surowce"):
             reservation_lines.extend(

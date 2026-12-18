@@ -112,3 +112,110 @@ def test_receive_rejects_new_material_and_non_positive_qty(tmp_path):
     assert master_path.read_bytes() == master_before
     assert (magazyn / "stany.json").read_bytes() == states_before
     assert not (magazyn / "przyjecia.json").exists()
+
+
+def test_mobile_count_keeps_reservation_and_history_after_unrelated_movement(
+    tmp_path, monkeypatch
+):
+    import logika_magazyn as LM
+    import magazyn_stock_adjustment as adjustment
+    from services.wmm_warehouse_mobile import correct_existing_material
+
+    impl, loader, master, magazyn = _prepare(tmp_path)
+    monkeypatch.setattr(adjustment, "get_data_root", impl._data_dir)
+    monkeypatch.setattr(LM, "MAGAZYN_PATH", str(magazyn / "magazyn.json"))
+    monkeypatch.setattr(LM, "_surowce_path", lambda: str(master))
+    monkeypatch.setattr(LM, "_polprodukty_path", lambda: str(magazyn / "missing.json"))
+    master_before = master.read_bytes()
+    a = {"id": "SR001", "nazwa": "Profil A", "stan": 100, "rezerwacje": 40}
+    b = {"id": "SR002", "nazwa": "Profil B", "stan": 20}
+    items = {"SR001": a, "SR002": b}
+    LM.save_magazyn({"items": items, "pozycje": items})
+    LM.zapisz_stan_magazynu(LM.load_magazyn())
+    payload = {"stock": 86, "expected_stock": 100, "reason": "Spis",
+               "request_id": "count-001"}
+    updated, correction = correct_existing_material(impl, loader, "SR001", payload, "Edwin")
+    assert updated["stan"] == 86
+    assert correction == updated["corrections"][0]
+    LM.zuzyj("SR002", 2, "Test")
+    current = LM.load_magazyn()["items"]
+    assert current["SR001"]["stan"] == 86 and current["SR001"]["rezerwacje"] == 40
+    assert current["SR002"]["stan"] == 18
+    replayed, same = correct_existing_material(impl, loader, "SR001", payload, "Edwin")
+    assert replayed["corrections"] == [same] == [correction]
+    assert master.read_bytes() == master_before
+    assert (same["stan_przed"], same["stan_po"], same["user"], same["comment"]) == (
+        100, 86, "Edwin", "Spis"
+    )
+    before = (magazyn / "stany.json").read_bytes()
+    with pytest.raises(adjustment.StockAdjustmentConflict, match="podglądu"):
+        correct_existing_material(impl, loader, "SR001", {
+            **payload, "request_id": "count-002", "stock": 10
+        }, "Edwin")
+    assert (magazyn / "stany.json").read_bytes() == before
+
+
+def test_mobile_adjust_restricts_session_role_and_ignores_payload_actor(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import services.wmm_warehouse_mobile as mobile
+
+    calls = []
+    replies = []
+    monkeypatch.setattr(mobile, "correct_existing_material", lambda _i, _l, key, payload, actor:
+                        (calls.append((key, actor)) or ({"stan": 0}, {})))
+    handler = SimpleNamespace(headers={"X-WMM-Session": "session"},
+                              _send=lambda status, response: replies.append(status))
+    for user in (None, {"role": "pracownik"}, {"role": "Brygadzista", "login": "Edwin"}):
+        impl = SimpleNamespace(_touch_session=lambda token: user)
+        mobile._correct_from_session(handler, impl, None, "A", {"actor": "Fake"})
+    assert replies == [401, 403, 200]
+    assert calls == [("A", "Edwin")]
+
+
+def test_stock_correction_via_wm_http_route(tmp_path, monkeypatch):
+    from http.client import HTTPConnection
+    from http.server import ThreadingHTTPServer
+    from threading import Thread
+
+    import logika_magazyn as LM
+    import magazyn_stock_adjustment as adjustment
+    from services import wmm_api
+    from services import wmm_api_impl as impl
+
+    fake, _, master, magazyn = _prepare(tmp_path)
+    monkeypatch.setattr(impl, "_data_dir", fake._data_dir)
+    monkeypatch.setattr(adjustment, "get_data_root", fake._data_dir)
+    monkeypatch.setattr(LM, "MAGAZYN_PATH", str(magazyn / "magazyn.json"))
+    monkeypatch.setattr(LM, "_surowce_path", lambda: str(master))
+    monkeypatch.setattr(LM, "_polprodukty_path", lambda: str(magazyn / "missing.json"))
+    monkeypatch.setattr(impl, "_pairing_key", lambda: "TEST-WMM")
+    session = impl._new_session({"login": "Edwin", "role": "brygadzista"})
+    server = ThreadingHTTPServer(("127.0.0.1", 0), impl._WmmHandler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    client = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+
+    def request(method, path, body=None, key="TEST-WMM"):
+        headers = {"X-WMM-Key": key, "X-WMM-Session": session, "Content-Type": "application/json"}
+        client.request(method, path, None if body is None else json.dumps(body), headers)
+        response = client.getresponse()
+        return response.status, json.loads(response.read())
+
+    try:
+        path = "/api/v1/warehouse/SR001/adjust"
+        payload = {"stock": 0, "expected_stock": 10, "reason": "Spis",
+                   "request_id": "count-http-001"}
+        assert request("POST", path, payload, key="INVALID")[0] == 401
+        code, result = request("POST", path, payload)
+        assert code == 200 and result["item"]["stan"] == 0
+        assert LM.load_magazyn()["items"]["SR001"]["stan"] == 0
+        assert request("POST", path, {**payload, "request_id": "count-http-002"})[0] == 409
+        code, history = request("GET", "/api/v1/warehouse")
+        assert code == 200
+        assert history["items"][0]["corrections"] == [result["correction"]]
+    finally:
+        client.close()
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+        impl._drop_session(session)

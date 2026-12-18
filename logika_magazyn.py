@@ -462,17 +462,28 @@ def zapisz_stan_magazynu(mag=None):
     _ensure_dirs()
     if mag is None:
         mag = load_magazyn()
-    items = (mag.get("items") or {}).values()
+    # Zachowaj historię i metadane pozycji przy zwykłym ruchu magazynowym.
+    from pathlib import Path
+    from magazyn_stock_adjustment import _read_json, _write_json_atomic
+
+    path = Path(_magazyn_dir()) / "stany.json"
+    previous = _read_json(path, {})
+    if not isinstance(previous, dict):
+        raise RuntimeError("Nieprawidłowy plik stany.json.")
     out = {}
-    for it in items:
-        out[it["id"]] = {
-            "nazwa": it.get("nazwa", it["id"]),
-            "stan": float(it.get("stan", 0)),
-            "prog_alert": float(it.get("min_poziom", 0)),
-        }
-    p = os.path.join(_magazyn_dir(), "stany.json")
-    with open(p, "w", encoding="utf-8") as f:
-        json.dump(out, f, ensure_ascii=False, indent=2)
+    for it in (mag.get("items") or {}).values():
+        key = it["id"]
+        old = previous.get(key)
+        record = dict(old) if isinstance(old, dict) else {}
+        record.update(
+            nazwa=it.get("nazwa", key),
+            stan=float(it.get("stan", 0)),
+            prog_alert=float(it.get("min_poziom", 0)),
+        )
+        if "ilosc" in record:
+            record["ilosc"] = record["stan"]
+        out[key] = record
+    _write_json_atomic(path, out)
 
 
 def get_item(item_id):

@@ -5,12 +5,14 @@ from __future__ import annotations
 
 from datetime import datetime
 import math
+import re
 from pathlib import Path
 import secrets
 from typing import Any, Callable
 from urllib.parse import unquote, urlparse
 
 from machine_file_guard import warehouse_transaction_lock
+from magazyn_stock_adjustment import StockAdjustmentConflict, adjust_actual_stock
 
 
 WarehouseLoader = Callable[[], list[dict[str, Any]]]
@@ -51,6 +53,11 @@ def _with_receipts(
 ) -> list[dict[str, Any]]:
     rows = [dict(row) for row in base_loader()]
     receipts = _receipt_rows(impl)
+    warehouse_dir = impl._data_dir() / "magazyn"
+    states = _read_optional_json(impl, warehouse_dir / "stany.json", {})
+    catalog = _read_optional_json(impl, warehouse_dir / "magazyn.json", {})
+    items = (catalog.get("pozycje") or catalog.get("items") or {}) if isinstance(catalog, dict) else {}
+
     by_item: dict[str, list[dict[str, Any]]] = {}
     for receipt in receipts:
         key = str(receipt.get("item_id") or receipt.get("kod") or "").strip().casefold()
@@ -67,6 +74,16 @@ def _with_receipts(
             reverse=True,
         )
         row["receipts"] = history[:50]
+        state = states.get(key) if isinstance(states, dict) else None
+        corrections = state.get("historia") if isinstance(state, dict) else None
+        row["corrections"] = [
+            event for event in reversed(corrections or [])
+            if isinstance(event, dict) and event.get("typ") == "KOREKTA_STANU"
+        ][:50] if isinstance(corrections, list) else []
+        row["can_adjust_stock"] = bool(key)
+        canonical = items.get(key) if isinstance(items, dict) else None
+        if isinstance(canonical, dict):
+            row["reserved_stock"] = _current_stock(canonical.get("rezerwacje", 0))
     return rows
 
 
@@ -200,6 +217,69 @@ def receive_existing_material(
     return updated, receipt
 
 
+def correct_existing_material(
+    impl: Any, base_loader: WarehouseLoader, item_id: str,
+    payload: dict[str, Any], author: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    request_id = str(payload.get("request_id") or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", request_id):
+        raise ValueError("Brak poprawnego identyfikatora korekty.")
+    reason = payload.get("reason")
+    if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 500:
+        raise ValueError("Podaj powód korekty (do 500 znaków).")
+    if payload.get("expected_stock") is None:
+        raise ValueError("Brak stanu wyświetlonego w podglądzie.")
+    stock = payload.get("stock")
+    try:
+        qty = float(str(stock).replace(",", "."))
+    except (ValueError, TypeError):
+        raise ValueError("Nowy stan musi być liczbą.") from None
+    if not math.isfinite(qty) or not 0 <= qty <= 1_000_000_000:
+        raise ValueError("Nowy stan musi mieścić się w zakresie 0–1 000 000 000.")
+
+    import logika_magazyn as LM
+    from magazyn_stock_adjustment import _warehouse_dir
+
+    if (_warehouse_dir().resolve() != (impl._data_dir() / "magazyn").resolve()
+            or Path(LM._warehouse_path()).resolve().parent != _warehouse_dir().resolve()):
+        raise RuntimeError("WM i WMM wskazują różne katalogi Magazynu.")
+    master = _find_existing(base_loader(), item_id)
+    if master is None:
+        raise ValueError("Nie znaleziono surowca w Magazynie.")
+    key = _item_id(master)
+    correction = adjust_actual_stock(
+        key, qty, current_stock=0, user=author, reason=reason,
+        expected_stock=payload["expected_stock"], request_id=request_id,
+        existing_item=lambda: next((row for row in base_loader() if _item_id(row) == key), None),
+    )
+    updated = _find_existing(_with_receipts(impl, base_loader), key)
+    if updated is None:
+        raise RuntimeError("Korekta zapisana, ale nie udało się odświeżyć pozycji Magazynu.")
+    return updated, correction
+
+
+def _correct_from_session(handler: Any, impl: Any, loader: WarehouseLoader, item_id: str, payload: dict) -> None:
+    session_id = str(handler.headers.get("X-WMM-Session") or "").strip()
+    user = impl._touch_session(session_id)
+    if not isinstance(user, dict):
+        handler._send(401, {"ok": False, "error": "Zaloguj się ponownie w WMM."})
+        return
+    if str(user.get("role") or "").strip().casefold() != "brygadzista":
+        handler._send(403, {"ok": False, "error": "Korektę może zapisać tylko brygadzista."})
+        return
+    actor = str(user.get("login") or user.get("name") or "").strip()
+    try:
+        item, correction = correct_existing_material(impl, loader, item_id, payload, actor)
+        handler._send(200, {"ok": True, "item": item, "correction": correction})
+    except StockAdjustmentConflict as exc:
+        handler._send(409, {"ok": False, "error": str(exc)})
+    except ValueError as exc:
+        handler._send(400, {"ok": False, "error": str(exc)})
+    except Exception:
+        impl.logger.exception("[WMM API] błąd korekty stanu")
+        handler._send(500, {"ok": False, "error": "Nie udało się potwierdzić zapisu korekty."})
+
+
 def install(impl: Any) -> None:
     """Dołącz odczyt historii i POST /warehouse/<id>/receive do WMM API."""
 
@@ -217,13 +297,15 @@ def install(impl: Any) -> None:
 
     def warehouse_do_post(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
-        match = impl.re.fullmatch(r"/api/v1/warehouse/([^/]+)/receive", path)
+        match = impl.re.fullmatch(r"/api/v1/warehouse/([^/]+)/(receive|adjust)", path)
         if not match:
             return original_do_post(self)
 
         payload = self._read_json()
         if not self._require_pairing_key():
             return None
+        if match.group(2) == "adjust":
+            return _correct_from_session(self, impl, base_loader, unquote(match.group(1)), payload)
         try:
             item, receipt = receive_existing_material(
                 impl,

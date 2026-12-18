@@ -786,12 +786,19 @@ class MagazynFrame(ttk.Frame):
         # Tabela
         self.tree = ttk.Treeview(
             self,
-            columns=COLUMNS,
+            columns=(*COLUMNS, "prognoza"),
             show="headings",
             selectmode="browse",
             height=22,
         )
         self.tree.pack(fill="both", expand=True)
+        forecast_frame = ttk.Frame(self, padding=(6, 3))
+        forecast_frame.pack(fill="x")
+        self._forecast_label = ttk.Label(forecast_frame, text="Zaznacz pozycję, aby zobaczyć prognozę.")
+        self._forecast_label.pack(side="left")
+        self._forecast_bar = tk.Canvas(forecast_frame, height=10, width=120, highlightthickness=0)
+        self._forecast_bar.pack(side="left", padx=8)
+        self.tree.bind("<<TreeviewSelect>>", lambda _evt: self._show_stock_forecast(), add="+")
 
         # Nagłówki
         self.tree.heading("id", text="ID")
@@ -805,6 +812,8 @@ class MagazynFrame(ttk.Frame):
         self.tree.heading("jednostka", text="Jednostka")
         self.tree.heading("typ", text="Typ")
         self.tree.heading("sekcja", text="Sekcja")
+        self.tree.heading("prognoza", text="Po zleceniach")
+        self.tree.column("prognoza", width=132, minwidth=112, anchor="center", stretch=False)
 
         # Stałe kolumny zachowują proporcje; Nazwa przejmuje wolne miejsce.
         self.tree.column("id", width=75, minwidth=70, anchor="w", stretch=False)
@@ -909,8 +918,39 @@ class MagazynFrame(ttk.Frame):
         else:
             self._filter_typ.set("(wszystkie)")
 
+        from planista_stock_view import project_stock
+        from zlecenia_logika import list_zlecenia
+
+        try:
+            self._forecasts, self._forecast_pending = project_stock(self._items_map, list_zlecenia())
+        except Exception:
+            self._forecasts, self._forecast_pending = {}, False
         # wypełnij widok z filtrami
         self._apply_filters()
+        self._show_stock_forecast()
+
+    def _show_stock_forecast(self):
+        if not hasattr(self, "_forecast_bar"):
+            return
+        self._forecast_bar.delete("all")
+        code, item = _get_selected_item(self)
+        forecast = getattr(self, "_forecasts", {}).get(code)
+        if not forecast or not item:
+            self._forecast_label.configure(text="Zaznacz pozycję, aby zobaczyć prognozę.")
+            return
+        unit = str(item.get("jednostka") or item.get("jm") or "").strip()
+        n = _format_warehouse_number
+        if forecast["shortage"] > 1e-8:
+            label = f"{code} · Brakuje {n(forecast['shortage'])} {unit}".rstrip()
+            self._forecast_bar.create_rectangle(0, 0, 120, 10, fill="#c62828", outline="")
+        else:
+            label = f"{code} · Zostanie {n(forecast['left'])} z {n(forecast['stock'])} {unit} ({forecast['fraction']:.0%})"
+            self._forecast_bar.create_rectangle(0, 0, 120, 10, fill="#6c757d", outline="")
+            if forecast["fraction"] > 0:
+                self._forecast_bar.create_rectangle(0, 0, 120 * forecast["fraction"], 10, fill="#258753", outline="")
+        if getattr(self, "_forecast_pending", False):
+            label += " · Bez wykonania czekającego na rozliczenie"
+        self._forecast_label.configure(text=label)
 
     def focus_object(self, item_id: str) -> bool:
         """Wyczyść filtry i zaznacz pozycję wskazaną z Dyspozycji."""
@@ -991,7 +1031,15 @@ class MagazynFrame(ttk.Frame):
                         continue
 
             # dodaj wiersz
-            node = self.tree.insert("", "end", values=_format_row(item_id, item))
+            forecast = getattr(self, "_forecasts", {}).get(item_id)
+            if forecast is None:
+                summary = "—"
+            elif forecast["shortage"] > 1e-8:
+                summary = f"Brak {_format_warehouse_number(forecast['shortage'])}"
+            else:
+                level = min(8, round(8 * forecast["fraction"]))
+                summary = f"{'■' * level}{'□' * (8 - level)} {forecast['fraction']:.0%}"
+            node = self.tree.insert("", "end", values=(*_format_row(item_id, item), summary))
             _tag_low_stock(self, node, item)
 
     def _on_double_click(self, event):
