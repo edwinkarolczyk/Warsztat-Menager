@@ -28,6 +28,7 @@ class SemiLabel:
     qty: float
     deadline: str
     revision: str
+    product_name: str
 
     @property
     def key(self):
@@ -39,6 +40,7 @@ class SemiLabel:
 
 
 def label_rows(orders):
+    from gui_planista import _product_print_name
     from planista_work_revision import revision_label
 
     result = []
@@ -50,6 +52,7 @@ def label_rows(orders):
         parts = saved_parts(order)
         if order.get("partie") and not parts:
             raise ValueError(f"WM {oid}: zapisany podział na partie nie jest prawidłowy.")
+        product_name = _product_print_name(order)
         scopes = [(row["numer"], row["polprodukty"]) for row in order_parts_for_mobile(order)] if parts else [(None, plan)]
         for part, quantities in scopes:
             for code, row in quantities.items():
@@ -65,7 +68,7 @@ def label_rows(orders):
                 result.append(SemiLabel(
                     oid, str(order.get("zlec_wew") or "").strip(),
                     str(code), str(planned.get("nazwa") or code), part, len(parts), qty,
-                    str(order.get("termin") or ""), revision_label(order),
+                    str(order.get("termin") or ""), revision_label(order), product_name,
                 ))
     return result
 
@@ -114,12 +117,15 @@ def _line_fit(text, size, width, font, min_size=7):
     return text, size
 
 
-def _description(text, font, width, large):
+def _description(text, font, width, large, *, product=False):
     from reportlab.pdfbase.pdfmetrics import stringWidth
     from reportlab.lib.units import mm
 
     words = str(text).split()
     steps = (23, 21, 19, 17, 15, 13, 11) if large else (15, 14, 13, 12, 11, 10, 9)
+    max_lines = 2 if product else 3
+    if product:
+        steps = (13, 12, 11, 10, 9) if large else (10, 9.5, 9, 8.5, 8)
     for size in steps:
         lines = [""]
         for word in words:
@@ -127,8 +133,23 @@ def _description(text, font, width, large):
                 lines.append(word)
             else:
                 lines[-1] = (lines[-1] + " " + word).strip()
-        if len(lines) <= 3 and all(stringWidth(line, font, size) <= width * mm for line in lines):
+        if not product and len(lines) == 3 and size > (17 if large else 13):
+            continue
+        if len(lines) <= max_lines and all(stringWidth(line, font, size) <= width * mm for line in lines):
             return lines, size
+    if product:
+        size = steps[-1]
+        first = ""
+        for idx, word in enumerate(words):
+            candidate = (first + " " + word).strip()
+            if stringWidth(candidate, font, size) > width * mm:
+                break
+            first = candidate
+        else:
+            return [first], size
+        if first:
+            second, _ = _line_fit(" ".join(words[idx:]), size, width * mm, font, min_size=size)
+            return [first, second], size
     # Keep the identifier below the title and never let long text overlap the QR.
     fitted, size = _line_fit(text, steps[-1], width * mm, font, min_size=steps[-1])
     return [fitted], size
@@ -163,13 +184,20 @@ def _render_label(c, row, x, y, w, h, large, regular, bold):
 
     width = 134 if large else 57
     lines, size = _description(row.name, bold, width, large)
-    baseline = 50 if large else 37
-    spacing = 7.6 if large else 5.5
+    baseline = 51 if large else 38
+    spacing = 6.5 if large else 4.9
     for i, line in enumerate(lines):
         text(left, baseline - i*spacing, line, size, weight=True)
+    product_lines, product_size = _description(
+        f"Do produktu: {row.product_name}", regular, width, large, product=True
+    )
+    product_y = baseline - (len(lines)-1)*spacing - (5.4 if large else 4.2)
+    product_spacing = 4.6 if large else 3.5
+    for i, line in enumerate(product_lines):
+        text(left, product_y - i*product_spacing, line, product_size, gray=.14)
     part_code = f"{row.code}  •  {row.part_text}" if row.part is not None else row.code
     part_code, sz = _line_fit(part_code, 9.5 if large else 7.5, width*mm, regular)
-    text(left, baseline - (len(lines)-1)*spacing - (5.5 if large else 4.1), part_code, sz, gray=.22)
+    text(left, product_y - len(product_lines)*product_spacing, part_code, sz, gray=.22)
 
     qr_x, qr_y, qr_size = (149, 24, 39) if large else (64, 24, 26)
     payload = _work_order_qr_payload({"id": row.order_id}, part_number=row.part)

@@ -56,13 +56,13 @@ def open_semi_labels(owner, order_ids):
     body.grid(row=2, column=0, sticky="nsew")
     body.rowconfigure(0, weight=1)
     body.columnconfigure(0, weight=1)
-    cols = ("copies", "order", "part", "code", "name", "qty")
+    cols = ("copies", "order", "part", "code", "name", "product", "qty")
     tree = ttk.Treeview(body, columns=cols, show="headings", selectmode="extended")
-    for col, label, width in zip(cols, ("Kopie", "Zlecenie wew. / WM", "Partia", "Kod", "Półprodukt", "Szt. w planie"),
-                                 (60, 135, 95, 88, 210, 85)):
+    for col, label, width in zip(cols, ("Kopie", "Zlecenie wew. / WM", "Partia", "Kod", "Półprodukt", "Produkt końcowy", "Szt. w planie"),
+                                 (60, 125, 85, 82, 195, 190, 85)):
         tree.heading(col, text=label)
-        tree.column(col, width=width, minwidth=width if col != "name" else 115,
-                    stretch=col == "name", anchor="e" if col in {"copies", "qty"} else "w")
+        tree.column(col, width=width, minwidth=115 if col in {"name", "product"} else width,
+                    stretch=col in {"name", "product"}, anchor="e" if col in {"copies", "qty"} else "w")
     tree.grid(row=0, column=0, sticky="nsew")
     scrollbar = ttk.Scrollbar(body, orient="vertical", command=tree.yview)
     scrollbar.grid(row=0, column=1, sticky="ns")
@@ -102,9 +102,9 @@ def open_semi_labels(owner, order_ids):
         term = search.get().strip().casefold()
         for iid, row in by_iid.items():
             shown = f"{row.internal} / {row.order_id}" if row.internal else f"WM {row.order_id}"
-            if term and term not in " ".join((shown, row.name, row.code, row.part_text)).casefold():
+            if term and term not in " ".join((shown, row.name, row.code, row.part_text, row.product_name)).casefold():
                 continue
-            tree.insert("", "end", iid=iid, values=(copies[row.key], shown, row.part_text, row.code, row.name,
+            tree.insert("", "end", iid=iid, values=(copies[row.key], shown, row.part_text, row.code, row.name, row.product_name,
                                                     f"{row.qty:g}".replace(".", ",")))
             if iid in selected:
                 tree.selection_add(iid)

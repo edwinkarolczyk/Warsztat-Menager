@@ -10,12 +10,12 @@ from planista_semi_labels import LAYOUTS, expand_copies, label_rows, prepare_sem
 
 def _orders():
     return [
-        {"id": "0081", "zlec_wew": "24/126", "produkt": "SZ", "ilosc": 10, "partie": [4, 6],
+        {"id": "0081", "zlec_wew": "24/126", "produkt": "SZ", "produkt_nazwa": "Szafa warsztatowa", "ilosc": 10, "partie": [4, 6],
          "termin": "2026-12-21", "rewizja_planu": 2, "plan_polprodukty": {
              "POL-008": {"nazwa": "Zawias do szafy", "potrzeba": 20, "do_wykonania": 20},
              "POL-009": {"nazwa": "Płyta spawana z ramą wzmacnianą", "potrzeba": 10, "do_wykonania": 8, "z_magazynu": 2},
          }},
-        {"id": "0082", "produkt": "WOZ", "ilosc": 2, "termin": "2026-12-22",
+        {"id": "0082", "produkt": "WOZ", "nazwa_produktu": "Wózek serwisowy", "ilosc": 2, "termin": "2026-12-22",
          "plan_polprodukty": {"POL-008": {"nazwa": "Zawias do wózka", "potrzeba": 8}}},
     ]
 
@@ -29,8 +29,23 @@ def test_label_rows_are_distinct_per_order_and_batch_and_copies_do_not_change_qu
     ]
     assert [r.qty for r in expand_copies(rows, {rows[0].key: 2, rows[2].key: 1})] == [8, 8, 12]
     assert rows[-1].internal == ""
+    assert [row.product_name for row in rows] == ["Szafa warsztatowa"] * 4 + ["Wózek serwisowy"]
     with pytest.raises(ValueError, match="prawidłowy"):
         label_rows([{**_orders()[0], "partie": [1, 2]}])
+
+
+def test_label_resolves_product_name_with_the_order_version(monkeypatch):
+    import bom
+
+    def get_product(code, *, version):
+        assert (code, version) == ("WOZ", "1.2")
+        return {"nazwa": "Wózek z kartoteki"}
+
+    order = {**_orders()[1], "nazwa_produktu": "", "version": "1.2"}
+    monkeypatch.setattr(bom, "get_produkt", get_product)
+    assert label_rows([order])[0].product_name == "Wózek z kartoteki"
+    monkeypatch.setattr(bom, "get_produkt", lambda *_args, **_kw: {})
+    assert label_rows([order])[0].product_name == "WOZ"
 
 
 @pytest.mark.parametrize("layout,count", [(next(iter(LAYOUTS)), 8), (list(LAYOUTS)[1], 3)])
@@ -56,6 +71,9 @@ def test_pdf_a4_pagination_and_qr_targets(layout, count, tmp_path, monkeypatch):
     first, last = (page.extract_text() for page in pages)
     assert first.count("Zawias do szafy") == count
     assert first.count("Partia 1/2") == count
+    assert " ".join(first.split()).count("Do produktu: Szafa warsztatowa") == count
+    assert "Do produktu: Wózek serwisowy" in " ".join(last.split())
+    assert first.index("Zawias do szafy") < first.index("Do produktu:")
     assert first.count("R02") == count
     assert "Zawias do wózka" in last and "ZLECENIE WM" in last
     assert payloads == ["WM:PLANISTA:ORDER:0081:PART:1"]*count + ["WM:PLANISTA:ORDER:0082"]
@@ -104,6 +122,7 @@ def test_dialog_reads_selected_orders_and_previews_chosen_number(tmp_path, monke
 
         tree = next(w for w in descendants(root) if isinstance(w, ttk.Treeview))
         assert len(tree.get_children()) == 4
+        assert tree.set(tree.get_children()[0], "product") == "Szafa warsztatowa"
         tree.selection_set(tree.get_children()[0])
         spinner = next(w for w in descendants(root) if isinstance(w, ttk.Spinbox))
         spinner.set("3")
