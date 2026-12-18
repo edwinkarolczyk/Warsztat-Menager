@@ -11,6 +11,7 @@ import tkinter as tk
 import planista_modern_ui as presentation
 import planista_production_timing as timing
 from ui_theme import get_theme_color
+from planista_holidays import holiday_name
 
 WEEKDAYS = ("Pon", "Wt", "Śr", "Czw", "Pt", "Sob", "Nie")
 MONTHS = ("Styczeń", "Luty", "Marzec", "Kwiecień", "Maj", "Czerwiec",
@@ -102,6 +103,17 @@ def read_orders():
     }
 
 
+def _date_ink(widget, surface, ordinary, weekday, *, holiday=False):
+    if not holiday and weekday < 5:
+        return ordinary
+    rgb = [value / 65535 for value in widget.winfo_rgb(surface)]
+    linear = [v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in rgb]
+    light_surface = sum(v * w for v, w in zip(linear, (.2126, .7152, .0722))) > .22
+    if holiday or weekday == 6:
+        return "#9d112a" if light_surface else "#ff9ba8"
+    return "#0755a4" if light_surface else "#80beff"
+
+
 class OrderCalendar(ttk.Frame):
     """Miesiąc rozciąga się na całą zakładkę, a kliknięty dzień ma listę zleceń."""
     def __init__(self, parent, *, open_order):
@@ -138,7 +150,7 @@ class OrderCalendar(ttk.Frame):
         self.canvas.bind("<Configure>", self._queue_draw)
         self.canvas.bind("<Button-1>", self._pick)
         self.canvas.bind("<Motion>", self._hover_tile)
-        self.canvas.bind("<Leave>", lambda _event: self.canvas.configure(cursor=""))
+        self.canvas.bind("<Leave>", self._clear_hover)
         for key, step in (("Left", -1), ("Right", 1), ("Up", -7), ("Down", 7)):
             self.canvas.bind(f"<{key}>", lambda _event, delta=step: self._step_day(delta))
         self.canvas.bind("<Prior>", lambda _event: (self.change_month(-1), "break")[1])
@@ -237,8 +249,35 @@ class OrderCalendar(ttk.Frame):
         return next(((day, entry) for x0, y0, x1, y1, day, entry in self._tile_links
                      if x0 <= x < x1 and y0 <= y < y1), None)
 
+    def _day_at(self, x, y):
+        return next((day for day, (x0, y0, x1, y1) in self._cells.items()
+                     if x0 <= x < x1 and y0 <= y < y1), None)
+
+    def _clear_hover(self, _event=None):
+        self.canvas.delete("holiday_tooltip")
+        self.canvas.configure(cursor="")
+
     def _hover_tile(self, event):
-        self.canvas.configure(cursor="hand2" if self._tile_at(event.x, event.y) else "")
+        c = self.canvas
+        c.delete("holiday_tooltip")
+        is_link = self._tile_at(event.x, event.y)
+        c.configure(cursor="hand2" if is_link else "")
+        day = self._day_at(event.x, event.y) if not is_link else None
+        name = holiday_name(day) if day else ""
+        if not name:
+            return
+        w, h = c.winfo_width(), c.winfo_height()
+        text = self._clip(name, w - 24)
+        if not text:
+            return
+        tip_w = self._text_font.measure(text) + 12
+        tip_h = self._text_font.metrics("linespace") + 8
+        x = max(1, min(event.x + 12, w - tip_w - 3))
+        y = event.y + 16 if event.y + 16 + tip_h < h else max(1, event.y - tip_h - 5)
+        c.create_rectangle(x, y, x + tip_w, y + tip_h, fill=get_theme_color("bg_alt"),
+                           outline=get_theme_color("border"), tags=("holiday_tooltip",))
+        c.create_text(x + 6, y + 4, text=text, anchor="nw", font=self._text_font,
+                      fill=get_theme_color("fg"), tags=("holiday_tooltip",))
 
     def _pick(self, event):
         self.canvas.focus_set()
@@ -247,10 +286,9 @@ class OrderCalendar(ttk.Frame):
             self.select(chosen)
             self.open_order(entry.order_id)
             return
-        for chosen, (x0, y0, x1, y1) in self._cells.items():
-            if x0 <= event.x < x1 and y0 <= event.y < y1:
-                self.select(chosen)
-                break
+        chosen = self._day_at(event.x, event.y)
+        if chosen:
+            self.select(chosen)
 
     def _present(self):
         chosen = self.selected
@@ -260,9 +298,11 @@ class OrderCalendar(ttk.Frame):
         n_due = sum(entry.kind == "Termin" for entry in rows)
         n_start = len(rows) - n_due
         counts = f"Terminy: {n_due}" + (f"  ·  Starty: {n_start}" if self.start_var.get() else "")
-        self.day_label.configure(text=f"{WEEKDAYS[chosen.weekday()]}  {chosen:%d.%m.%Y}{today}   ·   {counts}")
+        name = holiday_name(chosen)
+        holiday = f"  ·  {name}" if name else ""
+        self.day_label.configure(text=f"{WEEKDAYS[chosen.weekday()]}  {chosen:%d.%m.%Y}{today}{holiday}   ·   {counts}")
         self.help.configure(text="Nie udało się odczytać zleceń" if self._load_failed else
-                            "Starty: pon.–pt. · bez świąt" if self.start_var.get() else
+                            "Starty: pon.–pt. · bez korekty na święta" if self.start_var.get() else
                             f"Aktywne bez terminu: {self.missing}" if self.missing else "")
         self.tree.delete(*self.tree.get_children())
         self._entry_by_item.clear()
@@ -312,7 +352,7 @@ class OrderCalendar(ttk.Frame):
         self._tile_sizes = (cell_w, cell_h)
         for index, name in enumerate(WEEKDAYS):
             c.create_text((index + .5) * cell_w, head / 2, text=name, font=self._strong_font,
-                          fill=ink if index < 5 else dim, tags=("weekday",))
+                          fill=_date_ink(self, bg, ink, index), tags=("weekday",))
         for row_index, week in enumerate(weeks):
             for col, day in enumerate(week):
                 left, top = col * cell_w, head + row_index * cell_h
@@ -329,8 +369,10 @@ class OrderCalendar(ttk.Frame):
                 c.create_rectangle(ox, oy, right - gap, bottom - gap, fill=fill, outline=stroke,
                                    width=2 if is_today or is_selected else 1,
                                    tags=(tag, "today" if is_today else "calendar_day"))
+                color = _date_ink(self, fill, ink if this_month or is_today else dim, col,
+                                  holiday=bool(holiday_name(day)))
                 c.create_text(ox + 5, oy + 2, anchor="nw", text=day.day, font=self._day_font,
-                              fill=ink if this_month or is_today else dim, tags=(tag,))
+                              fill=color, tags=(tag, "date_number"))
                 if is_today and cell_w >= 56:
                     c.create_text(right - gap - 5, oy + 4, anchor="ne", text="DZIŚ",
                                   font=self._strong_font, fill=ink, tags=(tag,))

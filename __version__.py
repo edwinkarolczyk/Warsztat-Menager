@@ -1,3 +1,4 @@
+# 10.6: WM 1.16.1 - oznaczenia weekendów i świąt w kalendarzu Planisty.
 # 10.5: WM 1.16.0 - podgląd odwołań do produktu z zamówień i Excela.
 # 10.4: WM 1.15.4 - edycja produktu nie tworzy drugiej karty pod innym oznaczeniem.
 # 10.3: WM 1.15.3 - cofanie dopasowań produktów z Excela i ochrona powtarzanych kodów.
@@ -89,7 +90,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.16.0"
+__version__ = "1.16.1"
 
 
 def get_version() -> str:

@@ -193,3 +193,66 @@ def test_today_outline_tracks_day_and_overdue_text_only(monkeypatch):
         assert view.tree.item(item, "tags") == ("overdue",)
     finally:
         root.destroy()
+
+
+def test_polish_holidays_across_years():
+    from planista_holidays import holiday_name
+
+    assert not holiday_name(date(2024, 12, 24))
+    assert holiday_name(date(2025, 12, 24)) == "Wigilia Bożego Narodzenia"
+    assert holiday_name(date(2026, 12, 26)) == "Drugi dzień Bożego Narodzenia"
+    assert holiday_name(date(2027, 3, 28)) == "Wielkanoc"
+    assert holiday_name(date(2027, 3, 29)) == "Poniedziałek Wielkanocny"
+    assert holiday_name(date(2027, 5, 16)) == "Zielone Świątki"
+    assert holiday_name(date(2027, 5, 27)) == "Boże Ciało"
+    assert holiday_name(date(2028, 6, 15)) == "Boże Ciało"
+    assert holiday_name(date(2030, 12, 24)) == "Wigilia Bożego Narodzenia"
+    assert not holiday_name(date(2027, 12, 23))
+
+
+@pytest.mark.parametrize("light", [False, True])
+def test_calendar_colors_holiday_name_and_preserves_order_click(monkeypatch, light):
+    colors = ({"bg": "#ffffff", "bg_alt": "#f0f0f0", "fg": "#171717", "fg_dim": "#565656",
+               "border": "#c0c0c0", "selection": "#ffe0e0"} if light else
+              {"bg": "#18191a", "bg_alt": "#28292a", "fg": "#eeeeee", "fg_dim": "#acacac",
+               "border": "#444444", "selection": "#671f26"})
+    monkeypatch.setattr(cal, "get_theme_color", colors.__getitem__)
+    root = _root()
+    try:
+        root.geometry("1000x720")
+        opened = []
+        view = cal.OrderCalendar(root, open_order=opened.append)
+        view.pack(fill="both", expand=True)
+        view.today = date(2026, 12, 24)
+        view.records = [{"id": "42", "produkt": "R1", "termin": "2026-12-26", "ilosc": 2, "status": "nowe"}]
+        view.rebuild_entries()
+        view.select(view.today)
+        root.update()
+        canvas = view.canvas
+        def number(day):
+            tagged = canvas.find_withtag(f"date_2026-12-{day:02d}")
+            return next(i for i in tagged if "date_number" in canvas.gettags(i))
+        red = "#9d112a" if light else "#ff9ba8"
+        blue = "#0755a4" if light else "#80beff"
+        assert canvas.itemcget(number(19), "fill") == blue  # Saturday
+        assert canvas.itemcget(number(20), "fill") == red   # Sunday
+        assert canvas.itemcget(number(23), "fill") == colors["fg"]
+        assert canvas.itemcget(number(24), "fill") == red   # Christmas Eve
+        assert canvas.itemcget(number(26), "fill") == red   # holiday wins over Saturday
+        assert canvas.itemcget(canvas.find_withtag("today")[0], "outline") == "#40b973"
+        assert "Wigilia" in view.day_label.cget("text")
+
+        x0, y0, x1, _ = view._cells[date(2026, 12, 26)]
+        canvas.event_generate("<Motion>", x=int((x0 + x1) / 2), y=int(y0 + 8))
+        tooltip = canvas.find_withtag("holiday_tooltip")
+        assert "Drugi dzień Bożego Narodzenia" == canvas.itemcget(tooltip[-1], "text")
+        canvas.event_generate("<Leave>")
+        assert not canvas.find_withtag("holiday_tooltip")
+        x0, y0, x1, y1, _, _ = view._tile_links[0]
+        canvas.event_generate("<Motion>", x=int((x0 + x1) / 2), y=int((y0 + y1) / 2))
+        assert not canvas.find_withtag("holiday_tooltip") and canvas.cget("cursor") == "hand2"
+        canvas.event_generate("<Button-1>", x=int((x0 + x1) / 2), y=int((y0 + y1) / 2))
+        assert opened == ["42"]
+        assert view.entries[date(2026, 12, 26)][0].kind == "Termin"
+    finally:
+        root.destroy()
