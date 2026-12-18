@@ -55,14 +55,37 @@ def remember_manual_mapping(excel_description: str, wm_symbol: str) -> dict:
             "saved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         }
         mappings[key] = record
-        tmp = path.with_name(path.name + ".tmp")
-        try:
-            tmp.write_text(
-                json.dumps({"schema": 1, "mappings": mappings}, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
-            os.replace(tmp, path)
-        finally:
-            if tmp.exists():
-                tmp.unlink()
+        _save_mappings(path, mappings)
     return record
+
+
+def forget_excel_mapping(excel_description: str, *, expected) -> None:
+    """Cofnij wybór i zachowaj blokadę automatu do jawnego przypisania."""
+    key = excel_mapping_key(excel_description)
+    if not key:
+        raise ValueError("Brak opisu produktu z Excela.")
+    path = mapping_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with file_write_lock(path, label="mapowania produktów Excel"):
+        mappings = load_manual_mappings()
+        if mappings.get(key) != expected:
+            raise ValueError("Powiązanie zmieniło się. Odśwież analizę i spróbuj ponownie.")
+        mappings[key] = {
+            "blocked": True,
+            "excel_opis": str(excel_description).strip(),
+            "saved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        _save_mappings(path, mappings)
+
+
+def _save_mappings(path: Path, mappings: dict) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        tmp.write_text(
+            json.dumps({"schema": 1, "mappings": mappings}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()

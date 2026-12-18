@@ -45,7 +45,7 @@ jobs:
       - name: Run stabilization regression checks for Planista with real Tk
         env:
           WM_REQUIRE_TK_TESTS: "1"
-        run: xvfb-run -a pytest -q tests/test_planista_modern_ui.py tests/test_planista_compact_actions.py tests/test_planista_uncertain_print.py tests/test_planista_excel_dual.py tests/test_planista_excel_auto_runtime.py tests/test_planista_excel_sync_runtime.py tests/test_planista_excel_changes.py
+        run: xvfb-run -a pytest -q tests/test_planista_modern_ui.py tests/test_planista_compact_actions.py tests/test_planista_uncertain_print.py tests/test_planista_excel_dual.py tests/test_planista_excel_auto_runtime.py tests/test_planista_excel_sync_runtime.py tests/test_planista_excel_changes.py tests/test_planista_excel_match_undo.py
 
 
       - name: Verify production dates, WMM start and product stats without building an installer

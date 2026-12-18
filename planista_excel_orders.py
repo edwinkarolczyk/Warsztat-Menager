@@ -21,7 +21,8 @@ from pathlib import Path
 
 from config_manager import ConfigManager
 from planista_excel_changes import CHANGE_REMOVED
-from planista_excel_match import STATUS_FOUND
+from planista_excel_mappings import load_manual_mappings
+from planista_excel_match import STATUS_FOUND, excel_mapping_key
 import zlecenia_logika as ZL
 
 
@@ -601,6 +602,16 @@ def apply_order_sync(
     approved = {_text(value) for value in approved_identities if _text(value)}
     if not approved:
         raise ExcelOrderSyncError("Brak jawnie zatwierdzonych pozycji do synchronizacji.")
+
+    mappings = load_manual_mappings()
+    for item in plan.get("items") or []:
+        if (isinstance(item, dict) and item.get("identity") in approved
+                and item.get("action") in {ACTION_CREATE, ACTION_UPDATE}):
+            mapping = mappings.get(excel_mapping_key((item.get("row") or {}).get("produkt")))
+            if isinstance(mapping, dict) and mapping.get("blocked") is True:
+                raise ExcelOrderSyncError(
+                    "Dopasowanie produktu zostało cofnięte. Odśwież podgląd synchronizacji."
+                )
 
     results: list[dict] = []
     for item in list(plan.get("items") or []):

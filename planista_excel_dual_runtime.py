@@ -15,7 +15,8 @@ from config_manager import ConfigManager
 from planista_excel_auto_runtime import parse_from_detached_copy
 from planista_excel_import import load_production_plan
 from planista_excel_match import (
-    STATUS_AMBIGUOUS, STATUS_FOUND, STATUS_MISSING, match_production_plan,
+    STATUS_AMBIGUOUS, STATUS_FOUND, guard_shared_excel_codes, match_production_plan,
+    match_summary_for_rows,
     normalize_designation, excel_mapping_key,
 )
 from planista_excel_changes import compare_plan_rows
@@ -360,6 +361,10 @@ def inspect_dual_plans(source_a: str, source_b: str) -> dict:
             diagnostics["row_warnings"].extend(
                 {"source": label, **entry} for entry in diag.get("row_warnings") or []
             )
+        if not source_errors:
+            guard_shared_excel_codes([
+                row for source in state["sources"].values() for row in source.get("rows", [])
+            ])
         merged = _merge(state, fully_available=not source_errors)
         comparison = compare_plan_rows(state.get("merged_rows"), merged["rows"])
         # Przypisz globalne numery wierszy raportu, aby walidacja synchronizacji
@@ -381,19 +386,7 @@ def inspect_dual_plans(source_a: str, source_b: str) -> dict:
             "errors": source_errors,
         }]
         _save(state)
-    counted = {STATUS_FOUND: 0, STATUS_MISSING: 0, STATUS_AMBIGUOUS: 0}
-    categories = {
-        "Nie ma produktu w WM": 0,
-        "Możliwy produkt — potwierdź": 0,
-        "Niezgodne wymiary": 0,
-    }
-    for row in comparison["rows"]:
-        status = row.get("match_status")
-        if status in counted:
-            counted[status] += 1
-        category = row.get("match_category")
-        if category in categories:
-            categories[category] += 1
+    counted, categories = match_summary_for_rows(comparison["rows"])
     return {
         **comparison, "source_name": "Excel A + Excel B",
         "source_path": source_a, "sheet": "PLAN 2026",

@@ -251,6 +251,8 @@ def _match_excel_product_core(product_text, products: dict, manual_mappings: dic
     designation = extract_product_designation(excel_text)
     candidates = _catalog_candidates(products, designation)
     mapping = (manual_mappings or {}).get(excel_mapping_key(excel_text))
+    if isinstance(mapping, dict) and mapping.get("blocked") is True:
+        return unmatched_after_undo(excel_text, [candidate["symbol"] for candidate in candidates])
     manual_symbol = (
         str(mapping.get("wm_symbol") or "").strip()
         if isinstance(mapping, dict)
@@ -370,9 +372,67 @@ MATCH_CATEGORY_POSSIBLE = "Możliwy produkt — potwierdź"
 MATCH_CATEGORY_DIMENSIONS = "Niezgodne wymiary"
 
 
+MATCH_CATEGORY_UNDONE = "Dopasowanie cofnięte"
+
+
+def unmatched_after_undo(excel_text: str, candidates=()) -> dict:
+    return {
+        "excel_oznaczenie": extract_product_designation(excel_text),
+        "match_status": STATUS_AMBIGUOUS,
+        "match_category": MATCH_CATEGORY_UNDONE,
+        "wm_symbol": "",
+        "wm_nazwa": "",
+        "wm_brak_bom": False,
+        "match_note": "Ponowne dopasowanie automatyczne wyłączone. Przypisz Produkt WM ręcznie.",
+        "candidate_symbols": list(candidates),
+        "match_method": "blocked",
+    }
+
+
+def guard_shared_excel_codes(rows: list[dict]) -> None:
+    """Ten sam kod opisujący różne wyroby nie wystarcza do automatycznego zapisu."""
+    variants: dict[str, set[str]] = {}
+    for row in rows:
+        code = normalize_designation(row.get("excel_oznaczenie"))
+        if code:
+            variants.setdefault(code, set()).add(_name_key(row.get("produkt")))
+    for row in rows:
+        code = normalize_designation(row.get("excel_oznaczenie"))
+        if (len(variants.get(code, ())) < 2 or row.get("match_status") != STATUS_FOUND
+                or row.get("match_method") == "manual"):
+            continue
+        description = str(row.get("produkt") or "").strip()
+        match = _CODE_RE.match(description)
+        suffix = description[match.end():] if match else ""
+        name = _name_key(row.get("wm_nazwa"))
+        if name and _name_key(suffix) == name:
+            continue
+        row.update(match_status=STATUS_AMBIGUOUS, match_category=MATCH_CATEGORY_POSSIBLE,
+                   wm_symbol="", wm_nazwa="", wm_brak_bom=False, match_method="",
+                   match_note="Ten kod Excel opisuje różne produkty. Wybierz właściwy wariant ręcznie.")
+
+
+def match_summary_for_rows(rows: list[dict]) -> tuple[dict, dict]:
+    counts = dict.fromkeys((STATUS_FOUND, STATUS_MISSING, STATUS_AMBIGUOUS), 0)
+    categories = dict.fromkeys((
+        MATCH_CATEGORY_MISSING, MATCH_CATEGORY_POSSIBLE, MATCH_CATEGORY_DIMENSIONS,
+        MATCH_CATEGORY_UNDONE,
+    ), 0)
+    for row in rows:
+        status = row.get("match_status")
+        category = row.get("match_category")
+        if status in counts:
+            counts[status] += 1
+        if category in categories:
+            categories[category] += 1
+    return counts, categories
+
+
 def match_excel_product(product_text, products: dict, manual_mappings: dict | None = None) -> dict:
     """Zachowaj istniejące statusy i dodaj czytelną przyczynę braku powiązania."""
     result = _match_excel_product_core(product_text, products, manual_mappings)
+    if result.get("match_category") == MATCH_CATEGORY_UNDONE:
+        return result
     if result["match_status"] == STATUS_FOUND:
         result["match_category"] = STATUS_FOUND
     elif "wymiar" in str(result.get("match_note") or "").casefold() and (
@@ -390,12 +450,6 @@ def match_excel_product(product_text, products: dict, manual_mappings: dict | No
 def match_production_plan(payload: dict, products: dict, manual_mappings: dict | None = None) -> dict:
     """Dodaj wynik dopasowania do każdej pozycji planu, nie mutując wejścia."""
     matched_rows = []
-    categories = {key: 0 for key in (MATCH_CATEGORY_MISSING, MATCH_CATEGORY_POSSIBLE, MATCH_CATEGORY_DIMENSIONS)}
-    counts = {
-        STATUS_FOUND: 0,
-        STATUS_MISSING: 0,
-        STATUS_AMBIGUOUS: 0,
-    }
     catalog_bom = {}
     for key, record in (products or {}).items():
         if isinstance(record, dict):
@@ -411,12 +465,8 @@ def match_production_plan(payload: dict, products: dict, manual_mappings: dict |
         symbol = str(row.get("wm_symbol") or "")
         row["wm_brak_bom"] = bool(symbol in catalog_bom and not catalog_bom[symbol])
         matched_rows.append(row)
-        status = match["match_status"]
-        if status in counts:
-            counts[status] += 1
-        category = match.get("match_category")
-        if category in categories:
-            categories[category] += 1
+    guard_shared_excel_codes(matched_rows)
+    counts, categories = match_summary_for_rows(matched_rows)
 
     result = dict(payload)
     result["rows"] = matched_rows

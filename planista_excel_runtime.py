@@ -37,7 +37,9 @@ from planista_excel_changes import (
 )
 from planista_excel_import import PlanExcelError, load_production_plan
 from planista_excel_dual_runtime import inspect_dual_plans
-from planista_excel_mappings import load_manual_mappings, remember_manual_mapping
+from planista_excel_mappings import (
+    forget_excel_mapping, load_manual_mappings, remember_manual_mapping,
+)
 from planista_excel_auto_runtime import (
     load_auto_state,
     parse_from_detached_copy,
@@ -47,11 +49,14 @@ from planista_excel_match import (
     MATCH_CATEGORY_MISSING,
     MATCH_CATEGORY_POSSIBLE,
     MATCH_CATEGORY_DIMENSIONS,
+    MATCH_CATEGORY_UNDONE,
     STATUS_AMBIGUOUS,
     STATUS_FOUND,
     STATUS_MISSING,
     excel_mapping_key,
     match_production_plan,
+    match_summary_for_rows,
+    unmatched_after_undo,
     product_dimensions,
     catalog_product_dimensions,
     normalize_designation,
@@ -223,6 +228,7 @@ def _show_excel_import_preview(owner, payload: dict) -> None:
                     MATCH_CATEGORY_MISSING,
                     MATCH_CATEGORY_POSSIBLE,
                     MATCH_CATEGORY_DIMENSIONS,
+                    MATCH_CATEGORY_UNDONE,
                 )
             )
         )
@@ -620,6 +626,59 @@ def _show_excel_import_preview(owner, payload: dict) -> None:
         ttk.Button(buttons, text="Anuluj", command=win.destroy).pack(side="right")
         picker.focus_set()
 
+    def undo_wm_match() -> None:
+        nonlocal display_rows
+        chosen = tree.selection()
+        row = row_by_iid.get(chosen[0]) if len(chosen) == 1 else None
+        if not row or row.get("match_status") != STATUS_FOUND or not row.get("wm_symbol"):
+            return
+        if all(row is not active_row for active_row in rows):
+            return
+        description = str(row.get("produkt") or "").strip()
+        key = excel_mapping_key(description)
+        if not key:
+            return
+        product = f'{row["wm_symbol"]} — {row.get("wm_nazwa") or ""}'
+        try:
+            expected = load_manual_mappings().get(key)
+        except Exception as exc:
+            messagebox.showerror("Cofnij dopasowanie", str(exc), parent=dlg)
+            return
+        if not messagebox.askyesno(
+            "Cofnij dopasowanie",
+            f"Excel: {description}\nProdukt WM: {product}\n\n"
+            "Cofnąć dopasowanie tego opisu? Inne opisy pozostaną bez zmian.",
+            default=messagebox.NO, parent=dlg,
+        ):
+            return
+        if not messagebox.askyesno(
+            "Ostateczne potwierdzenie",
+            "WM nie dopasuje ponownie tego opisu, dopóki nie przypiszesz produktu ręcznie. "
+            "Zapisane zlecenia, kartoteka i plik Excel nie zmienią się.\n\n"
+            "Na pewno cofnąć dopasowanie?",
+            default=messagebox.NO, parent=dlg,
+        ):
+            return
+        try:
+            forget_excel_mapping(description, expected=expected)
+        except Exception as exc:
+            messagebox.showerror("Cofnij dopasowanie", str(exc), parent=dlg)
+            return
+        # Odśwież także bieżącą kolejkę, zachowując ewentualne korekty dat.
+        current = getattr(owner, "_excel_plan_import", None)
+        for analysis in (payload, current) if isinstance(current, dict) and current is not payload else (payload,):
+            for entry in analysis.get("rows") or []:
+                if excel_mapping_key(entry.get("produkt")) == key:
+                    entry.update(unmatched_after_undo(entry.get("produkt"), entry.get("candidate_symbols") or ()))
+            analysis["match_summary"], analysis["match_category_summary"] = match_summary_for_rows(
+                analysis.get("rows") or []
+            )
+        update_match_summary()
+        display_rows = sorted(rows, key=_preview_row_sort_key) + removed_rows
+        render_rows()
+        update_undo_button()
+        _refresh_auto_pending(owner)
+
     def choose_delivery_date() -> None:
         chosen = tree.selection()
         row = row_by_iid.get(chosen[0]) if chosen else None
@@ -732,6 +791,19 @@ def _show_excel_import_preview(owner, payload: dict) -> None:
     ttk.Button(
         actions, text="Zmień datę wysyłki…", command=choose_delivery_date,
     ).pack(side="left", padx=(8, 0))
+    undo_button = ttk.Button(actions, text="Cofnij dopasowanie…", command=undo_wm_match, state="disabled")
+    undo_button.pack(side="left", padx=(8, 0))
+
+    def update_undo_button(_event=None) -> None:
+        chosen = tree.selection()
+        row = row_by_iid.get(chosen[0]) if len(chosen) == 1 else None
+        eligible = (
+            row and row.get("match_status") == STATUS_FOUND and row.get("wm_symbol")
+            and any(row is active_row for active_row in rows)
+        )
+        undo_button.configure(state="normal" if eligible else "disabled")
+
+    tree.bind("<<TreeviewSelect>>", update_undo_button)
     ttk.Button(actions, text="Zamknij", command=dlg.destroy).pack(side="right")
 
 

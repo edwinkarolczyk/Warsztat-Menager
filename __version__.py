@@ -1,3 +1,4 @@
+# 10.3: WM 1.15.3 - cofanie dopasowań produktów z Excela i ochrona powtarzanych kodów.
 # 10.2: WM 1.15.2 - podgląd postępu zlecenia po kliknięciu w kalendarzu.
 # 10.1: WM 1.15.1 - kalendarz terminów zleceń i opcjonalnych podpowiedzi startu.
 # 10.0: WM 1.15.0 - osobna zakładka Kalendarz zmian w Planiscie.
@@ -86,7 +87,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.15.2"
+__version__ = "1.15.3"
 
 
 def get_version() -> str:
