@@ -1,3 +1,4 @@
+# 10.5: WM 1.16.0 - podgląd odwołań do produktu z zamówień i Excela.
 # 10.4: WM 1.15.4 - edycja produktu nie tworzy drugiej karty pod innym oznaczeniem.
 # 10.3: WM 1.15.3 - cofanie dopasowań produktów z Excela i ochrona powtarzanych kodów.
 # 10.2: WM 1.15.2 - podgląd postępu zlecenia po kliknięciu w kalendarzu.
@@ -88,7 +89,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.15.4"
+__version__ = "1.16.0"
 
 
 def get_version() -> str:

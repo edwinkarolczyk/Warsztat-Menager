@@ -147,6 +147,8 @@ def install_planista_versions_runtime() -> None:
             if "revision" in self.pr_vars:
                 self.pr_vars["revision"].set("1")
             self.pr_draft.mark_clean()
+        if hasattr(self, "pr_usage_button"):
+            self.pr_usage_button.state(["disabled"])
         _selected_stats(self, "", "")
 
     def select_product(self, event=None):
@@ -159,6 +161,8 @@ def install_planista_versions_runtime() -> None:
         self.pr_vars["version"].set(str(rec.get("version") or "1.0"))
         self.pr_vars["revision"].set(str(rec.get("revision", rec.get("rewizja", 1)) or 1))
         self.pr_draft.mark_clean(symbol)
+        if hasattr(self, "pr_usage_button"):
+            self.pr_usage_button.state(["!disabled"])
         _selected_stats(self, symbol, str(rec.get("version") or ""))
 
     def save_product(self):
@@ -217,6 +221,14 @@ def install_planista_versions_runtime() -> None:
         self.pr_vars["version"].set(value)
         self.pr_vars["revision"].set("1")
 
+    def open_product_usage(self):
+        from planista_product_usage import show_product_usage
+
+        symbol = self.pr_draft.identity
+        record = self.model.produkty.get(symbol)
+        if record:
+            show_product_usage(self, symbol, record.get("nazwa") or "", self.model.data_dir)
+
     def build_products(self, parent):
         old_build(self, parent)
         form = None
@@ -256,6 +268,9 @@ def install_planista_versions_runtime() -> None:
             ttk.Button(bar, text="Nowa wersja", command=prepare_new_version.__get__(self, UI)).pack(side="left", padx=(6, 0))
             from ui_context_help import add_help_button
             add_help_button(bar, "Tworzy nową wersję na bazie aktualnego produktu. Po zapisie poprzednia wersja pozostaje dostępna dla zleceń, które ją wskazują.", command_only=False).pack(side="left", padx=(2, 0))
+            self.pr_usage_button = ttk.Button(bar, text="Gdzie użyto?…",
+                                              command=lambda: open_product_usage(self), state="disabled")
+            self.pr_usage_button.pack(side="left", padx=(8, 0))
         new_product(self)
         self.pr_layout_header(form.winfo_width())
 
