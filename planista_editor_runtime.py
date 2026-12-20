@@ -460,6 +460,29 @@ def _install_order_editor() -> None:
         ttk.Label(basic_tab, text="Zlecenie wewnętrzne").grid(row=3, column=0, sticky="w", pady=4)
         ttk.Entry(basic_tab, textvariable=internal).grid(row=3, column=1, sticky="ew", pady=4)
 
+        from planista_stock_view import order_material_cell_values, order_material_rows
+
+        material_box = ttk.LabelFrame(basic_tab, text="Surowce dla tego zlecenia", padding=(6, 3))
+        material_box.grid(row=4, column=0, columnspan=3, sticky="ew", pady=(2, 6))
+        material_box.columnconfigure(0, weight=1)
+        material_tree = ttk.Treeview(material_box, columns=("surowiec", "rezerwacja", "dostepnosc"),
+                                     show="headings", height=3, selectmode="none")
+        for column, heading, width in (
+            ("surowiec", "Surowiec", 300),
+            ("rezerwacja", "Zarezerwowane", 120),
+            ("dostepnosc", "Dostępność", 190),
+        ):
+            material_tree.heading(column, text=heading)
+            material_tree.column(column, width=width, minwidth=width // 2, stretch=column == "surowiec")
+        material_tree.grid(row=0, column=0, sticky="ew")
+        material_scroll = ttk.Scrollbar(material_box, orient="vertical", command=material_tree.yview)
+        material_scroll.grid(row=0, column=1, sticky="ns")
+        material_tree.configure(yscrollcommand=material_scroll.set)
+        material_note = ttk.Label(material_box)
+        material_note.grid(row=1, column=0, sticky="w")
+        ttk.Button(material_box, text="Szczegóły materiałów…",
+                   command=lambda: open_detail(requirements_tab)).grid(row=1, column=0, sticky="e")
+
         ttk.Label(basic_tab, text="Termin").grid(row=5, column=0, sticky="w", pady=4)
         tk.Entry(
             basic_tab,
@@ -811,7 +834,7 @@ def _install_order_editor() -> None:
         def load_order():
             return ZL._read_json(ZL._order_path(order["id"]))
 
-        def requirements_text(current):
+        def requirements_text(current, *, material_rows=None):
             lines = []
             for code, rec in (current.get("plan_polprodukty") or {}).items():
                 if not isinstance(rec, dict):
@@ -831,7 +854,7 @@ def _install_order_editor() -> None:
                         )
             from planista_stock_view import order_availability
 
-            availability = order_availability(current)
+            availability = order_availability(current, material_rows=material_rows)
             if availability:
                 lines += ["", "DOSTĘPNOŚĆ SUROWCÓW (według zapisanego planu):"]
                 lines.extend(
@@ -998,9 +1021,27 @@ def _install_order_editor() -> None:
 
             refresh_semiproduct_table()
 
+            material_rows = order_material_rows(order)
+            material_tree.delete(*material_tree.get_children())
+            visible_material = [row for row in material_rows if row.get("code")]
+            material_message = next((row["status"] for row in material_rows if not row.get("code")),
+                                    "Brak surowców w zapisanym planie")
+            if str(order.get("status") or "").strip().casefold() in {"anulowane", "anulowany"}:
+                visible_material = []
+                material_message = "Zlecenie anulowane"
+            elif qty_value > 0 and done_value >= qty_value and float(
+                    order.get("materialy_rozliczono_do") or 0) >= done_value:
+                visible_material = []
+                material_message = "Materiał rozliczony"
+            for row in visible_material:
+                material_tree.insert("", "end", values=order_material_cell_values(row))
+            material_tree.configure(height=max(1, min(3, len(visible_material))))
+            material_note.configure(text=(
+                "Według zapisanego planu i stanu magazynu" if visible_material else material_message
+            ))
             req_text.configure(state="normal")
             req_text.delete("1.0", "end")
-            req_text.insert("1.0", requirements_text(order))
+            req_text.insert("1.0", requirements_text(order, material_rows=material_rows))
             req_text.configure(state="disabled")
 
         def plan_save_payload(fields):

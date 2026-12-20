@@ -46,3 +46,41 @@ def test_bar_status_checks_whole_bars_and_infeasible_geometry(monkeypatch):
 
 def test_no_plan_does_not_show_green():
     assert view.order_availability({"brak_bom": True}) == [("Sprawdź plan materiałowy", "", None)]
+
+
+def test_order_card_shows_own_reservation_and_shortage_in_metres(monkeypatch):
+    inventory = {"SUR-01": {"nazwa": "Profil 40×20", "stan": 18000,
+                             "rezerwacje": 14000, "jednostka": "mm"}}
+    monkeypatch.setattr(ZL, "read_magazyn", lambda: inventory)
+    monkeypatch.setattr(ZL, "material_bar_summary", lambda _: {
+        "SUR-01": {"ilosc": 9000, "jednostka": "mm",
+                   "dlugosc_sztangi_mm": 6000, "sztangi_potrzebne": 2},
+    })
+    order = {"plan_polprodukty": {"P": {"do_wykonania": 2,
+                                        "surowiec": {"kod": "SUR-01", "ilosc_na_szt": 4500}}},
+             "rezerwacje_surowce": {"SUR-01": 6000}, "zlec_wew": "ZW-025/26"}
+    before = repr((order, inventory))
+    rows = view.order_material_rows(order)
+    assert view.order_material_cell_values(rows[0]) == ("Profil 40×20 · SUR-01", "6 m", "Brakuje 6 m")
+    assert view.order_availability(order, material_rows=rows) == [("SUR-01: Zamówić", "mm", 6000)]
+    inventory["SUR-01"]["stan"] += 6000
+    assert view.order_material_cell_values(view.order_material_rows(order)[0])[-1] == "Wystarczy"
+    inventory["SUR-01"]["stan"] -= 6000
+    assert repr((order, inventory)) == before
+
+
+def test_order_card_does_not_confuse_pieces_with_length_or_unknown_units(monkeypatch):
+    monkeypatch.setattr(ZL, "read_magazyn", lambda: {
+        "K": {"nazwa": "Kołek", "stan": 5, "rezerwacje": 2, "jednostka": "szt."},
+        "R": {"nazwa": "Rura", "stan": 12, "rezerwacje": 5, "jednostka": "mb"},
+    })
+    monkeypatch.setattr(ZL, "material_bar_summary", lambda _: {
+        "K": {"ilosc": 5, "jednostka": "szt."},
+        "R": {"ilosc": 5000, "jednostka": "mm"},
+    })
+    rows = view.order_material_rows({"plan_polprodukty": {"P": {}},
+                                     "rezerwacje_surowce": {"K": 2, "R": 5}})
+    assert [view.order_material_cell_values(row) for row in rows] == [
+        ("Kołek · K", "2 szt.", "Wystarczy"),
+        ("Rura · R", "—", "Sprawdź jednostkę"),
+    ]

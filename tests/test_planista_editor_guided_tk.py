@@ -36,6 +36,11 @@ def test_order_editor_guides_semi_operations_without_changing_order(monkeypatch,
         {"kod": "POL-002", "nazwa": "Zawleczka", "potrzeba": 11,
          "z_magazynu": 0, "do_wykonania": 11, "wykonano": 0, "pozostalo": 11},
     ]
+    import planista_stock_view as stock_view
+    monkeypatch.setattr(stock_view, "order_material_rows", lambda _order: [
+        {"code": "SUR-01", "name": "Profil 40×20", "unit": "mm",
+         "reserved": 6000, "shortage": 12000, "status": "Zamówić"},
+    ])
     monkeypatch.setattr(ZL, "_order_path", lambda _id: "dummy.json")
     monkeypatch.setattr(ZL, "_read_json", lambda _path: dict(order))
     monkeypatch.setattr(PS, "semi_progress_rows", lambda _order: list(rows))
@@ -87,6 +92,11 @@ def test_order_editor_guides_semi_operations_without_changing_order(monkeypatch,
         root.update_idletasks()
         window = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
         widgets = list(_widgets(window))
+        material_tree = next(w for w in widgets if isinstance(w, ttk.Treeview)
+                             and "rezerwacja" in w["columns"])
+        assert material_tree.winfo_ismapped()
+        item, = material_tree.get_children()
+        assert material_tree.item(item, "values") == ("Profil 40×20 · SUR-01", "6 m", "Brakuje 12 m")
         label_button = next(w for w in widgets if isinstance(w, ttk.Button)
                             and w.cget("text") == "Drukuj etykiety…")
         assert label_button.winfo_ismapped()

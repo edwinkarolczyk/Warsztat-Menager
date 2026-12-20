@@ -57,17 +57,17 @@ def project_stock(items, orders):
     return result, pending
 
 
-def order_availability(order):
-    """Compare the saved material plan to live stock and this order's reservations."""
+def order_material_rows(order):
+    """Read the saved plan and current stock once, without changing reservations."""
     import zlecenia_logika as ZL
 
     if order.get("brak_bom") or not order.get("plan_polprodukty"):
-        return [("Sprawdź plan materiałowy", "", None)]
+        return [{"status": "Sprawdź plan materiałowy"}]
     try:
         raw = ZL.material_bar_summary(order)
         inventory = ZL.read_magazyn()
     except Exception:
-        return [("Nie można sprawdzić dostępności", "", None)]
+        return [{"status": "Nie można sprawdzić dostępności"}]
     rows = []
     reservations = _mapping(order.get("rezerwacje_surowce"))
     planned_cuts = set()
@@ -82,25 +82,62 @@ def order_availability(order):
             continue
         item = _mapping(inventory.get(code))
         unit = str(row.get("jednostka") or item.get("jednostka") or "")
+        reserved = _qty(item.get("rezerwacje"))
+        own = min(reserved, _qty(reservations.get(code)))
+        row_info = {
+            "code": code, "name": str(item.get("nazwa") or row.get("nazwa") or code),
+            "unit": unit, "reserved": own, "shortage": None,
+        }
         current_unit = str(item.get("jednostka") or unit)
         if current_unit.casefold() != unit.casefold() and not {
             current_unit.casefold(), unit.casefold()
         } <= _LINEAR:
-            rows.append((f"{code}: Sprawdź jednostkę", "", None))
+            rows.append({**row_info, "reserved": None, "status": "Sprawdź jednostkę"})
             continue
         if unit.casefold() in _LINEAR:
             bar_len = _qty(row.get("dlugosc_sztangi_mm"))
             bars = row.get("sztangi_potrzebne")
             if code not in planned_cuts or row.get("blad_ciecia") or not bar_len or not _qty(bars):
-                rows.append((f"{code}: Sprawdź rozkrój", "", None))
+                rows.append({**row_info, "status": "Sprawdź rozkrój"})
                 continue
             need = max(need, bar_len * _qty(bars))
-        reserved = _qty(item.get("rezerwacje"))
-        other_reserved = reserved - min(reserved, _qty(reservations.get(code)))
+        other_reserved = reserved - own
         available = max(0, _qty(item.get("stan")) - other_reserved)
         if unit.casefold() in _LINEAR:
             available = int((available + _EPS) / bar_len) * bar_len
         short = max(0, need - available)
-        rows.append((f"{code}: Zamówić" if short > _EPS else f"{code}: Wystarczy",
-                     unit, short if short > _EPS else None))
+        rows.append({**row_info,
+                     "status": "Zamówić" if short > _EPS else "Wystarczy",
+                     "shortage": short if short > _EPS else None})
     return rows
+
+
+def order_availability(order, *, material_rows=None):
+    """Keep the original availability format for the rest of Planista."""
+    rows = order_material_rows(order) if material_rows is None else material_rows
+    return [
+        (f"{row['code']}: {row['status']}" if row.get("code") else row["status"],
+         row.get("unit", "") if row["status"] in {"Wystarczy", "Zamówić"} else "",
+         row.get("shortage"))
+        for row in rows
+    ]
+
+
+def order_material_cell_amount(value, unit):
+    if value is None:
+        return "—"
+    if unit.casefold() in _LINEAR:
+        value, unit = value / 1000, "m"
+    return f"{value:.8f}".rstrip("0").rstrip(".").replace(".", ",") + (f" {unit}" if unit else "")
+
+
+def order_material_cell_values(row):
+    name, code = row.get("name", ""), row.get("code", "")
+    unit = row.get("unit", "")
+    shortage = row.get("shortage")
+    return (
+        f"{name} · {code}" if name != code else name,
+        order_material_cell_amount(row.get("reserved"), unit),
+        f"Brakuje {order_material_cell_amount(shortage, unit)}" if shortage is not None
+        else row["status"],
+    )
