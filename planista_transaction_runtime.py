@@ -48,14 +48,17 @@ def install_planista_transaction_runtime() -> None:
         ZP._replan_remaining = transactional_replan
 
     current_report = ZP.report_wykonano
-    if not getattr(current_report, "_wm_warehouse_transaction", False):
-        def transactional_report(zlec_id, wykonano, kto="system"):
-            snapshot = _warehouse_snapshot()
-            try:
-                return current_report(zlec_id, wykonano, kto=kto)
-            except Exception:
-                _restore_warehouse(snapshot)
-                raise
+    if not (getattr(current_report, "_wm_warehouse_transaction", False)
+            or getattr(current_report, "_wm_full_transaction", False)):
+        def transactional_report(zlec_id, wykonano, kto="system", **kwargs):
+            from pathlib import Path
+            from machine_file_guard import file_write_lock
+            from planista_audit_runtime import settlement_rollback, warehouse_full_operation
+
+            order_path = Path(ZL._order_path(zlec_id))
+            with file_write_lock(order_path, label="zlecenia Planisty"):
+                with warehouse_full_operation(), settlement_rollback(order_path):
+                    return current_report(zlec_id, wykonano, kto=kto, **kwargs)
         transactional_report._wm_warehouse_transaction = True
         transactional_report._wm_original = current_report
         ZP.report_wykonano = transactional_report

@@ -643,8 +643,8 @@ def _consume_mapping(order, mapping_name, consumption, kto, context):
     order[mapping_name] = {k: v for k, v in mapping.items() if _f(v) > 1e-9}
 
 
-def report_wykonano(zlec_id, wykonano, kto="system"):
-    """Zapisz postęp produkcji bez rozliczania magazynu."""
+def report_wykonano(zlec_id, wykonano, kto="system", *, allow_incomplete_semis=False):
+    """Zapisz postęp. Ostatnie wykonanie rozlicza magazyn w tej samej transakcji."""
     p = ZL._order_path(zlec_id)
     order = ZL._read_json(p)
     from math import isfinite
@@ -657,6 +657,8 @@ def report_wykonano(zlec_id, wykonano, kto="system"):
         if new == old and str(order.get("status", "")).casefold() == "zakończone":
             return order  # Bezpieczne ponowienie zapisu ostatniej sztuki.
         raise ValueError("Nie można zgłosić wykonania zamkniętego lub anulowanego zlecenia.")
+    if order.get("archiwum") or str(order.get("status", "")).strip().casefold() == "do akceptacji":
+        raise ValueError("Nie można zgłosić wykonania zlecenia z archiwum lub oczekującego na akceptację.")
     qty = _f(order.get("ilosc"))
 
     if new < old:
@@ -671,8 +673,23 @@ def report_wykonano(zlec_id, wykonano, kto="system"):
     if new <= old:
         return order
 
+    from planista_semi_progress_runtime import semi_shortages_for_completion
+
+    if not allow_incomplete_semis:
+        shortages = semi_shortages_for_completion(order, new)
+        if shortages:
+            details = "\n".join(
+                f"{row['nazwa']}: brakuje zgłosić {row['brakuje']:g} szt."
+                for row in shortages
+            )
+            raise ValueError(
+                "Zgłoszony postęp półproduktów jest za mały dla tej liczby gotowych produktów:\n"
+                + details
+            )
+
     order["wykonano"] = new
-    if qty > 0 and new >= qty:
+    closing = qty > 0 and new >= qty
+    if closing:
         order["status"] = "zakończone"
         if old < float(order.get("ilosc") or 0):
             from planista_production_timing import record_finish
@@ -687,6 +704,17 @@ def report_wykonano(zlec_id, wykonano, kto="system"):
             "co": f"wykonano -> {new:g} (bez rozliczenia materiału)",
         }
     )
+    if closing:
+        from planista_batch_progress import guard_replan_scope
+
+        # Nie zamykaj zlecenia z niedokończoną fizyczną partią.
+        guard_replan_scope(order, 0)
+        # Zapisuj status dopiero po udanym odpisie. W razie błędu opakowanie
+        # transakcji odtwarza stan bez nadpisywania równoległego przyjęcia WMM.
+        try:
+            return _settle_order_material(p, order, kto, zlec_id, automatic=True)
+        except Exception as exc:
+            raise ValueError(f"Zlecenie nie zostało zakończone. Nie rozliczono materiału: {exc}") from exc
     ZL._write_json(p, order)
     ZL._sync_execution_disposition(order, autor=kto)
     return order
@@ -763,10 +791,14 @@ def rozlicz_material(zlec_id, kto="system"):
     """Rozlicz magazyn wyłącznie do ilości już zapisanej jako wykonana."""
     p = ZL._order_path(zlec_id)
     order = ZL._read_json(p)
+    return _settle_order_material(p, order, kto, zlec_id)
+
+
+def _settle_order_material(path, order, kto, zlec_id, *, automatic=False):
     amounts = material_settlement_quantities(order)
-    if amounts is None:
+    if amounts is None and not automatic:
         return order
-    semis, raw, extra_semis, extra_raw = amounts
+    semis, raw, extra_semis, extra_raw = amounts or ({}, {}, {}, {})
     _validate_unreserved_stock(extra_semis, extra_raw)
     _validate_stock_before_consumption(order, semis, raw)
     qty = _f(order.get("ilosc"))
@@ -774,35 +806,50 @@ def rozlicz_material(zlec_id, kto="system"):
     context = f"rozliczenie-materialu:{zlec_id}"
 
     _consume_mapping(order, "rezerwacje_polprodukty", semis, kto, context)
-
-    raw_reservations = dict(order.get("rezerwacje_surowce") or {})
-    for code, amount in raw.items():
-        rec = LM.get_item(code) or {}
-        reserved_for_order = _f(raw_reservations.get(code))
-        release = min(_f(rec.get("rezerwacje")), reserved_for_order, amount)
-        if release > 0:
-            LM.zwolnij_rezerwacje(code, release, kto, kontekst=context)
-        LM.zuzyj(code, amount, kto, kontekst=context)
-        raw_reservations[code] = max(0.0, reserved_for_order - release)
-    order["rezerwacje_surowce"] = {
-        k: v for k, v in raw_reservations.items() if _f(v) > 1e-9
-    }
+    _consume_mapping(order, "rezerwacje_surowce", raw, kto, context)
 
     order["materialy_rozliczono_do"] = done
     order.pop("materialy_oczekujace", None)
-    order.setdefault("historia", []).append(
-        {
-            "kiedy": datetime.now().isoformat(timespec="seconds"),
-            "kto": kto,
-            "co": f"rozliczono materiał do -> {done:g}",
-        }
-    )
+    if automatic:
+        order["historia"][-1]["co"] = f"wykonano -> {done:g} (z automatycznym rozliczeniem)"
+    order.setdefault("historia", []).append({
+        "kiedy": datetime.now().isoformat(timespec="seconds"),
+        "kto": kto,
+        "co": (f"rozliczono materiał do -> {done:g}"
+               + (" (automatycznie przy zakończeniu)" if automatic else "")),
+    })
 
     if done > qty + 1e-9:
         _credit_finished_surplus(order, kto)
 
-    _replan_remaining(order, kto)
-    ZL._write_json(p, order)
+    if automatic:
+        def describe(code, amount):
+            item = LM.get_item(code) or {}
+            return {"kod": code, "nazwa": item.get("nazwa") or code,
+                    "ilosc": amount, "jednostka": item.get("jednostka") or ""}
+
+        released = []
+        for field in ("rezerwacje_polprodukty", "rezerwacje_surowce"):
+            for code, owned in order.get(field, {}).items():
+                rec = LM.get_item(code) or {}
+                actual = min(_f(rec.get("rezerwacje")), _f(owned))
+                if actual > 1e-9:
+                    LM.zwolnij_rezerwacje(code, actual, kto, kontekst=context)
+                    released.append(describe(code, actual))
+            order[field] = {}
+        order["pozostalo"] = 0.0
+        order["braki"] = []
+        order["materialy_zarezerwowane"] = False
+        # Bez przeliczania zakończonego zlecenia z aktualnej kartoteki.
+        order["automatyczne_rozliczenie"] = {
+            "zuzyto": [describe(code, amount) for mapping in (semis, raw)
+                       for code, amount in mapping.items() if amount > 1e-9],
+            "zwolniono": released,
+        }
+    else:
+        _replan_remaining(order, kto)
+
+    ZL._write_json(path, order)
     ZL._sync_execution_disposition(order, autor=kto)
     _sync_material_dispositions(order, kto)
     return order

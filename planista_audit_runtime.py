@@ -396,7 +396,7 @@ def _install_full_transactions() -> None:
         return wrapped
 
     ZP.update_zlecenie = transactional_existing(current_update)
-    ZP.report_wykonano = transactional_existing(current_report)
+    ZP.report_wykonano = transactional_existing(current_report, settlement=True)
     ZP.rozlicz_material = transactional_existing(current_settle, settlement=True)
     ZL.update_zlecenie = ZP.update_zlecenie
     ZL.report_wykonano = ZP.report_wykonano

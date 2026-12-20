@@ -142,3 +142,135 @@ def test_late_failure_restores_order_and_both_stock_files_exactly(warehouse, mon
     with pytest.raises(RuntimeError, match="awaria po zapisie"):
         ZL.rozlicz_material("A")
     assert [path.read_bytes() for path in paths] == snapshots
+
+
+def _start_for_automatic_settlement(configure, *, need):
+    configure(need=need)
+    audit._install_warehouse_write_transactions()
+    audit._install_full_transactions()
+    path = ZL._order_path("A")
+    order = ZL._read_json(path)
+    ZL._write_json(path, {**order, "wykonano": 0, "ilosc": 2, "pozostalo": 2,
+                         "status": "nowe", "zlec_wew": "WEW-42"})
+    return path
+
+
+def test_final_wm_report_settles_and_releases_unused_reservation_once(warehouse):
+    from planista_stock_view import automatic_settlement_message
+
+    _, code, configure = warehouse
+    path = _start_for_automatic_settlement(configure, need=20000)
+    other = ZL._order_path("B").read_bytes()
+    first = ZL.report_wykonano("A", 1, kto="Edwin")
+    assert first["status"] == "w trakcie"
+    assert LM.get_item(code)["stan"] == 100000
+    final = ZL.report_wykonano("A", 2, kto="Edwin")
+    assert final["status"] == "zakończone"
+    assert final["materialy_rozliczono_do"] == 2
+    assert final["pozostalo"] == 0
+    assert final["rezerwacje_surowce"] == {}
+    assert ZL._read_json(path) == final
+    rec = LM.get_item(code)
+    assert (rec["stan"], rec["rezerwacje"]) == (80000, 60000)
+    msg = automatic_settlement_message(first, final)
+    assert "WEW-42" in msg and "20 m" in msg and "10 m" in msg
+    assert "Zwolniono niewykorzystaną rezerwację" in msg
+    assert not automatic_settlement_message(final, final)
+    assert ZL.report_wykonano("A", 2) == final
+    assert ZL.rozlicz_material("A") == final
+    assert LM.get_item(code) == rec
+    assert ZL._order_path("B").read_bytes() == other
+
+
+def test_final_wm_report_keeps_order_open_when_material_is_short(warehouse):
+    folder, _code, configure = warehouse
+    path = _start_for_automatic_settlement(configure, need=50000)
+    paths = (path, folder / "magazyn.json")
+    before = [p.read_bytes() for p in paths]
+    with pytest.raises(ValueError, match="nie zostało zakończone.*(?s:.*)brakuje 10 m"):
+        ZL.report_wykonano("A", 2)
+    assert [p.read_bytes() for p in paths] == before
+
+
+def test_final_wm_report_rolls_back_if_order_save_fails(warehouse, monkeypatch):
+    folder, code, configure = warehouse
+    path = _start_for_automatic_settlement(configure, need=20000)
+    (folder / "stany.json").write_text("{}", encoding="utf-8")
+    paths = (path, folder / "magazyn.json", folder / "stany.json")
+    before = [p.read_bytes() for p in paths]
+
+    def fail(_path, order, *args, **kwargs):
+        assert order["materialy_rozliczono_do"] == 2
+        assert LM.get_item(code)["stan"] == 80000
+        assert path.read_bytes() == before[0]
+        raise OSError("zapis zlecenia nieudany")
+
+    monkeypatch.setattr(ZL, "_write_json", fail)
+    with pytest.raises(ValueError, match="zlecenie|Zlecenie"):
+        ZL.report_wykonano("A", 2)
+    assert [p.read_bytes() for p in paths] == before
+
+
+def test_final_wm_report_after_partial_settlement_consumes_only_remainder(warehouse, monkeypatch):
+    from planista_stock_view import automatic_settlement_message
+
+    _, code, configure = warehouse
+    _start_for_automatic_settlement(configure, need=20000)
+
+    def remaining(order, *_a, **_kw):
+        order["pozostalo"] = 1
+        order["zapotrzebowanie_surowce"][code]["ilosc"] = 10000
+        return order
+
+    monkeypatch.setattr(ZP, "_replan_remaining", remaining)
+    first = ZL.report_wykonano("A", 1)
+    assert first["materialy_rozliczono_do"] == 0
+    partial = ZL.rozlicz_material("A")
+    assert partial["materialy_rozliczono_do"] == 1
+    assert LM.get_item(code)["stan"] == 90000
+    final = ZL.report_wykonano("A", 2)
+    assert LM.get_item(code)["stan"] == 80000
+    assert "10 m" in automatic_settlement_message(partial, final)
+    assert final["materialy_rozliczono_do"] == 2
+
+
+def test_existing_closed_order_is_not_automatically_rebooked(warehouse):
+    _, code, configure = warehouse
+    path = _start_for_automatic_settlement(configure, need=20000)
+    order = {**ZL._read_json(path), "status": "zakończone", "wykonano": 2}
+    ZL._write_json(path, order)
+    assert ZL.report_wykonano("A", 2) == order
+    assert LM.get_item(code)["stan"] == 100000
+
+
+def test_final_wm_report_preserves_piece_units(warehouse):
+    _, code, configure = warehouse
+    path = _start_for_automatic_settlement(configure, need=20000)
+    state = LM.load_magazyn(include_external=False)
+    state["items"][code]["jednostka"] = "szt"
+    LM.save_magazyn(state)
+    old = ZL._read_json(path)
+    old["zapotrzebowanie_surowce"][code]["jednostka"] = "szt"
+    ZL._write_json(path, old)
+    final = ZL.report_wykonano("A", 2)
+    from planista_stock_view import automatic_settlement_message
+
+    assert "20000 szt" in automatic_settlement_message(old, final)
+
+
+def test_final_wm_report_preserves_confirmed_surplus_and_its_history(warehouse, monkeypatch):
+    _, code, configure = warehouse
+    path = _start_for_automatic_settlement(configure, need=20000)
+    order = {**ZL._read_json(path), "produkt": "PRD-A", "zezwol_nadprodukcja": True}
+    ZL._write_json(path, order)
+    LM.upsert_item({"id": "PRD-A", "typ": "produkt", "jednostka": "szt", "stan": 0})
+    monkeypatch.setattr(ZP, "_unreserved_consumption", lambda *_a: ({}, {code: 5000}))
+    final = ZL.report_wykonano("A", 3)
+    assert final["nadprodukcja_wyrobu_zaksiegowana"] == 1
+    assert LM.get_item("PRD-A")["stan"] == 1
+    assert LM.get_item(code)["stan"] == 75000
+    events = [entry["co"] for entry in final["historia"]]
+    assert "wykonano -> 3 (z automatycznym rozliczeniem)" in events
+    assert "nadprodukcja wyrobu -> Magazyn (1 szt.)" in events
+    ZL.report_wykonano("A", 3)
+    assert LM.get_item("PRD-A")["stan"] == 1

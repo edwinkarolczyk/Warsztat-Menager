@@ -632,7 +632,8 @@ def _install_order_editor() -> None:
         )
         add_help_button(
             realization_tab,
-            "Wpisz łączną liczbę wykonanych sztuk. WM zapisze przyrost bez zmiany magazynu.",
+            "Wpisz łączną liczbę wykonanych sztuk. Przy częściowym wykonaniu stan się nie zmieni. "
+            "Potwierdzenie całej ilości automatycznie rozliczy materiał.",
             row=3,
             column=2,
             padx=(4, 0),
@@ -1138,33 +1139,11 @@ def _install_order_editor() -> None:
                 save_feedback.set("Zapisano zmiany.")
             return True
 
-        def offer_optional_settlement():
-            nonlocal order
-            fresh = load_order()
-            qty = float(fresh.get("ilosc", 0) or 0)
-            done = float(fresh.get("wykonano", 0) or 0)
-            settled = float(fresh.get("materialy_rozliczono_do", 0) or 0)
-            if qty <= 0 or done + 1e-9 < qty:
-                return
-            if settled + 1e-9 < done:
-                if not messagebox.askyesno(
-                    "Rozliczenie materiału",
-                    f"Wykonano {_fmt(done)} / {_fmt(qty)} produktów.\n"
-                    f"Czy teraz rozliczyć materiał od {_fmt(settled)} do {_fmt(done)} szt.?\n"
-                    "Dyspozycja produkcji jest niezależna od rozliczenia.",
-                    parent=dlg,
-                ):
-                    return
-                try:
-                    order = ZP.rozlicz_material(fresh["id"], kto=self.login or "system")
-                except Exception as exc:
-                    messagebox.showerror("Rozliczenie materiału", str(exc), parent=dlg)
-                    return
-                refresh_main_selection()
-                refresh_editor(reset_inputs=False)
-
         def save_done():
             nonlocal order
+            from planista_stock_view import automatic_settlement_message
+
+            before = order
             try:
                 new_value = float(done_input.get().replace(",", "."))
                 allow = False
@@ -1208,12 +1187,19 @@ def _install_order_editor() -> None:
             except Exception as exc:
                 messagebox.showerror("Rozliczenie", str(exc), parent=dlg)
                 return
+            info = automatic_settlement_message(before, order)
             refresh_main_selection()
             refresh_editor(reset_inputs=False, reset_done=True)
-            offer_optional_settlement()
+            if info:
+                messagebox.showinfo("Rozliczenie materiału", info, parent=dlg)
 
         save_done_button = ttk.Button(realization_tab, text="Potwierdź wykonanie produktu", command=save_done)
         save_done_button.grid(row=3, column=3, sticky="w", padx=(10, 0))
+        ttk.Label(
+            realization_tab, text="Po potwierdzeniu całej ilości WM automatycznie rozliczy materiał.",
+            wraplength=500,
+        ).grid(row=5, column=0, columnspan=4, sticky="w", pady=(6, 0))
+
         def settle_material():
             nonlocal order
             # Ponownie odczytaj dane: inne okno mogło zapisać wykonanie.

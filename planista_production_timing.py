@@ -13,7 +13,7 @@ MIN_SAMPLES = 3
 BUFFER_DAYS = 2
 _ACTIVE = {"nowe", "w przygotowaniu", "w trakcie", "w_trakcie"}
 _DONE = {"zakończone", "zakonczone", "zakończony"}
-_REPORT = re.compile(r"wykonano -> (\S+)(?: \(bez rozliczenia materiału\))?$", re.I)
+_REPORT = re.compile(r"wykonano -> (\S+)(?: \((?:bez rozliczenia materiału|z automatycznym rozliczeniem)\))?$", re.I)
 
 
 def number(value):

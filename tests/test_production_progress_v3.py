@@ -259,7 +259,7 @@ def test_partial_report_keeps_only_this_orders_remaining_reservation(monkeypatch
     assert state["POL-OS"]["stan"] == 90.0
 
 
-def test_report_done_does_not_touch_warehouse_or_reservations(monkeypatch):
+def test_partial_report_does_not_touch_warehouse_or_reservations(monkeypatch):
     order = _base_order(
         ilosc=100.0,
         wykonano=40.0,
@@ -278,10 +278,10 @@ def test_report_done_does_not_touch_warehouse_or_reservations(monkeypatch):
     monkeypatch.setattr(zp.LM, "zwolnij_rezerwacje", lambda *a, **k: warehouse_calls.append(("release", a)))
     monkeypatch.setattr(zp.LM, "zuzyj", lambda *a, **k: warehouse_calls.append(("consume", a)))
 
-    result = zp.report_wykonano("000001", 100, kto="Edwin")
+    result = zp.report_wykonano("000001", 99, kto="Edwin")
 
-    assert result["wykonano"] == 100.0
-    assert result["status"] == "zakończone"
+    assert result["wykonano"] == 99.0
+    assert result["status"] == "w trakcie"
     assert result["rezerwacje_polprodukty"] == before_pp
     assert result["rezerwacje_surowce"] == before_raw
     assert warehouse_calls == []
@@ -391,8 +391,6 @@ def test_finish_after_replan_preserves_unsettled_material(monkeypatch):
     assert order["materialy_oczekujace"]["surowce"]["SUR-1"] == pytest.approx(50.0)
     assert order["pozostalo"] == 70.0
     zp.report_wykonano("000001", 120.0, kto="Edwin")
-    assert consumed == []
-    zp.rozlicz_material("000001", kto="Edwin")
     assert consumed == [("POL-OS", pytest.approx(120.0)), ("SUR-1", pytest.approx(120.0))]
     assert order["materialy_rozliczono_do"] == 120.0
     assert "materialy_oczekujace" not in order

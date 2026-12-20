@@ -724,28 +724,6 @@ def install_planista_semi_progress_runtime() -> None:
         ZP.update_zlecenie = guarded_update
         ZL.update_zlecenie = guarded_update
 
-    # Backend: po uruchomieniu śledzenia półproduktów gotowy produkt wymaga ich
-    # odpowiedniego postępu, chyba że UI świadomie potwierdzi wyjątek.
-    current_report = ZP.report_wykonano
-    if not getattr(current_report, "_wm_semi_progress_guard", False):
-        def guarded_report(zlec_id, wykonano, kto="system", allow_incomplete_semis=False):
-            order = ZL._read_json(ZL._order_path(zlec_id))
-            shortages = semi_shortages_for_completion(order, float(wykonano))
-            if shortages and not allow_incomplete_semis:
-                details = "\n".join(
-                    f"{row['nazwa']}: brakuje zgłosić {_fmt(row['brakuje'])} szt."
-                    for row in shortages
-                )
-                raise ValueError(
-                    "Zgłoszony postęp półproduktów jest za mały dla tej liczby gotowych produktów:\n"
-                    + details
-                )
-            return current_report(zlec_id, wykonano, kto=kto)
-        guarded_report._wm_semi_progress_guard = True
-        guarded_report._wm_original = current_report
-        ZP.report_wykonano = guarded_report
-        ZL.report_wykonano = guarded_report
-
     # Katalog Półproduktów: kolumna z aktywnymi produktami, które używają pozycji.
     UI = GMB.MagazynBOM
     old_build_pp = UI._build_polprodukty
@@ -967,7 +945,7 @@ def install_planista_semi_progress_runtime() -> None:
                     )
                     if not allow:
                         return
-                ZP.report_wykonano(
+                saved = ZP.report_wykonano(
                     order["id"],
                     new_value,
                     kto=self.login or "system",
@@ -976,6 +954,10 @@ def install_planista_semi_progress_runtime() -> None:
             except Exception as exc:
                 messagebox.showerror("Rozliczenie", str(exc), parent=dlg)
                 return
+            from planista_stock_view import automatic_settlement_message
+            info = automatic_settlement_message(order, saved)
+            if info:
+                messagebox.showinfo("Rozliczenie materiału", info, parent=dlg)
             dlg.destroy()
             self.refresh()
 

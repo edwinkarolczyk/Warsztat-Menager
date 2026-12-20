@@ -1021,8 +1021,12 @@ class PlanistaWindow:
         ttk.Label(frm, text="Nowa łączna ilość wykonana:").grid(row=1, column=0, sticky="w", pady=(8, 0))
         var = tk.StringVar(value=_fmt_qty(current)); ttk.Entry(frm, textvariable=var, width=16).grid(row=1, column=1, padx=(8, 0), pady=(8, 0))
         def save():
-            try: ZL.report_wykonano(order["id"], float(var.get().replace(",", ".")), kto=self.login or "system")
+            try: saved = ZL.report_wykonano(order["id"], float(var.get().replace(",", ".")), kto=self.login or "system")
             except Exception as exc: messagebox.showerror("Rozliczenie", str(exc), parent=dlg); return
+            from planista_stock_view import automatic_settlement_message
+            info = automatic_settlement_message(order, saved)
+            if info:
+                messagebox.showinfo("Rozliczenie materiału", info, parent=dlg)
             dlg.destroy(); self.refresh()
         ttk.Button(frm, text="Zapisz", command=save).grid(row=2, column=1, sticky="e", pady=(10, 0))
 

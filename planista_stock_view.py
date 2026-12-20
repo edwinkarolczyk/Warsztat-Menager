@@ -61,6 +61,8 @@ def order_material_rows(order):
     """Read the saved plan and current stock once, without changing reservations."""
     import zlecenia_logika as ZL
 
+    if str(order.get("status") or "").casefold() == "zakończone" and order.get("automatyczne_rozliczenie"):
+        return [{"status": "Materiał rozliczony automatycznie"}]
     if order.get("brak_bom") or not order.get("plan_polprodukty"):
         return [{"status": "Sprawdź plan materiałowy"}]
     try:
@@ -141,3 +143,22 @@ def order_material_cell_values(row):
         f"Brakuje {order_material_cell_amount(shortage, unit)}" if shortage is not None
         else row["status"],
     )
+
+def automatic_settlement_message(before, after):
+    """Only notify for a newly completed order with a recorded settlement."""
+    result = after.get("automatyczne_rozliczenie")
+    if not isinstance(result, dict) or before.get("automatyczne_rozliczenie") == result:
+        return ""
+    number = after.get("zlec_wew") or after.get("id") or "—"
+    lines = [f"Zlecenie {number} zakończone. Materiał rozliczono automatycznie."]
+    for key, title in (("zuzyto", "Odjęto ze stanu"), ("zwolniono", "Zwolniono niewykorzystaną rezerwację")):
+        rows = result.get(key) or []
+        if rows:
+            lines.append("")
+            lines.append(f"{title}:")
+            for row in rows:
+                amount = order_material_cell_amount(row["ilosc"], row["jednostka"])
+                lines.append(f"• {row['nazwa']} ({row['kod']}): {amount}")
+    if not result.get("zuzyto") and not result.get("zwolniono"):
+        lines.extend(["", "Brak nowego rozchodu lub rezerwacji do zwolnienia."])
+    return "\n".join(lines)

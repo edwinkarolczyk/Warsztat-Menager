@@ -1317,7 +1317,7 @@ class PlanistaPanel(ttk.Frame):
 
         def save():
             try:
-                ZP.report_wykonano(
+                saved = ZP.report_wykonano(
                     order["id"],
                     float(var.get().replace(",", ".")),
                     kto=self.login or "system",
@@ -1325,6 +1325,10 @@ class PlanistaPanel(ttk.Frame):
             except Exception as exc:
                 messagebox.showerror("Rozliczenie", str(exc), parent=dlg)
                 return
+            from planista_stock_view import automatic_settlement_message
+            info = automatic_settlement_message(order, saved)
+            if info:
+                messagebox.showinfo("Rozliczenie materiału", info, parent=dlg)
             dlg.destroy()
             self.refresh()
 
