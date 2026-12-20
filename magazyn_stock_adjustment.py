@@ -152,6 +152,18 @@ class StockAdjustmentConflict(RuntimeError):
     """Stan lub identyfikator żądania zmienił się od chwili podglądu."""
 
 
+class StockCorrectionRequiresSettlement(StockAdjustmentConflict):
+    """Planista must be checked before accepting a new physical count."""
+
+
+def stock_correction_notice(item_id, unit=""):
+    from warehouse_correction_guard import correction_block_message, pending_stock_movements
+    from zlecenia_logika import _paths
+
+    rows = pending_stock_movements(item_id, orders_dir=_paths()[3])
+    return correction_block_message(rows, unit) if rows else ""
+
+
 def adjust_actual_stock(
     item_id: str,
     new_stock: Any,
@@ -209,6 +221,13 @@ def adjust_actual_stock(
         )
         if expected_stock is not None and before != _number(expected_stock, "Stan przed korektą"):
             raise StockAdjustmentConflict("Stan zmienił się od podglądu. Odśwież Magazyn.")
+        source = item if isinstance(item, dict) else {}
+        try:
+            notice = stock_correction_notice(key, str(source.get("jednostka") or state.get("jednostka") or ""))
+        except RuntimeError as exc:
+            raise StockCorrectionRequiresSettlement(str(exc)) from exc
+        if notice:
+            raise StockCorrectionRequiresSettlement(notice)
         record = {
             "ts": datetime.now().isoformat(timespec="seconds"),
             "typ": "KOREKTA_STANU",

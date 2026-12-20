@@ -692,16 +692,7 @@ def report_wykonano(zlec_id, wykonano, kto="system"):
     return order
 
 
-def rozlicz_material(zlec_id, kto="system"):
-    """Rozlicz magazyn wyłącznie do ilości już zapisanej jako wykonana."""
-    p = ZL._order_path(zlec_id)
-    order = ZL._read_json(p)
-    qty = _f(order.get("ilosc"))
-    done = _f(order.get("wykonano"))
-    settled = _f(order.get("materialy_rozliczono_do"))
-
-    # Legacy ZL.report_wykonano consumed material during completion and did not
-    # store materialy_rozliczono_do. Never charge its history a second time.
+def _has_legacy_material_posting(order):
     legacy_postings = [
         str(item.get("co") or "")
         for item in (order.get("historia") or [])
@@ -709,14 +700,26 @@ def rozlicz_material(zlec_id, kto="system"):
         and str(item.get("co") or "").startswith("wykonano ->")
         and "(bez rozliczenia materiału)" not in str(item.get("co") or "")
     ]
-    if "materialy_rozliczono_do" not in order and done > 1e-9 and legacy_postings:
+    return (
+        "materialy_rozliczono_do" not in order
+        and _f(order.get("wykonano")) > 1e-9 and bool(legacy_postings)
+    )
+
+
+def material_settlement_quantities(order):
+    """Preview the exact quantities proposed by settlement; does not write anything."""
+    qty = _f(order.get("ilosc"))
+    done = _f(order.get("wykonano"))
+    settled = _f(order.get("materialy_rozliczono_do"))
+    # Old completion could have posted consumption before a separate settle action existed.
+    if _has_legacy_material_posting(order):
         raise ValueError(
             "To starsze zlecenie ma historię wykonania z możliwym rozchodem materiału. "
             "Nie rozliczaj go ponownie bez ręcznej weryfikacji magazynu i historii."
         )
 
     if done <= settled + 1e-9:
-        return order
+        return None
     if order.get("brak_bom"):
         raise ValueError("Brak półproduktów (BOM) w planie zlecenia. Nie można rozliczyć nieznanego zapotrzebowania materiałowego.")
     if done < 0 or (
@@ -743,11 +746,8 @@ def rozlicz_material(zlec_id, kto="system"):
     if surplus_qty > 1e-9 and not order.get("zezwol_nadprodukcja"):
         raise ValueError("Zlecenie nie zezwala na rozliczenie nadprodukcji.")
     factor = min(1.0, planned_current_qty / planned_qty) if planned_qty > 0 else 0.0
-    context = f"rozliczenie-materialu:{zlec_id}"
-
     semis, raw = _planned_consumption(order, factor)
     extra_semis, extra_raw = _unreserved_consumption(order, surplus_qty)
-    _validate_unreserved_stock(extra_semis, extra_raw)
     for code, amount in extra_semis.items():
         semis[code] = _f(semis.get(code)) + amount
     for code, amount in extra_raw.items():
@@ -756,7 +756,22 @@ def rozlicz_material(zlec_id, kto="system"):
         semis[code] = _f(semis.get(code)) + _f(amount)
     for code, amount in (pending.get("surowce") or {}).items():
         raw[code] = _f(raw.get(code)) + _f(amount)
+    return semis, raw, extra_semis, extra_raw
+
+
+def rozlicz_material(zlec_id, kto="system"):
+    """Rozlicz magazyn wyłącznie do ilości już zapisanej jako wykonana."""
+    p = ZL._order_path(zlec_id)
+    order = ZL._read_json(p)
+    amounts = material_settlement_quantities(order)
+    if amounts is None:
+        return order
+    semis, raw, extra_semis, extra_raw = amounts
+    _validate_unreserved_stock(extra_semis, extra_raw)
     _validate_stock_before_consumption(order, semis, raw)
+    qty = _f(order.get("ilosc"))
+    done = _f(order.get("wykonano"))
+    context = f"rozliczenie-materialu:{zlec_id}"
 
     _consume_mapping(order, "rezerwacje_polprodukty", semis, kto, context)
 

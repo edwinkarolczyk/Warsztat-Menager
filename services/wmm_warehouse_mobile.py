@@ -13,7 +13,7 @@ from typing import Any, Callable
 from urllib.parse import unquote, urlparse
 
 from magazyn_stock_adjustment import (
-    StockAdjustmentConflict, adjust_actual_stock, overlay_actual_states,
+    StockAdjustmentConflict, StockCorrectionRequiresSettlement, adjust_actual_stock, overlay_actual_states,
 )
 from services.wmm_raw_catalog import catalog_request
 
@@ -309,6 +309,9 @@ def _correct_from_session(handler: Any, impl: Any, loader: WarehouseLoader, item
     try:
         item, correction = correct_existing_material(impl, loader, item_id, payload, actor)
         handler._send(200, {"ok": True, "item": item, "correction": correction})
+    except StockCorrectionRequiresSettlement as exc:
+        # WMM 0.5.45 replaces a 409 with its own stale-stock message.
+        handler._send(422, {"ok": False, "error": str(exc)})
     except StockAdjustmentConflict as exc:
         handler._send(409, {"ok": False, "error": str(exc)})
     except ValueError as exc:

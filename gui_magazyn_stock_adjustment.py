@@ -5,7 +5,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from magazyn_stock_adjustment import adjust_actual_stock
+from magazyn_stock_adjustment import adjust_actual_stock, stock_correction_notice
 
 
 def _stock_text(value) -> str:
@@ -50,9 +50,15 @@ class StockAdjustmentDialog:
         ttk.Entry(frm, textvariable=self.var_reason, width=34).grid(
             row=3, column=1, sticky="ew", pady=4
         )
+        try:
+            notice = stock_correction_notice(self.item_id, str(self.item.get("jednostka") or ""))
+        except (RuntimeError, OSError) as exc:
+            notice = str(exc)
         ttk.Label(
             frm,
-            text="Korekta zapisze osobę, czas, stan przed i po oraz podany powód.",
+            text=notice or ("Korekta zapisze osobę, czas i powód. "
+                            "Zgłoś wykonanie i rozlicz zużycie produkcyjne przed korektą."),
+            justify="left",
             wraplength=480,
         ).grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 2))
 
@@ -73,6 +79,7 @@ class StockAdjustmentDialog:
                 self.item_id,
                 self.var_stock.get(),
                 current_stock=self.item.get("stan", 0),
+                expected_stock=self.item.get("stan", 0),
                 user=self.author,
                 reason=self.var_reason.get(),
                 item=self.item,

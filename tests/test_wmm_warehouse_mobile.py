@@ -189,12 +189,14 @@ def test_stock_correction_via_wm_http_route(tmp_path, monkeypatch):
     from threading import Thread
 
     import logika_magazyn as LM
+    import zlecenia_logika as ZL
     import magazyn_stock_adjustment as adjustment
     from services import wmm_api
     from services import wmm_api_impl as impl
 
     fake, _, master, magazyn = _prepare(tmp_path)
     monkeypatch.setattr(impl, "_data_dir", fake._data_dir)
+    monkeypatch.setattr(ZL, "_data_dir", fake._data_dir)
     monkeypatch.setattr(adjustment, "get_data_root", fake._data_dir)
     monkeypatch.setattr(LM, "MAGAZYN_PATH", str(magazyn / "magazyn.json"))
     monkeypatch.setattr(LM, "_surowce_path", lambda: str(master))
@@ -217,6 +219,16 @@ def test_stock_correction_via_wm_http_route(tmp_path, monkeypatch):
         payload = {"stock": 0, "expected_stock": 10, "reason": "Spis",
                    "request_id": "count-http-001"}
         assert request("POST", path, payload, key="INVALID")[0] == 401
+        order_path = ZL._order_path("0001")
+        order = {"id": "0001", "zlec_wew": "ZW-HTTP", "ilosc": 2, "wykonano": 1,
+                 "materialy_rozliczono_do": 0,
+                 "zapotrzebowanie_surowce": {"SR001": {"ilosc": 4}}}
+        ZL._write_json(order_path, order)
+        states_before = (magazyn / "stany.json").read_bytes()
+        code, blocked = request("POST", path, payload)
+        assert code == 422 and "ZW-HTTP" in blocked["error"]
+        assert (magazyn / "stany.json").read_bytes() == states_before
+        ZL._write_json(order_path, {**order, "materialy_rozliczono_do": 1})
         code, result = request("POST", path, payload)
         assert code == 200 and result["item"]["stan"] == 0
         assert LM.load_magazyn()["items"]["SR001"]["stan"] == 0
