@@ -219,3 +219,84 @@ def test_stock_correction_via_wm_http_route(tmp_path, monkeypatch):
         server.server_close()
         thread.join(timeout=3)
         impl._drop_session(session)
+
+
+def test_create_raw_material_through_wmm_http_shares_planista_card(tmp_path, monkeypatch):
+    from http.client import HTTPConnection
+    from http.server import ThreadingHTTPServer
+    from threading import Thread
+
+    import gui_magazyn_bom as catalog
+    import logika_magazyn as warehouse
+    import planista_stock_runtime as stock
+    from services import wmm_api
+    from services import wmm_api_impl as impl
+
+    fake, _, master, magazyn = _prepare(tmp_path)
+    monkeypatch.setattr(impl, "_data_dir", fake._data_dir)
+    monkeypatch.setattr(catalog, "_data_dir", fake._data_dir)
+    monkeypatch.setattr(stock, "_raw_file", lambda: master)
+    monkeypatch.setattr(warehouse, "MAGAZYN_PATH", str(magazyn / "magazyn.json"))
+    monkeypatch.setattr(warehouse, "_surowce_path", lambda: str(master))
+    monkeypatch.setattr(warehouse, "_polprodukty_path", lambda: str(magazyn / "missing.json"))
+    monkeypatch.setattr(impl, "_pairing_key", lambda: "TEST-WMM")
+    kinds = [
+        {"nazwa": "Profil", "pole": "wymiar", "wymiary": ["20×20×2"]},
+        {"nazwa": "Śruba", "pole": "szt", "wymiary": ["M8"]},
+    ]
+    impl._write_json_atomic(magazyn / "rodzaje_surowcow.json", kinds)
+    boss = impl._new_session({"login": "Edwin", "role": "brygadzista"})
+    worker = impl._new_session({"login": "Operator", "role": "pracownik"})
+    server = ThreadingHTTPServer(("127.0.0.1", 0), impl._WmmHandler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    client = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+
+    def request(method="POST", body=None, session=boss, key="TEST-WMM",
+                request_id="wmm-create-test", path="/api/v1/warehouse/catalog"):
+        headers = {"X-WMM-Key": key, "X-WMM-Session": session,
+                   "X-WMM-Request-ID": request_id, "Content-Type": "application/json"}
+        client.request(method, path, None if body is None else json.dumps(body), headers)
+        response = client.getresponse()
+        return response.status, json.loads(response.read())
+
+    try:
+        body = {"kind": "Profil", "size": "20×20×2", "length_mm": 3000,
+                "actor": "Test", "stock": 1000}
+        assert request(body=body, key="BAD")[0] == 401
+        assert request(body=body, session="missing")[0] == 401
+        assert request(body=body, session=worker)[0] == 403
+        assert request("GET", session=worker)[0] == 403
+        status, options = request("GET")
+        assert status == 200 and options["kinds"][0]["sizes"] == ["20×20×2"]
+        assert request(body={**body, "size": "wrong"})[0] == 400
+        assert request(body={**body, "length_mm": True})[0] == 400
+        status, created = request(body=body)
+        assert status == 201
+        key = created["item"]["kod"]
+        assert request(body=body) == (200, created)
+        assert request(body={**body, "length_mm": 6000})[0] == 409
+        assert request(body=body, request_id="wmm-another-tap")[0] == 409
+        stored = catalog.WarehouseModel().inventory_raw_materials()[key]
+        assert stored["wymiar"] == "20×20×2" and stored["dlugosc_sztangi_mm"] == 3000
+        assert stored["wmm_creation"]["actor"] == "Edwin"
+        physical = warehouse.load_magazyn(include_external=False)["items"][key]
+        assert physical["stan"] == 0 and physical["rezerwacje"] == 0
+        status, listing = request("GET", path="/api/v1/warehouse")
+        assert status == 200
+        assert any(row["id"] == key and "wmm_creation" not in row for row in listing["items"])
+        status, piece = request(body={"kind": "Śruba", "size": "M8"}, request_id="wmm-piece-test")
+        assert status == 201 and piece["item"]["jednostka"] == "szt"
+        assert piece["item"]["dlugosc_sztangi_mm"] == 0
+        assert request(body={**body, "kind": "Nieznany"}, request_id="wmm-bad-kind")[0] == 400
+        before = b"[corrupt file"
+        master.write_bytes(before)
+        assert request(body=body, request_id="wmm-corrupt-test")[0] == 500
+        assert master.read_bytes() == before
+    finally:
+        client.close()
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+        impl._drop_session(boss)
+        impl._drop_session(worker)

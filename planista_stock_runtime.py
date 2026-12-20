@@ -866,7 +866,16 @@ def _install_planista_raw_ui() -> None:
                 if field in existing:
                     rec[field] = existing[field]
         try:
-            self.model.add_or_update_surowiec(rec)
+            with warehouse_full_operation():
+                path, latest = _load_raw_definitions()
+                if path == self.model.src_file and not self.raw_draft.identity:
+                    # Kod widoczny w otwartym formularzu mógł już zostać przydzielony w WMM.
+                    _lm, _warehouse, physical = _physical_items()
+                    used = set(latest) | set(physical)
+                    if code.casefold() in {item.casefold() for item in used}:
+                        code = GMB._next_code(used, "SUR")
+                rec.update(kod=code, id=code)
+                self.model.add_or_update_surowiec(rec)
         except RawUnitChangeError as exc:
             GMB._msg_error(self, "Surowce", str(exc))
             return

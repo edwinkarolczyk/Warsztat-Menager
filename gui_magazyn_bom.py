@@ -169,7 +169,7 @@ def _save_json(path: Path, data) -> None:
         json.dump(data, fh, ensure_ascii=False, indent=2)
 
 
-def _save_catalog_record(path: Path, record: dict) -> None:
+def _save_catalog_record(path: Path, record: dict | list) -> None:
     """Podmień plik karty dopiero po zapisaniu poprawnej zawartości."""
     temp_path = None
     try:
@@ -493,12 +493,15 @@ class WarehouseModel:
         rec = dict(record)
         rec["kod"] = code
         rec.setdefault("id", code)
+        prior_creation = (self.surowce.get(code) or {}).get("wmm_creation")
+        if isinstance(prior_creation, dict):
+            rec["wmm_creation"] = prior_creation
         self.surowce[code] = rec
-        _save_json(self.src_file, list(self.surowce.values()))
+        _save_catalog_record(self.src_file, list(self.surowce.values()))
 
     def delete_surowiec(self, code: str) -> None:
         self.surowce.pop(code, None)
-        _save_json(self.src_file, list(self.surowce.values()))
+        _save_catalog_record(self.src_file, list(self.surowce.values()))
 
     def save_raw_kinds(self, records: list[dict]) -> None:
         self.raw_kinds = [dict(item) for item in records]

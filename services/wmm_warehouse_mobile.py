@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Bezpieczne przyjęcia magazynowe z WMM bez edycji kartoteki surowca."""
+"""Przyjęcia, korekty i tworzenie kart surowców z WMM."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from urllib.parse import unquote, urlparse
 
 from machine_file_guard import warehouse_transaction_lock
 from magazyn_stock_adjustment import StockAdjustmentConflict, adjust_actual_stock
+from services.wmm_raw_catalog import catalog_request
 
 
 WarehouseLoader = Callable[[], list[dict[str, Any]]]
@@ -66,6 +67,7 @@ def _with_receipts(
         by_item.setdefault(key, []).append(dict(receipt))
 
     for row in rows:
+        row.pop("wmm_creation", None)
         key = _item_id(row)
         row["id"] = key
         history = by_item.get(key.casefold(), [])
@@ -293,10 +295,18 @@ def install(impl: Any) -> None:
 
     impl._warehouse = warehouse_loader
 
+    original_do_get = impl._WmmHandler.do_GET
     original_do_post = impl._WmmHandler.do_POST
+
+    def warehouse_do_get(self) -> None:  # noqa: N802
+        if urlparse(self.path).path == "/api/v1/warehouse/catalog":
+            return catalog_request(self, impl, "GET")
+        return original_do_get(self)
 
     def warehouse_do_post(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
+        if path == "/api/v1/warehouse/catalog":
+            return catalog_request(self, impl, "POST", self._read_json())
         match = impl.re.fullmatch(r"/api/v1/warehouse/([^/]+)/(receive|adjust)", path)
         if not match:
             return original_do_post(self)
@@ -322,5 +332,6 @@ def install(impl: Any) -> None:
             self._send(500, {"ok": False, "error": f"Błąd przyjęcia materiału: {exc}"})
         return None
 
+    impl._WmmHandler.do_GET = warehouse_do_get
     impl._WmmHandler.do_POST = warehouse_do_post
     impl._WMM_WAREHOUSE_RECEIVE_V1 = True
