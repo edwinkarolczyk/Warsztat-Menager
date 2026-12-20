@@ -84,6 +84,9 @@ COLUMNS = (
     "sekcja",
 )
 
+_FORECAST_BAR_WIDTH = 360
+_FORECAST_BAR_HEIGHT = 30
+
 WAREHOUSE_SECTIONS = ("(wszystkie)", "Surowce", "Półprodukty", "Produkty")
 
 
@@ -792,12 +795,15 @@ class MagazynFrame(ttk.Frame):
             height=22,
         )
         self.tree.pack(fill="both", expand=True)
-        forecast_frame = ttk.Frame(self, padding=(6, 3))
+        forecast_frame = ttk.Frame(self, padding=(6, 8, 6, 6))
         forecast_frame.pack(fill="x")
         self._forecast_label = ttk.Label(forecast_frame, text="Zaznacz pozycję, aby zobaczyć prognozę.")
-        self._forecast_label.pack(side="left")
-        self._forecast_bar = tk.Canvas(forecast_frame, height=10, width=120, highlightthickness=0)
-        self._forecast_bar.pack(side="left", padx=8)
+        self._forecast_label.pack(anchor="w", pady=(0, 5))
+        self._forecast_bar = tk.Canvas(
+            forecast_frame, height=_FORECAST_BAR_HEIGHT, width=_FORECAST_BAR_WIDTH,
+            highlightthickness=0,
+        )
+        self._forecast_bar.pack(anchor="w")
         self.tree.bind("<<TreeviewSelect>>", lambda _evt: self._show_stock_forecast(), add="+")
 
         # Nagłówki
@@ -940,14 +946,15 @@ class MagazynFrame(ttk.Frame):
             return
         unit = str(item.get("jednostka") or item.get("jm") or "").strip()
         n = _format_warehouse_number
+        width, height = _FORECAST_BAR_WIDTH, _FORECAST_BAR_HEIGHT
         if forecast["shortage"] > 1e-8:
             label = f"{code} · Brakuje {n(forecast['shortage'])} {unit}".rstrip()
-            self._forecast_bar.create_rectangle(0, 0, 120, 10, fill="#c62828", outline="")
+            self._forecast_bar.create_rectangle(0, 0, width, height, fill="#ef4444", outline="")
         else:
             label = f"{code} · Zostanie {n(forecast['left'])} z {n(forecast['stock'])} {unit} ({forecast['fraction']:.0%})"
-            self._forecast_bar.create_rectangle(0, 0, 120, 10, fill="#6c757d", outline="")
+            self._forecast_bar.create_rectangle(0, 0, width, height, fill="#526071", outline="")
             if forecast["fraction"] > 0:
-                self._forecast_bar.create_rectangle(0, 0, 120 * forecast["fraction"], 10, fill="#258753", outline="")
+                self._forecast_bar.create_rectangle(0, 0, width * forecast["fraction"], height, fill="#32c875", outline="")
         if getattr(self, "_forecast_pending", False):
             label += " · Bez wykonania czekającego na rozliczenie"
         self._forecast_label.configure(text=label)
