@@ -595,16 +595,37 @@ def _planned_consumption(order, factor):
     return semis, raw
 
 
-def _validate_stock_before_consumption(semis, raw):
+def _validate_stock_before_consumption(order, semis, raw):
+    from planista_stock_view import order_material_cell_amount
+
     shortages = []
-    for code, amount in {**semis, **raw}.items():
+    own_releases = {}
+    totals = {}
+    for consumption, field in (
+        (semis, "rezerwacje_polprodukty"), (raw, "rezerwacje_surowce"),
+    ):
+        own = order.get(field) or {}
+        for code, amount in consumption.items():
+            totals[code] = totals.get(code, 0.0) + amount
+            own_releases[code] = own_releases.get(code, 0.0) + min(
+                amount, max(0.0, _f(own.get(code)))
+            )
+    for code, amount in totals.items():
         rec = LM.get_item(code) or {}
-        state = _f(rec.get("stan"))
-        if state + 1e-9 < amount:
-            shortages.append(f"{code}: potrzeba {amount:g}, stan {state:g}")
+        state = max(0.0, _f(rec.get("stan")))
+        reserved = max(0.0, _f(rec.get("rezerwacje")))
+        protected = reserved - min(reserved, own_releases[code])
+        available = max(0.0, state - protected)
+        if available + 1e-9 < amount:
+            unit = str(rec.get("jednostka") or "")
+            fmt = lambda value: order_material_cell_amount(value, unit)
+            shortages.append(
+                f"{code}: brakuje {fmt(amount - available)} "
+                f"(potrzeba {fmt(amount)}, można użyć {fmt(available)})."
+            )
     if shortages:
         raise ValueError(
-            "Nie można rozliczyć wykonania — stan magazynowy jest za mały:\n"
+            "Nie można rozliczyć materiału. Rezerwacje innych zleceń pozostają bez zmian:\n"
             + "\n".join(shortages)
         )
 
@@ -735,7 +756,7 @@ def rozlicz_material(zlec_id, kto="system"):
         semis[code] = _f(semis.get(code)) + _f(amount)
     for code, amount in (pending.get("surowce") or {}).items():
         raw[code] = _f(raw.get(code)) + _f(amount)
-    _validate_stock_before_consumption(semis, raw)
+    _validate_stock_before_consumption(order, semis, raw)
 
     _consume_mapping(order, "rezerwacje_polprodukty", semis, kto, context)
 

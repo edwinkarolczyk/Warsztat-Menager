@@ -5,6 +5,8 @@
 from __future__ import annotations
 
 import copy
+import os
+import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 from threading import local
@@ -69,6 +71,39 @@ def _restore_file(path: Path, snapshot) -> None:
         path.write_bytes(payload)
     elif path.exists():
         path.unlink()
+
+
+def _restore_changed_settlement_file(path: Path, snapshot) -> None:
+    if _file_snapshot(path) == snapshot:
+        return
+    existed, data = snapshot
+    if not existed:
+        path.unlink(missing_ok=True)
+        return
+    # Readers not taking the write lock must never see a partially restored JSON.
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
+@contextmanager
+def settlement_rollback(order_path: Path):
+    """Restore only files changed by a failed settlement, under the shared lock."""
+    import logika_magazyn as LM
+
+    canonical = Path(LM._warehouse_path())
+    files = (canonical, canonical.with_name("stany.json"), order_path)
+    snapshots = [(path, _file_snapshot(path)) for path in files]
+    try:
+        yield
+    except Exception:
+        for path, snapshot in snapshots:
+            _restore_changed_settlement_file(path, snapshot)
+        raise
 
 
 def _disposition_snapshot():
@@ -324,7 +359,7 @@ def _install_full_transactions() -> None:
 
     current_update = ZP.update_zlecenie
 
-    def transactional_existing(fn):
+    def transactional_existing(fn, *, settlement=False):
         if getattr(fn, "_wm_full_transaction", False):
             return fn
 
@@ -336,6 +371,15 @@ def _install_full_transactions() -> None:
             # An API retry sees the preceding completed request.
             with file_write_lock(order_path, label="zlecenia Planisty"):
                 with warehouse_full_operation():
+                    if settlement:
+                        disp_path, disp_snapshot = _disposition_snapshot()
+                        try:
+                            with settlement_rollback(order_path):
+                                return fn(zlec_id, *args, **kwargs)
+                        except Exception:
+                            if disp_path is not None and disp_snapshot is not None:
+                                _restore_changed_settlement_file(disp_path, disp_snapshot)
+                            raise
                     warehouse = _canonical_warehouse_snapshot()
                     order_snapshot = _file_snapshot(order_path)
                     disp_path, disp_snapshot = _disposition_snapshot()
@@ -353,7 +397,7 @@ def _install_full_transactions() -> None:
 
     ZP.update_zlecenie = transactional_existing(current_update)
     ZP.report_wykonano = transactional_existing(current_report)
-    ZP.rozlicz_material = transactional_existing(current_settle)
+    ZP.rozlicz_material = transactional_existing(current_settle, settlement=True)
     ZL.update_zlecenie = ZP.update_zlecenie
     ZL.report_wykonano = ZP.report_wykonano
     ZL.rozlicz_material = ZP.rozlicz_material

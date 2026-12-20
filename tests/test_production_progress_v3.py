@@ -207,7 +207,7 @@ def test_report_done_validates_all_stock_before_any_mutation(monkeypatch):
 
     order["wykonano"] = 50.0
     order["materialy_rozliczono_do"] = 40.0
-    with pytest.raises(ValueError, match="stan magazynowy jest za mały"):
+    with pytest.raises(ValueError, match="brakuje"):
         zp.rozlicz_material("000001", kto="Edwin")
 
     assert calls == []

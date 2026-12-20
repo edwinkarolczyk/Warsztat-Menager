@@ -61,14 +61,17 @@ def install_planista_transaction_runtime() -> None:
         ZP.report_wykonano = transactional_report
 
     current_settle = ZP.rozlicz_material
-    if not getattr(current_settle, "_wm_warehouse_transaction", False):
+    if not (getattr(current_settle, "_wm_warehouse_transaction", False)
+            or getattr(current_settle, "_wm_full_transaction", False)):
         def transactional_settle(zlec_id, kto="system"):
-            snapshot = _warehouse_snapshot()
-            try:
-                return current_settle(zlec_id, kto=kto)
-            except Exception:
-                _restore_warehouse(snapshot)
-                raise
+            from pathlib import Path
+            from machine_file_guard import file_write_lock
+            from planista_audit_runtime import settlement_rollback, warehouse_full_operation
+
+            order_path = Path(ZL._order_path(zlec_id))
+            with file_write_lock(order_path, label="zlecenia Planisty"):
+                with warehouse_full_operation(), settlement_rollback(order_path):
+                    return current_settle(zlec_id, kto=kto)
         transactional_settle._wm_warehouse_transaction = True
         transactional_settle._wm_original = current_settle
         ZP.rozlicz_material = transactional_settle

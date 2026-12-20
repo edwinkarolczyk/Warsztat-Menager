@@ -1,3 +1,4 @@
+# WM 1.16.13: ochrona rezerwacji i przyjęć WMM przy rozliczeniu.
 # WM 1.16.12: rezerwacje i braki surowców na karcie zlecenia.
 # WM 1.16.11: przyjęcia WMM i automatyczne odświeżanie Magazynu.
 # WM 1.16.10: dostępność surowców, prognoza magazynowa i korekta w WMM.
@@ -101,7 +102,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.16.12"
+__version__ = "1.16.13"
 
 
 def get_version() -> str:
