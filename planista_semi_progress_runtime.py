@@ -172,9 +172,35 @@ def proposed_product_completion(order: dict) -> dict:
         return result
     complete = max(0, min(int(planned), min(caps)))
     result["complete_sets"] = max(confirmed, complete)
+    result["from_semis"] = complete
     result["additional"] = max(0, complete - confirmed)
     result["available"] = True
     return result
+
+
+def prepared_product_closure(order: dict) -> dict:
+    """Read-only readiness; stock and order status change only on explicit close."""
+    from planista_batch_progress import guard_replan_scope
+    from planista_operation_undo import is_closed
+
+    proposal = proposed_product_completion(order)
+    ready = {**proposal, "can_close": False}
+    status = str(order.get("status") or "").strip().casefold()
+    if is_closed(order) or order.get("archiwum") or status in {"wstrzymane", "do akceptacji"}:
+        ready["close_reason"] = "Stan zlecenia nie pozwala go zamknąć z gotowych kompletów."
+    elif order.get("brak_bom") or not proposal["available"]:
+        ready["close_reason"] = proposal["reason"] or "Brak kompletnego składu produktu."
+    elif proposal["from_semis"] + _EPS < proposal["planned"]:
+        ready["close_reason"] = "Nie wszystkie komplety półproduktów są gotowe."
+    else:
+        try:
+            guard_replan_scope(order, 0)
+        except (ValueError, KeyError, TypeError) as exc:
+            ready["close_reason"] = f"Sprawdź zapisany postęp partii: {exc}"
+        else:
+            ready["can_close"] = True
+            ready["close_reason"] = ""
+    return ready
 
 
 def semi_shortages_for_completion(order: dict, new_product_done: float) -> list[dict]:

@@ -274,3 +274,139 @@ def test_final_wm_report_preserves_confirmed_surplus_and_its_history(warehouse, 
     assert "nadprodukcja wyrobu -> Magazyn (1 szt.)" in events
     ZL.report_wykonano("A", 3)
     assert LM.get_item("PRD-A")["stan"] == 1
+
+
+def _start_for_prepared_closure(warehouse, *, need=20000):
+    from planista_semi_progress_runtime import _full_semi_targets
+
+    _, code, configure = warehouse
+    path = _start_for_automatic_settlement(configure, need=need)
+    order = ZL._read_json(path)
+    order["plan_polprodukty"] = {
+        "P1": {"potrzeba": 2, "do_wykonania": 2, "czynnosci": ["Cięcie", "Wiercenie"]},
+        "P2": {"potrzeba": 4, "do_wykonania": 4, "czynnosci": ["Cięcie"]},
+    }
+    order["partie"] = [1, 1]
+    order["sledzenie_polproduktow"] = True
+    ZL._write_json(path, order)
+    assert set(_full_semi_targets(order)) == {"P1", "P2"}
+    return path, code
+
+
+def _report_ready_part(path, number):
+    from services.wmm_planista_mobile import _complete_batch
+
+    for code, operation in (("P1", "Cięcie"), ("P1", "Wiercenie"), ("P2", "Cięcie")):
+        current = ZL._read_json(path)
+        _complete_batch(current, path, number, code, operation, "WMM", "")
+
+
+def test_completed_sets_count_automatically_but_do_not_close_until_wm_click(warehouse):
+    from planista_semi_progress_runtime import prepared_product_closure
+
+    path, code = _start_for_prepared_closure(warehouse)
+    _report_ready_part(path, 1)
+    first = ZL._read_json(path)
+    assert prepared_product_closure(first)["from_semis"] == 1
+    assert not prepared_product_closure(first)["can_close"]
+    _report_ready_part(path, 2)
+    both = ZL._read_json(path)
+    assert prepared_product_closure(both)["from_semis"] == 2
+    assert prepared_product_closure(both)["can_close"]
+    assert both["status"] == "w trakcie" and both["wykonano"] == 0
+    assert LM.get_item(code)["stan"] == 100000
+
+    closed = ZL.report_wykonano("A", 2, kto="WM", from_prepared_sets=True)
+    assert closed["status"] == "zakończone" and closed["wykonano"] == 2
+    assert closed["materialy_rozliczono_do"] == 2
+    assert LM.get_item(code)["stan"] == 80000
+    assert ZL.report_wykonano("A", 2, from_prepared_sets=True) == closed
+    assert LM.get_item(code)["stan"] == 80000
+
+
+def test_prepared_closure_rechecks_undo_after_showing_ready(warehouse):
+    from planista_operation_undo import undo_operation
+    from planista_semi_progress_runtime import prepared_product_closure
+
+    path, code = _start_for_prepared_closure(warehouse)
+    _report_ready_part(path, 1)
+    _report_ready_part(path, 2)
+    ready = ZL._read_json(path)
+    assert prepared_product_closure(ready)["can_close"]
+    undo_operation("A", "P1", "Wiercenie", number=2, expected=ready, who="Edwin")
+    current = ZL._read_json(path)
+    assert prepared_product_closure(current)["from_semis"] == 1
+    assert not prepared_product_closure(current)["can_close"]
+    with pytest.raises(ValueError, match="Nie wszystkie"):
+        ZL.report_wykonano("A", 2, from_prepared_sets=True)
+    assert ZL._read_json(path) == current
+    assert LM.get_item(code)["stan"] == 100000
+
+
+def test_prepared_closure_still_blocks_material_shortage(warehouse):
+    from planista_semi_progress_runtime import prepared_product_closure
+
+    path, code = _start_for_prepared_closure(warehouse, need=50000)
+    _report_ready_part(path, 1)
+    _report_ready_part(path, 2)
+    current = ZL._read_json(path)
+    assert prepared_product_closure(current)["can_close"]
+    with pytest.raises(ValueError, match="brakuje 10 m"):
+        ZL.report_wykonano("A", 2, from_prepared_sets=True)
+    assert ZL._read_json(path) == current
+    assert LM.get_item(code)["stan"] == 100000
+
+
+def test_prepared_closure_button_confirms_and_shows_settlement(warehouse, monkeypatch):
+    import tkinter as tk
+    from tkinter import font, ttk
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(str(exc))
+
+    import gui_planowanie  # noqa: F401
+    import planista_editor_runtime as editor
+    from gui_planista_panel import PlanistaPanel
+
+    try:
+        path, code = _start_for_prepared_closure(warehouse)
+        _report_ready_part(path, 1)
+        _report_ready_part(path, 2)
+        monkeypatch.setattr(PlanistaPanel, "_selected", lambda self: ZL._read_json(path))
+        monkeypatch.setattr(PlanistaPanel, "refresh", lambda self: None)
+        monkeypatch.setattr(PlanistaPanel, "_update_clock", lambda self: None)
+        confirmations = iter((False, True))
+        messages = []
+        monkeypatch.setattr(editor.messagebox, "askyesno", lambda *a, **k: next(confirmations))
+        monkeypatch.setattr(editor.messagebox, "showinfo", lambda title, info, **kw: messages.append(info))
+        monkeypatch.setattr(editor.messagebox, "showerror", lambda *a, **k: pytest.fail(str(a)))
+
+        panel = PlanistaPanel(root, root=root, login="Edwin", rola="brygadzista")
+        panel.pack(fill="both", expand=True)
+        window = panel.edit_order()
+        root.update()
+
+        def descendants(widget):
+            yield widget
+            for child in widget.winfo_children():
+                yield from descendants(child)
+
+        nodes = list(descendants(window))
+        hint = next(w for w in nodes if isinstance(w, ttk.Label) and w.cget("text") == "Gotowe do zamknięcia")
+        assert font.Font(root=root, font=hint.cget("font")).actual("size") >= 14
+        assert any(isinstance(w, ttk.Label) and w.cget("text") == "2" and w.cget("font")
+                   and font.Font(root=root, font=w.cget("font")).actual("size") >= 24 for w in nodes)
+        button = next(w for w in nodes if isinstance(w, ttk.Button) and w.cget("text") == "Zamknij zlecenie…")
+        assert button.winfo_manager() == "pack"
+        before = path.read_bytes()
+        button.invoke()
+        assert path.read_bytes() == before and not messages
+        button.invoke()
+        assert ZL._read_json(path)["status"] == "zakończone"
+        assert LM.get_item(code)["stan"] == 80000
+        assert "WEW-42" in messages[0] and "20 m" in messages[0]
+        assert not button.winfo_manager()
+    finally:
+        root.destroy()

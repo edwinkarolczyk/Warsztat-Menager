@@ -643,7 +643,10 @@ def _consume_mapping(order, mapping_name, consumption, kto, context):
     order[mapping_name] = {k: v for k, v in mapping.items() if _f(v) > 1e-9}
 
 
-def report_wykonano(zlec_id, wykonano, kto="system", *, allow_incomplete_semis=False):
+def report_wykonano(
+    zlec_id, wykonano, kto="system", *, allow_incomplete_semis=False,
+    from_prepared_sets=False,
+):
     """Zapisz postęp. Ostatnie wykonanie rozlicza magazyn w tej samej transakcji."""
     p = ZL._order_path(zlec_id)
     order = ZL._read_json(p)
@@ -661,6 +664,19 @@ def report_wykonano(zlec_id, wykonano, kto="system", *, allow_incomplete_semis=F
         raise ValueError("Nie można zgłosić wykonania zlecenia z archiwum lub oczekującego na akceptację.")
     qty = _f(order.get("ilosc"))
 
+    if from_prepared_sets:
+        from planista_semi_progress_runtime import prepared_product_closure
+
+        # Inside the order/warehouse transaction: a correction from WMM or
+        # a change of quantity since opening the dialog cannot finalize stale counts.
+        if qty <= 0 or abs(new - qty) > 1e-9:
+            raise ValueError("Ilość zlecenia się zmieniła. Sprawdź aktualne komplety przed zamknięciem.")
+        readiness = prepared_product_closure(order)
+        if not readiness["can_close"]:
+            raise ValueError(readiness["close_reason"])
+        new = qty
+        allow_incomplete_semis = False
+
     if new < old:
         raise ValueError("Nie można zmniejszyć ilości już wykonanej.")
     if new < 0:
@@ -670,7 +686,7 @@ def report_wykonano(zlec_id, wykonano, kto="system", *, allow_incomplete_semis=F
             "Wykonano nie może przekraczać ilości zlecenia. "
             "Włącz w danych zlecenia opcję nadprodukcji albo zwiększ ilość produktu."
         )
-    if new <= old:
+    if new <= old and not from_prepared_sets:
         return order
 
     from planista_semi_progress_runtime import semi_shortages_for_completion
@@ -691,7 +707,7 @@ def report_wykonano(zlec_id, wykonano, kto="system", *, allow_incomplete_semis=F
     closing = qty > 0 and new >= qty
     if closing:
         order["status"] = "zakończone"
-        if old < float(order.get("ilosc") or 0):
+        if old < qty or from_prepared_sets:
             from planista_production_timing import record_finish
             record_finish(order)
     elif new > 0 and order.get("status") == "nowe":

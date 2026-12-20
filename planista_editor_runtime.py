@@ -365,12 +365,13 @@ def _install_order_editor() -> None:
                 cell.grid(row=0, column=index, sticky="ew")
                 ttk.Label(cell, text=caption, style="WM.PlanEdit.Band.TLabel").pack(anchor="w")
                 number_style = "WM.PlanEdit.AccentMetric.TLabel" if index == 2 else "WM.PlanEdit.Metric.TLabel"
-                ttk.Label(cell, textvariable=variable, style=number_style).pack(anchor="w")
+                ttk.Label(cell, textvariable=variable, style=number_style,
+                          **({"font": ("Arial", 28, "bold")} if index == 1 else {})).pack(anchor="w")
             else:
                 cell = ttk.Frame(summary, padding=(12, 8))
                 cell.grid(row=0, column=index, sticky="ew", padx=(0, 8))
                 ttk.Label(cell, text=caption, font=("Arial", 9, "bold")).pack(anchor="w")
-                ttk.Label(cell, textvariable=variable, font=("Arial", 18, "bold")).pack(anchor="w")
+                ttk.Label(cell, textvariable=variable, font=("Arial", 28 if index == 1 else 18, "bold")).pack(anchor="w")
             summary.columnconfigure(index, weight=1)
 
         basic_tab.columnconfigure(1, weight=1)
@@ -619,7 +620,7 @@ def _install_order_editor() -> None:
         ttk.Label(realization_tab, textvariable=ordered_var, font=("Arial", 16, "bold")).grid(
             row=1, column=0, sticky="w", pady=(4, 18)
         )
-        ttk.Label(realization_tab, textvariable=done_total_var, font=("Arial", 16, "bold")).grid(
+        ttk.Label(realization_tab, textvariable=done_total_var, font=("Arial", 24, "bold")).grid(
             row=1, column=1, sticky="w", pady=(4, 18)
         )
         ttk.Label(realization_tab, textvariable=remaining_var, font=("Arial", 16, "bold")).grid(
@@ -633,16 +634,17 @@ def _install_order_editor() -> None:
         add_help_button(
             realization_tab,
             "Wpisz łączną liczbę wykonanych sztuk. Przy częściowym wykonaniu stan się nie zmieni. "
-            "Potwierdzenie całej ilości automatycznie rozliczy materiał.",
+            "Po skompletowaniu wyrobów użyj przycisku «Zamknij zlecenie…».",
             row=3,
             column=2,
             padx=(4, 0),
         )
 
         # WM 1.0: proposal only; never accept a BOM set without a user action.
-        from planista_semi_progress_runtime import proposed_product_completion
+        from planista_semi_progress_runtime import prepared_product_closure, proposed_product_completion
 
         proposal_var = tk.StringVar(value="")
+        readiness_var = tk.StringVar(value="")
         ttk.Label(realization_tab, textvariable=proposal_var).grid(
             row=4, column=0, columnspan=3, sticky="w", pady=(4, 0)
         )
@@ -977,8 +979,6 @@ def _install_order_editor() -> None:
             )
 
             ordered_var.set(_fmt(qty_value))
-            done_total_var.set(_fmt(done_value))
-            remaining_var.set(_fmt(max(0.0, qty_value - done_value)))
             if reset_done or done_input.get() == done_base:
                 done_base = _fmt(done_value)
                 done_input.set(done_base)
@@ -1010,15 +1010,24 @@ def _install_order_editor() -> None:
                 part_mode.configure(values=("Całe zlecenie",), state="disabled")
                 part_mode.current(0)
 
-            proposal = proposed_product_completion(order)
+            proposal = prepared_product_closure(order)
+            # Gotowy komplet jest widoczny natychmiast, ale pozostaje odwracalny
+            # do zatwierdzenia zamknięcia. Nie zapisujemy automatycznie wykonania.
+            shown = max(done_value, proposal.get("from_semis", 0))
+            done_total_var.set(_fmt(shown))
+            remaining_var.set(_fmt(max(0.0, qty_value - shown)))
             if proposal["available"]:
                 proposal_var.set(
-                    f"Kompletne zestawy: {_fmt(proposal['complete_sets'])} / "
-                    f"{_fmt(proposal['planned'])} | nowe do potwierdzenia: "
-                    f"{_fmt(proposal['additional'])}"
+                    f"Z kompletów: {_fmt(proposal['from_semis'])}/{_fmt(qty_value)} szt. · "
+                    f"Potwierdzone: {_fmt(done_value)} szt."
                 )
             else:
                 proposal_var.set(proposal["reason"])
+            readiness_var.set("Gotowe do zamknięcia" if proposal["can_close"] else "")
+            if proposal["can_close"]:
+                close_order_button.pack(side="right", padx=(0, 6), before=close_window_button)
+            else:
+                close_order_button.pack_forget()
 
             refresh_semiproduct_table()
 
@@ -1196,9 +1205,47 @@ def _install_order_editor() -> None:
         save_done_button = ttk.Button(realization_tab, text="Potwierdź wykonanie produktu", command=save_done)
         save_done_button.grid(row=3, column=3, sticky="w", padx=(10, 0))
         ttk.Label(
-            realization_tab, text="Po potwierdzeniu całej ilości WM automatycznie rozliczy materiał.",
+            realization_tab, text="Gotowe komplety liczą się same. Zamknięcie zlecenia rozliczy materiał.",
             wraplength=500,
         ).grid(row=5, column=0, columnspan=4, sticky="w", pady=(6, 0))
+
+        def close_prepared_order():
+            nonlocal order
+            from planista_stock_view import automatic_settlement_message
+
+            if edited(meta_fields) or edited(plan_fields) or target_edits() or auxiliary_dirty():
+                messagebox.showwarning(
+                    "Niezapisane zmiany",
+                    "Najpierw zapisz zmiany lub anuluj edycję, a potem zamknij zlecenie.",
+                    parent=dlg,
+                )
+                return
+            try:
+                fresh = load_order()
+                ready = prepared_product_closure(fresh)
+                if not ready["can_close"]:
+                    raise ValueError(ready["close_reason"])
+                number = fresh.get("zlec_wew") or fresh.get("id")
+                if not messagebox.askyesno(
+                    "Zamknij zlecenie",
+                    f"Potwierdzasz {_fmt(ready['planned'])} gotowych wyrobów na zleceniu {number}?\n"
+                    "WM zamknie zlecenie i rozliczy materiał.",
+                    default=messagebox.NO, parent=dlg,
+                ):
+                    return
+                order = ZP.report_wykonano(
+                    fresh["id"], ready["planned"], kto=self.login or "system",
+                    from_prepared_sets=True,
+                )
+                info = automatic_settlement_message(fresh, order)
+            except Exception as exc:
+                messagebox.showerror("Nie zamknięto zlecenia", str(exc), parent=dlg)
+                refresh_editor()
+                return
+            refresh_main_selection()
+            refresh_editor(reset_inputs=False, reset_done=True)
+            if info:
+                messagebox.showinfo("Rozliczenie materiału", info, parent=dlg)
 
         def settle_material():
             nonlocal order
@@ -2158,7 +2205,12 @@ def _install_order_editor() -> None:
         more_menu.add_command(label="Zmień plan niewykonanych prac…", command=open_work_revision)
         more.configure(menu=more_menu)
         more.pack(side="left")
-        ttk.Button(footer, text="Zamknij", command=close_editor).pack(side="right")
+        close_window_button = ttk.Button(footer, text="Zamknij okno", command=close_editor)
+        close_window_button.pack(side="right")
+        close_order_button = ttk.Button(footer, text="Zamknij zlecenie…", command=close_prepared_order)
+        ttk.Label(footer, textvariable=readiness_var, font=("Arial", 14, "bold")).pack(
+            side="left", padx=(8, 0)
+        )
         ttk.Button(footer, text="Drukuj", command=print_current).pack(side="right", padx=(0, 6))
         ttk.Button(footer, text="Drukuj etykiety…", command=print_semi_labels).pack(side="right", padx=(0, 6))
         dlg.protocol("WM_DELETE_WINDOW", close_editor)
@@ -2206,7 +2258,29 @@ def _install_order_editor() -> None:
                         except tk.TclError:
                             pass
 
+            pending_refresh = None
+
+            def refresh_mobile_progress():
+                nonlocal pending_refresh
+                pending_refresh = None
+                if not dlg.winfo_exists():
+                    return
+                try:
+                    latest = load_order()
+                except (OSError, ValueError):
+                    latest = order
+                if latest != order:
+                    refresh_editor()
+                if dlg.winfo_exists():
+                    pending_refresh = dlg.after(2000, refresh_mobile_progress)
+
+            def cancel_mobile_refresh(event):
+                if event.widget is dlg and pending_refresh is not None:
+                    dlg.after_cancel(pending_refresh)
+
+            pending_refresh = dlg.after(2000, refresh_mobile_progress)
             dlg.bind("<Destroy>", cleanup_save_traces, add="+")
+            dlg.bind("<Destroy>", cancel_mobile_refresh, add="+")
             if modern:
                 from planista_modern_ui import apply_styles
                 apply_styles(dlg, True)
