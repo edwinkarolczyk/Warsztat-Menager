@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import datetime
 import math
 import re
@@ -11,8 +12,9 @@ import secrets
 from typing import Any, Callable
 from urllib.parse import unquote, urlparse
 
-from machine_file_guard import warehouse_transaction_lock
-from magazyn_stock_adjustment import StockAdjustmentConflict, adjust_actual_stock
+from magazyn_stock_adjustment import (
+    StockAdjustmentConflict, adjust_actual_stock, overlay_actual_states,
+)
 from services.wmm_raw_catalog import catalog_request
 
 
@@ -150,7 +152,9 @@ def receive_existing_material(
     payload: dict[str, Any],
     author: str,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Zwiększ wyłącznie stan istniejącego surowca i dopisz historię PZ."""
+    """Zapisz przyjęcie do wspólnego stanu i historii, bez edycji kartoteki."""
+    import logika_magazyn as LM
+    from planista_audit_runtime import _file_snapshot, _restore_file, warehouse_full_operation
 
     qty = _positive_qty(payload.get("qty", payload.get("ilosc")))
     document = str(payload.get("document") or payload.get("dokument") or "").strip()[:120]
@@ -161,7 +165,11 @@ def receive_existing_material(
     receipts_path = warehouse_dir / "przyjecia.json"
     history_path = warehouse_dir / "magazyn_history.json"
 
-    with warehouse_transaction_lock(states_path):
+    canonical_path = Path(LM._warehouse_path())
+    if canonical_path.resolve().parent != warehouse_dir.resolve():
+        raise RuntimeError("WM i WMM wskazują różne katalogi Magazynu.")
+
+    with warehouse_full_operation():
         # Sprawdzamy ponownie pod blokadą. WMM nie może utworzyć nowej kartoteki.
         master = _find_existing(base_loader(), item_id)
         if master is None:
@@ -169,13 +177,28 @@ def receive_existing_material(
                 "Nie znaleziono surowca w Magazynie. Dodaj lub popraw kartotekę w desktopowym WM."
             )
 
-        states = _read_optional_json(impl, states_path, {})
+        states = impl._read_json(states_path) if states_path.exists() else {}
         if not isinstance(states, dict):
             raise RuntimeError("Nieprawidłowy plik stanów Magazynu.")
 
         key = _item_id(master)
-        state_raw = states.get(key, {})
-        before = _current_stock(state_raw)
+        state_raw = states.get(key)
+        if canonical_path.exists():
+            raw = impl._read_json(canonical_path)
+            if not isinstance(raw, dict):
+                raise RuntimeError("Nieprawidłowy plik Magazynu WM.")
+        canonical = LM.load_magazyn(include_external=False)
+        items = canonical["items"]
+        physical = items.get(key)
+        if isinstance(physical, dict) and "stan" in physical:
+            current = {key: deepcopy(physical)}
+            overlay_actual_states(current, directory=warehouse_dir)
+            before = _current_stock(current[key])
+        else:
+            before = _current_stock(state_raw if state_raw is not None else master)
+            external = LM.load_magazyn().get("items", {}).get(key) or {}
+            physical = {**master, **external, **(physical or {}), "id": key}
+            items[key] = physical
         after = before + qty
         if isinstance(state_raw, dict):
             state = dict(state_raw)
@@ -193,7 +216,7 @@ def receive_existing_material(
             "id": f"PZ-WMM-{now.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2).upper()}",
             "typ": "PZ",
             "op": "PZ",
-            "ts": now.isoformat(timespec="seconds"),
+            "ts": now.isoformat(),
             "data": now.strftime("%Y-%m-%d"),
             "item_id": key,
             "qty": qty,
@@ -207,11 +230,24 @@ def receive_existing_material(
             "stan_po": after,
         }
 
-        # Wszystkie zapisy są w tej samej blokadzie Magazynu; kartoteka surowca
-        # nie jest zapisywana ani modyfikowana.
-        _append_record(impl, receipts_path, receipt)
-        _append_record(impl, history_path, receipt)
-        impl._write_json_atomic(states_path, states)
+        physical["stan"] = after
+        history = physical.get("historia")
+        physical["historia"] = (history if isinstance(history, list) else []) + [receipt]
+        snapshots = {
+            path: _file_snapshot(path)
+            for path in (canonical_path, states_path, receipts_path, history_path)
+        }
+        try:
+            _append_record(impl, receipts_path, receipt)
+            _append_record(impl, history_path, receipt)
+            impl._write_json_atomic(states_path, states)
+            LM.save_magazyn(canonical)
+        except Exception:
+            for path in (states_path, history_path, receipts_path, canonical_path):
+                snapshot = snapshots[path]
+                if _file_snapshot(path) != snapshot:
+                    _restore_file(path, snapshot)
+            raise
 
     updated = _find_existing(_with_receipts(impl, base_loader), item_id)
     if updated is None:

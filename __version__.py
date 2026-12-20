@@ -1,3 +1,4 @@
+# WM 1.16.11: przyjęcia WMM i automatyczne odświeżanie Magazynu.
 # WM 1.16.10: dostępność surowców, prognoza magazynowa i korekta w WMM.
 # 10.14: WM 1.16.9 - poprawki po audycie Planisty: Excel, wykonanie, wydruki i kalendarz.
 # 10.13: WM 1.16.8 - symbol produktu na etykiecie i druk etykiet w edycji zlecenia.
@@ -99,7 +100,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.16.10"
+__version__ = "1.16.11"
 
 
 def get_version() -> str:

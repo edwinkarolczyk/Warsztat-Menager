@@ -57,38 +57,66 @@ def _event_time(value: Any) -> float | None:
         return None
 
 
-def overlay_actual_states(items: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Uwzględnij korekty stanu, ale nie nadpisuj nowszego PZ starym stany.json."""
+def _latest_mobile_receipts(directory: Path) -> dict[str, dict]:
+    """Ostatni stary PZ WMM dla pozycji (nowe PZ zapisują też magazyn.json)."""
+    try:
+        rows = _read_json(directory / "przyjecia.json", [])
+    except RuntimeError:
+        return {}
+    if isinstance(rows, dict):
+        rows = rows.get("items") or rows.get("rows") or rows.get("data") or []
+    latest = {}
+    if isinstance(rows, list):
+        for row in rows:
+            if not isinstance(row, dict) or row.get("source") != "WMM":
+                continue
+            if str(row.get("op") or row.get("typ") or "").upper() != "PZ":
+                continue
+            key = str(row.get("item_id") or row.get("kod") or "")
+            moment = _event_time(row.get("ts"))
+            if key and moment is not None and (
+                key not in latest or moment >= _event_time(latest[key]["ts"])
+            ):
+                latest[key] = row
+    return latest
 
-    states = _read_json(_warehouse_dir() / "stany.json", {})
+
+def overlay_actual_states(
+    items: dict[str, dict[str, Any]], *, directory: Path | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Uwzględnij korekty i potwierdzone starsze PZ zapisane tylko w migawce."""
+    directory = directory if directory is not None else _warehouse_dir()
+    states = _read_json(directory / "stany.json", {})
     if not isinstance(states, dict):
         raise RuntimeError("Nieprawidłowy plik stany.json.")
+    mobile_receipts = _latest_mobile_receipts(directory)
     for item_id, item in items.items():
         state = states.get(item_id)
         if state is None:
             continue
-
-        # Kartoteka magazyn.json jest źródłem stanu ruchów. Starsze migawki
-        # stany.json (bez historii korekt) nie mogą zerować przyjętego towaru.
         if "stan" in item:
             if not isinstance(state, dict):
                 continue
-            corrections = [
-                event for event in (state.get("historia") or [])
+            changes = [
+                _event_time(event.get("ts"))
+                for event in (state.get("historia") or [])
                 if isinstance(event, dict) and event.get("typ") == "KOREKTA_STANU"
             ]
-            if not corrections:
+            receipt = mobile_receipts.get(item_id)
+            # Nie przywracaj historycznej dostawy, jeśli migawka nie potwierdza
+            # jej wyniku. Nie przeliczaj dostawy ponownie przy każdym odczycie.
+            if receipt and receipt.get("stan_po") == state.get("stan"):
+                changes.append(_event_time(receipt.get("ts")))
+            latest_change = max((t for t in changes if t is not None), default=None)
+            if latest_change is None:
                 continue
-            last_correction = _event_time(corrections[-1].get("ts"))
-            if last_correction is None:
-                continue
-            movements = [
+            movements = (
                 _event_time(event.get("ts"))
                 for event in (item.get("historia") or [])
                 if isinstance(event, dict)
                 and str(event.get("op") or "").upper() in {"PZ", "ZW", "RW"}
-            ]
-            if any(at is not None and at >= last_correction for at in movements):
+            )
+            if any(at is not None and at >= latest_change for at in movements):
                 continue
 
         if isinstance(state, dict) and "stan" in state:

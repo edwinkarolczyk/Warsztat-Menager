@@ -26,6 +26,7 @@
 # Zasada: minimalne modyfikacje, bez naruszania istniejących API.
 
 import json
+from pathlib import Path
 import re
 import tkinter as tk
 from tkinter import messagebox, ttk
@@ -86,6 +87,26 @@ COLUMNS = (
 
 _FORECAST_BAR_WIDTH = 360
 _FORECAST_BAR_HEIGHT = 30
+_AUTO_REFRESH_MS = 2000
+
+
+def _stock_files_revision():
+    """Sprawdź metadane plików, bez odczytu JSON ani przeładowywania tabeli."""
+    warehouse = Path(LM._warehouse_path())
+    paths = (
+        warehouse, Path(LM._surowce_path()), Path(LM._polprodukty_path()),
+        warehouse.with_name("stany.json"), warehouse.with_name("przyjecia.json"),
+    )
+    revision = []
+    for path in paths:
+        try:
+            info = path.stat()
+        except OSError:
+            revision.append((path, None))
+        else:
+            revision.append((path, info.st_mtime_ns, info.st_size, info.st_ino))
+    return tuple(revision)
+
 
 WAREHOUSE_SECTIONS = ("(wszystkie)", "Surowce", "Półprodukty", "Produkty")
 
@@ -535,7 +556,7 @@ def _load_data():
     try:
         from magazyn_stock_adjustment import overlay_actual_states
 
-        overlay_actual_states(items)
+        overlay_actual_states(items, directory=Path(LM._warehouse_path()).parent)
     except Exception as exc:
         wm_err("gui.magazyn", "actual stock overlay failed", exc)
     try:
@@ -760,7 +781,26 @@ class MagazynFrame(ttk.Frame):
 
         self._build_ui()
         _setup_magazyn_autobind(self)
+        self._stock_refresh_job = None
         self.refresh()
+        self.bind("<Destroy>", self._stop_stock_refresh, add="+")
+        self._stock_refresh_job = self.after(_AUTO_REFRESH_MS, self._poll_stock_files)
+
+    def _stop_stock_refresh(self, event):
+        if event.widget is self and self._stock_refresh_job is not None:
+            self.after_cancel(self._stock_refresh_job)
+            self._stock_refresh_job = None
+
+    def _poll_stock_files(self):
+        self._stock_refresh_job = None
+        try:
+            if self.winfo_viewable() and _stock_files_revision() != self._stock_revision:
+                self.refresh()
+        except Exception as exc:
+            wm_err("gui.magazyn", "auto-refresh failed", exc)
+        finally:
+            if self.winfo_exists():
+                self._stock_refresh_job = self.after(_AUTO_REFRESH_MS, self._poll_stock_files)
 
     # UI ----------------------------------------------------
     def _build_ui(self):
@@ -874,7 +914,10 @@ class MagazynFrame(ttk.Frame):
         self._apply_filters()
 
     def refresh(self):
-        # wczytaj dane
+        # Migawka przed odczytem: zapis równoległy zostanie wykryty w następnym cyklu.
+        revision = _stock_files_revision()
+        selected = self._selected_item_id()
+        yview = self.tree.yview()
         items, order = _load_data()
 
         # cache do filtrowania
@@ -933,7 +976,16 @@ class MagazynFrame(ttk.Frame):
             self._forecasts, self._forecast_pending = {}, False
         # wypełnij widok z filtrami
         self._apply_filters()
+        if selected:
+            for node in self.tree.get_children(""):
+                if self.tree.set(node, "id") == selected:
+                    self.tree.selection_set(node)
+                    self.tree.focus(node)
+                    break
+        if yview:
+            self.tree.yview_moveto(yview[0])
         self._show_stock_forecast()
+        self._stock_revision = revision
 
     def _show_stock_forecast(self):
         if not hasattr(self, "_forecast_bar"):

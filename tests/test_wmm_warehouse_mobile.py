@@ -64,8 +64,13 @@ def _prepare(tmp_path: Path):
     return impl, loader, master_path, magazyn
 
 
-def test_receive_increases_stock_and_does_not_touch_material_master(tmp_path):
+def test_receive_increases_stock_and_does_not_touch_material_master(tmp_path, monkeypatch):
+    import logika_magazyn as LM
+
     impl, loader, master_path, magazyn = _prepare(tmp_path)
+    monkeypatch.setattr(LM, "MAGAZYN_PATH", str(magazyn / "magazyn.json"))
+    monkeypatch.setattr(LM, "_surowce_path", lambda: str(master_path))
+    monkeypatch.setattr(LM, "_polprodukty_path", lambda: str(magazyn / "missing.json"))
     master_before = master_path.read_bytes()
 
     item, receipt = receive_existing_material(
@@ -85,6 +90,7 @@ def test_receive_increases_stock_and_does_not_touch_material_master(tmp_path):
     states = json.loads((magazyn / "stany.json").read_text(encoding="utf-8"))
     assert states["SR001"]["stan"] == 12.5
     assert item["stan"] == 12.5
+    assert LM.load_magazyn(include_external=False)["items"]["SR001"]["stan"] == 12.5
     assert item["jednostka"] == "kg"
     assert receipt["qty"] == 2.5
     assert receipt["user"] == "edwin"
@@ -98,8 +104,13 @@ def test_receive_increases_stock_and_does_not_touch_material_master(tmp_path):
     assert history[-1]["op"] == "PZ"
 
 
-def test_receive_rejects_new_material_and_non_positive_qty(tmp_path):
+def test_receive_rejects_new_material_and_non_positive_qty(tmp_path, monkeypatch):
+    import logika_magazyn as LM
+
     impl, loader, master_path, magazyn = _prepare(tmp_path)
+    monkeypatch.setattr(LM, "MAGAZYN_PATH", str(magazyn / "magazyn.json"))
+    monkeypatch.setattr(LM, "_surowce_path", lambda: str(master_path))
+    monkeypatch.setattr(LM, "_polprodukty_path", lambda: str(magazyn / "missing.json"))
     master_before = master_path.read_bytes()
     states_before = (magazyn / "stany.json").read_bytes()
 
