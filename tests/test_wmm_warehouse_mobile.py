@@ -213,6 +213,30 @@ def test_stock_correction_via_wm_http_route(tmp_path, monkeypatch):
         code, history = request("GET", "/api/v1/warehouse")
         assert code == 200
         assert history["items"][0]["corrections"] == [result["correction"]]
+        catalog = json.loads(master.read_text(encoding="utf-8"))
+        catalog[0]["jednostka"] = "mm"
+        master.write_text(json.dumps(catalog), encoding="utf-8")
+        bars_path = path + "-bars"
+        rows = [{"count": 40, "length_mm": 3000}, {"count": 2, "length_mm": 6000}]
+        bars_payload = {"stock": 132000, "expected_stock": 0, "reason": "Spis sztang",
+                        "request_id": "count-http-bars", "bars": rows}
+        assert request("POST", bars_path, {**bars_payload, "stock": 120000})[0] == 400
+        assert request("POST", bars_path, {**bars_payload, "bars": [{"count": 1.5, "length_mm": 3000}]})[0] == 400
+        assert request("POST", bars_path, {**bars_payload, "bars": None})[0] == 400
+        code, result = request("POST", bars_path, bars_payload)
+        assert code == 200 and result["item"]["can_adjust_bars"] is True
+        assert result["correction"]["bars"] == rows
+        assert result["item"]["stan"] == 132000
+        assert LM.load_magazyn()["items"]["SR001"]["stan"] == 132000
+        assert request("POST", bars_path, bars_payload)[1]["correction"] == result["correction"]
+        different_bars = [{ "count": 44, "length_mm": 3000 }]
+        assert request("POST", bars_path, {**bars_payload, "bars": different_bars})[0] == 409
+        code, result = request("POST", bars_path, {
+            **bars_payload, "bars": different_bars, "expected_stock": 132000,
+            "request_id": "count-bars-same-total",
+        })
+        assert code == 200 and result["correction"]["roznica"] == 0
+        assert result["correction"]["bars"] == different_bars
     finally:
         client.close()
         server.shutdown()

@@ -81,6 +81,7 @@ def _with_receipts(
             if isinstance(event, dict) and event.get("typ") == "KOREKTA_STANU"
         ][:50] if isinstance(corrections, list) else []
         row["can_adjust_stock"] = bool(key)
+        row["can_adjust_bars"] = bool(key) and str(row.get("jednostka") or "").strip().lower() == "mm"
         canonical = items.get(key) if isinstance(items, dict) else None
         if isinstance(canonical, dict):
             row["reserved_stock"] = _current_stock(canonical.get("rezerwacje", 0))
@@ -250,6 +251,7 @@ def correct_existing_material(
     correction = adjust_actual_stock(
         key, qty, current_stock=0, user=author, reason=reason,
         expected_stock=payload["expected_stock"], request_id=request_id,
+        bar_groups=payload.get("bars"),
         existing_item=lambda: next((row for row in base_loader() if _item_id(row) == key), None),
     )
     updated = _find_existing(_with_receipts(impl, base_loader), key)
@@ -297,14 +299,16 @@ def install(impl: Any) -> None:
 
     def warehouse_do_post(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
-        match = impl.re.fullmatch(r"/api/v1/warehouse/([^/]+)/(receive|adjust)", path)
+        match = impl.re.fullmatch(r"/api/v1/warehouse/([^/]+)/(receive|adjust-bars|adjust)", path)
         if not match:
             return original_do_post(self)
 
         payload = self._read_json()
         if not self._require_pairing_key():
             return None
-        if match.group(2) == "adjust":
+        if match.group(2) in {"adjust", "adjust-bars"}:
+            if match.group(2) == "adjust-bars" and not isinstance(payload.get("bars"), list):
+                return self._send(400, {"ok": False, "error": "Brak liczby i długości sztang."})
             return _correct_from_session(self, impl, base_loader, unquote(match.group(1)), payload)
         try:
             item, receipt = receive_existing_material(
