@@ -23,6 +23,10 @@ jobs:
             tests/test_dyspozycje_access.py \
             tests/test_tools_editor_media_guard.py \
             tests/test_magazyn_add_pz.py
+      - name: Verify warehouse item history and its read-only view
+        env:
+          WM_REQUIRE_TK_TESTS: "1"
+        run: xvfb-run -a pytest -q tests/test_warehouse_item_history.py
       - name: Run Dyspozycje creator and permissions smoke under Xvfb
         run: |
           xvfb-run -a pytest -q \

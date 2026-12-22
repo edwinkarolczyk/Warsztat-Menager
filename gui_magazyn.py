@@ -838,6 +838,10 @@ class MagazynFrame(ttk.Frame):
         forecast_frame = ttk.Frame(self, padding=(6, 8, 6, 6))
         forecast_frame.pack(fill="x")
         self._forecast_label = ttk.Label(forecast_frame, text="Zaznacz pozycję, aby zobaczyć prognozę.")
+        ttk.Button(
+            forecast_frame, text="Historia surowca", command=self._open_selected_history,
+            style="WM.Side.TButton",
+        ).pack(side="right", padx=(8, 0))
         self._forecast_label.pack(anchor="w", pady=(0, 5))
         self._forecast_bar = tk.Canvas(
             forecast_frame, height=_FORECAST_BAR_HEIGHT, width=_FORECAST_BAR_WIDTH,
@@ -886,6 +890,7 @@ class MagazynFrame(ttk.Frame):
             label="Dodaj zlecenie (Kreator)",
             command=self._quick_add_to_orders,
         )
+        menu.add_command(label="Historia surowca", command=self._open_selected_history)
         self.tree.bind("<Button-3>", lambda e: self._on_right_click(e, menu))
 
         register_magazyn_widgets(
@@ -1149,6 +1154,19 @@ class MagazynFrame(ttk.Frame):
             item,
             self.user_login or "brygadzista",
             on_saved=lambda _id=item_id: self.refresh(),
+        )
+
+    def _open_selected_history(self):
+        item_id = self._selected_item_id()
+        item = getattr(self, "_items_map", {}).get(item_id)
+        if not isinstance(item, dict):
+            messagebox.showinfo("Historia surowca", "Najpierw zaznacz pozycję w Magazynie.", parent=self)
+            return
+        from gui_magazyn_history import open_item_history
+        from zlecenia_logika import _paths
+
+        return open_item_history(
+            self, item_id, item, warehouse_path=Path(LM._warehouse_path()), orders_dir=_paths()[3],
         )
 
     def _selected_item_id(self):

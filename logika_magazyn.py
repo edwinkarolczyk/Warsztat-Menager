@@ -387,6 +387,7 @@ def _append_history(*args, **kwargs):
         op=op,
         qty=ilosc,
         comment=kontekst or "",
+        stock_change=kwargs.get("stock_change"),
     )
 
     mapping = {
@@ -689,9 +690,11 @@ def zuzyj(item_id, ilosc, uzytkownik, kontekst=None):
             raise ValueError(
                 f"Niewystarczający stan {item_id}: {it['stan']} < {dok}"
             )
+        before = it["stan"]
         it["stan"] -= dok
         _append_history(
-            m["items"], item_id, uzytkownik, "RW", dok, kontekst=kontekst
+            m["items"], item_id, uzytkownik, "RW", dok, kontekst=kontekst,
+            stock_change=(before, it["stan"]),
         )
         save_magazyn(m)
         zapisz_stan_magazynu(m)
@@ -713,9 +716,11 @@ def zwrot(item_id, ilosc, uzytkownik, kontekst=None):
         if not it:
             raise KeyError(f"Brak pozycji {item_id} w magazynie")
         dok = float(ilosc)
+        before = it["stan"]
         it["stan"] += dok
         _append_history(
-            m["items"], item_id, uzytkownik, "ZW", dok, kontekst=kontekst
+            m["items"], item_id, uzytkownik, "ZW", dok, kontekst=kontekst,
+            stock_change=(before, it["stan"]),
         )
         save_magazyn(m)
         zapisz_stan_magazynu(m)

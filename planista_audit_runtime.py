@@ -95,8 +95,11 @@ def settlement_rollback(order_path: Path):
     """Restore only files changed by a failed settlement, under the shared lock."""
     import logika_magazyn as LM
 
+    from magazyn_io import HISTORY_PATH
+
     canonical = Path(LM._warehouse_path())
-    files = (canonical, canonical.with_name("stany.json"), order_path)
+    # A failed settlement must not leave a phantom movement in the audit view.
+    files = (canonical, canonical.with_name("stany.json"), Path(HISTORY_PATH), order_path)
     snapshots = [(path, _file_snapshot(path)) for path in files]
     try:
         yield

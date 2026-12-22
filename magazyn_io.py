@@ -135,6 +135,7 @@ def append_history(
     ts: str | None = None,
     *,
     komentarz: str | None = None,
+    stock_change: tuple[float, float] | None = None,
 ) -> Dict[str, Any]:
     """Append a history entry for ``item_id``.
 
@@ -148,6 +149,8 @@ def append_history(
         ts: Optional timestamp (ISO 8601). Generated when missing.
         komentarz: Polish alias for ``comment``. Overrides ``comment`` when
             provided.
+
+    For a physical movement, stock_change is the recorded (before, after) pair.
 
     The entry is appended to ``items[item_id]['historia']``. For ``op == 'PZ'``
     an additional record is stored in :data:`PRZYJECIA_PATH`.
@@ -178,6 +181,10 @@ def append_history(
     }
 
     item = items.setdefault(item_id, {})
+    if stock_change is not None:
+        entry.update(stan_przed=stock_change[0], stan_po=stock_change[1])
+    if item.get("jednostka"):
+        entry["jednostka"] = item["jednostka"]
     history = item.setdefault("historia", [])
     history.append(entry)
 
@@ -191,13 +198,7 @@ def append_history(
         _ensure_dirs(PRZYJECIA_PATH)
         data = _load_json(PRZYJECIA_PATH, [])
         data.append(
-            {
-                "ts": ts,
-                "item_id": item_id,
-                "qty": qty,
-                "user": user,
-                "comment": comment,
-            }
+            {**entry, "item_id": item_id}
         )
         with open(PRZYJECIA_PATH, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)

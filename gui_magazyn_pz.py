@@ -314,7 +314,7 @@ class PZDialog:
         )
 
         try:
-            _apply_pz_to_item(self.item, qty)
+            after = _apply_pz_to_item(self.item, qty)
         except ValueError as exc:
             messagebox.showerror("Przyjęcie towaru", str(exc), parent=self.win)
             return
@@ -324,10 +324,11 @@ class PZDialog:
                 LM.append_history(
                     self.data.get("items", {}),
                     self.item_id,
-                    user="",
+                    user=str(getattr(self.master, "user_login", "") or ""),
                     op="PZ",
                     qty=qty,
                     comment=details,
+                    stock_change=(after - qty, after),
                 )
             except Exception:
                 pass
