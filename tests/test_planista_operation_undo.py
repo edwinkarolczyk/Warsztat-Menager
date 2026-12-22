@@ -350,7 +350,7 @@ def test_one_save_from_all_tabs_keeps_invalid_plan_and_saves_valid_changes(case,
         root.update()
         assert target.get() == "31"
         decisions.append(False)
-        next(w for w in nodes if isinstance(w, ttk.Button) and w.cget("text") == "Zamknij").invoke()
+        next(w for w in nodes if isinstance(w, ttk.Button) and w.cget("text") == "Zamknij okno").invoke()
         assert window.winfo_exists()
         assert "Odrzucić niezapisane zmiany" in warnings[-1]
         target.delete(0, "end")

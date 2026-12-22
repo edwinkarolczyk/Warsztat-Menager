@@ -1,6 +1,7 @@
 """Settlement through WM and real WMM intake, with a disposable stock and orders."""
 import json
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from threading import Event
 
 import pytest
@@ -410,3 +411,83 @@ def test_prepared_closure_button_confirms_and_shows_settlement(warehouse, monkey
         assert not button.winfo_manager()
     finally:
         root.destroy()
+
+
+@contextmanager
+def _stocktake_entry_point(entry, code, monkeypatch):
+    from http.client import HTTPConnection
+    from http.server import ThreadingHTTPServer
+    from threading import Thread
+
+    import magazyn_stock_adjustment as adjustment
+
+    if entry == "WM":
+        def correct(expected, new):
+            return adjustment.adjust_actual_stock(
+                code, new, current_stock=expected, expected_stock=expected,
+                user="Edwin", reason="Spis", item=LM.get_item(code),
+            )
+        yield correct
+        return
+
+    from services import wmm_api  # noqa: F401; installs the HTTP routes
+    monkeypatch.setattr(wmm_api_impl, "_pairing_key", lambda: "TEST-WMM")
+    session = wmm_api_impl._new_session({"login": "Edwin", "role": "brygadzista"})
+    with ThreadingHTTPServer(("127.0.0.1", 0), wmm_api_impl._WmmHandler) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        client = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+
+        def correct(expected, new):
+            body = {"stock": new, "expected_stock": expected, "reason": "Spis",
+                    "request_id": f"count-{expected}-{new}"}
+            headers = {"X-WMM-Key": "TEST-WMM", "X-WMM-Session": session,
+                       "Content-Type": "application/json"}
+            client.request("POST", f"/api/v1/warehouse/{code}/adjust", json.dumps(body), headers)
+            response = client.getresponse()
+            result = json.loads(response.read())
+            if response.status == 422:
+                raise adjustment.StockCorrectionRequiresSettlement(result["error"])
+            assert response.status == 200, result
+            return result["correction"]
+
+        try:
+            yield correct
+        finally:
+            client.close()
+            server.shutdown()
+            thread.join(timeout=3)
+            wmm_api_impl._drop_session(session)
+
+
+@pytest.mark.parametrize("entry", ["WM", "WMM"])
+def test_stocktake_rejects_double_deduction_after_both_batches_are_ready(warehouse, monkeypatch, entry):
+    import magazyn_stock_adjustment as adjustment
+
+    folder, code, _ = warehouse
+    order_dir = folder.parent / "zlecenia"
+    order_dir.mkdir()
+    monkeypatch.setattr(ZL, "_data_dir", lambda: folder.parent)
+    monkeypatch.setattr(ZL, "_order_path", lambda oid: order_dir / f"{oid}.json")
+    monkeypatch.setattr(adjustment, "get_data_root", lambda: folder.parent)
+    path, _ = _start_for_prepared_closure(warehouse)
+    LM.zapisz_stan_magazynu(LM.load_magazyn(include_external=False))
+
+    with _stocktake_entry_point(entry, code, monkeypatch) as correct:
+        # A reservation alone must not block a stocktake.
+        assert correct(100000, 100000)["stan_po"] == 100000
+        _report_ready_part(path, 1)
+        _report_ready_part(path, 2)
+        assert ZL._read_json(path)["wykonano"] == 0
+        paths = (path, folder / "magazyn.json", folder / "stany.json", ZL._order_path("B"))
+        before = [p.read_bytes() for p in paths]
+        with pytest.raises(adjustment.StockCorrectionRequiresSettlement, match=r"WEW-42 .*20 m") as exc:
+            correct(100000, 80000)
+        assert "Zamknij zlecenie" in str(exc.value)
+        assert [p.read_bytes() for p in paths] == before
+
+        assert ZL.report_wykonano("A", 2, from_prepared_sets=True)["status"] == "zakończone"
+        assert correct(80000, 80000)["stan_przed"] == 80000
+        assert ZL.report_wykonano("A", 2, from_prepared_sets=True)["materialy_rozliczono_do"] == 2
+        assert LM.get_item(code)["stan"] == 80000
+        assert ZL._order_path("B").read_bytes() == before[-1]

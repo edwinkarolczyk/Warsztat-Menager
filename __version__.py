@@ -1,3 +1,4 @@
+# WM 1.16.17: blokada korekty surowca przed rozliczeniem gotowych kompletów.
 # WM 1.16.16: gotowe wyroby z kompletów i ręczne zamknięcie zlecenia.
 # WM 1.16.15: automatyczne rozliczenie materiału przy zakończeniu zlecenia.
 # WM 1.16.14: kontrola nierozliczonego zużycia przed korektą stanu.
@@ -105,7 +106,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.16.16"
+__version__ = "1.16.17"
 
 
 def get_version() -> str:
