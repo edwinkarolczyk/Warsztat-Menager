@@ -26,8 +26,10 @@
 # Zasada: minimalne modyfikacje, bez naruszania istniejących API.
 
 import json
+import os
 from pathlib import Path
 import re
+from tempfile import NamedTemporaryFile
 import tkinter as tk
 from tkinter import messagebox, ttk
 
@@ -752,6 +754,36 @@ def init_magazyn_panel(parent, tree_widget=None):
     return tree_widget
 
 
+def _stock_view_preference_file() -> Path:
+    local = os.environ.get("LOCALAPPDATA")
+    base = Path(local) if local else Path.home() / ".config"
+    return base / "WarsztatMenager" / "magazyn_view.json"
+
+
+def _load_stock_view_preference() -> str:
+    try:
+        options = json.loads(_stock_view_preference_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "list"
+    return "tree" if isinstance(options, dict) and options.get("view") == "tree" else "list"
+
+
+def _save_stock_view_preference(view: str) -> None:
+    target = _stock_view_preference_file()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=target.parent, delete=False,
+        ) as handle:
+            temporary = Path(handle.name)
+            json.dump({"view": view}, handle, indent=2)
+        temporary.replace(target)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 class MagazynFrame(ttk.Frame):
     """Widok Magazynu osadzony w kontenerze (bez Toplevel)."""
 
@@ -778,13 +810,14 @@ class MagazynFrame(ttk.Frame):
         self._filter_section = tk.StringVar(value="(wszystkie)")
         self._filter_typ = tk.StringVar(value="(wszystkie)")
         self._filter_query = tk.StringVar(value="")
-        self._stock_view = tk.StringVar(value="list")
+        self._stock_view = tk.StringVar(master=self, value=_load_stock_view_preference())
         self._stock_group_nodes = {}
         self._stock_open_groups = set()
         self._stock_search_open = False
         self._stock_leaf_nodes = {}
 
         self._build_ui()
+        self._configure_stock_view()
         _setup_magazyn_autobind(self)
         self._stock_refresh_job = None
         self.refresh()
@@ -1056,6 +1089,14 @@ class MagazynFrame(ttk.Frame):
         self.tree.see(node)
 
     def _switch_stock_view(self):
+        try:
+            _save_stock_view_preference(self._stock_view.get())
+        except OSError as exc:
+            wm_err("gui.magazyn", "stock view preference write failed", exc)
+        self._configure_stock_view()
+        self._apply_filters()
+
+    def _configure_stock_view(self):
         grouped = self._stock_view.get() == "tree"
         self.tree.configure(show=("tree", "headings") if grouped else ("headings",))
         if grouped:
@@ -1063,7 +1104,6 @@ class MagazynFrame(ttk.Frame):
         else:
             self._stock_hbar.pack_forget()
             self.tree.xview_moveto(0)
-        self._apply_filters()
 
     def _apply_filters(self):
         from warehouse_material_suggestions import warehouse_search_text

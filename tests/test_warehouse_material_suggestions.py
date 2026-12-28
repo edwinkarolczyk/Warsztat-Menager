@@ -123,7 +123,7 @@ def test_legacy_drut_name_and_diameter_are_a_pair_but_other_sizes_are_variants()
     assert not any("SUR-006" in {r[1], r[3]} or "SUR-017" in {r[1], r[3]} for r in rows)
 
 
-def test_stock_tree_switch_search_and_group_safety(monkeypatch):
+def test_stock_tree_switch_search_and_group_safety(monkeypatch, tmp_path):
     import tkinter as tk
     from tkinter import ttk
     try:
@@ -143,6 +143,7 @@ def test_stock_tree_switch_search_and_group_safety(monkeypatch):
             "SUR-001": card("Drut – Ø8", kind="Drut", size="Ø8", stan=183000, rezerwacje=183000),
             "POL-003": {**card("Rurka"), "typ": "półprodukt"},
         }
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
         monkeypatch.setattr(gui, "_stock_files_revision", lambda: ())
         monkeypatch.setattr(gui, "_load_data", lambda: (deepcopy(cards), list(cards)))
         monkeypatch.setattr(orders, "list_zlecenia", lambda: [])
@@ -186,3 +187,49 @@ def test_stock_tree_switch_search_and_group_safety(monkeypatch):
         assert frame._selected_item_id() == "SUR-019"
     finally:
         root.destroy()
+
+
+def test_stock_view_is_restored_after_reopening(monkeypatch, tmp_path):
+    import tkinter as tk
+    from tkinter import ttk
+
+    import gui_magazyn as gui
+    import zlecenia_logika as orders
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    preference = tmp_path / "WarsztatMenager" / "magazyn_view.json"
+    monkeypatch.setattr(gui, "_stock_files_revision", lambda: ())
+    monkeypatch.setattr(gui, "_load_data", lambda: ({}, []))
+    monkeypatch.setattr(orders, "list_zlecenia", lambda: [])
+
+    def check_view(mode, click=None):
+        try:
+            root = tk.Tk()
+        except tk.TclError as exc:
+            if os.getenv("WM_REQUIRE_TK_TESTS"):
+                pytest.fail(str(exc))
+            pytest.skip(str(exc))
+        try:
+            frame = gui.MagazynFrame(root)
+            show = set(map(str, frame.tree.cget("show")))
+            assert frame._stock_view.get() == mode
+            assert ("tree" in show) == (mode == "tree")
+            assert (frame._stock_hbar.winfo_manager() == "pack") == (mode == "tree")
+            if click is not None:
+                toolbar = frame._suggestions_button.master
+                buttons = {
+                    button.cget("text"): button
+                    for container in toolbar.winfo_children()
+                    for button in container.winfo_children()
+                    if isinstance(button, ttk.Radiobutton)
+                }
+                buttons[click].invoke()
+        finally:
+            root.destroy()
+
+    check_view("list", "Drzewko")
+    check_view("tree", "Lista")
+    check_view("list")
+    preference.write_text("invalid json", encoding="utf-8")
+    check_view("list")
+    assert preference.read_text(encoding="utf-8") == "invalid json"
