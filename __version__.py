@@ -1,3 +1,4 @@
+# WM 1.16.29: odczyt JSON z sygnaturą UTF-8 przy usuwaniu starego wpisu.
 # WM 1.16.28: ilości w Magazynie w sztangach oraz metrach lub milimetrach.
 # WM 1.16.27: kompaktowy pasek i sprzątanie samodzielnych wpisów Magazynu.
 # WM 1.16.26: korekta i zapis spisu sztang w Magazynie WM i WMM.
@@ -117,7 +118,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.16.28"
+__version__ = "1.16.29"
 
 
 def get_version() -> str:

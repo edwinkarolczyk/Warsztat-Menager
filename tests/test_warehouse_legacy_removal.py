@@ -161,3 +161,40 @@ def test_toolbar_wraps_and_card_delete_confirms_source(store, monkeypatch):
         assert "SUR-009" not in LM.load_magazyn()["items"]
     finally:
         root.destroy()
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_legacy_named_row_with_windows_utf8_bom_in_manifest(store, linked):
+    path, root = store
+    old_id = "drut f8"
+    payload = json.loads(path.read_text())
+    for name in ("items", "pozycje"):
+        payload[name][old_id] = payload[name].pop("SUR-009")
+    payload["meta"]["order"] = [old_id]
+    put(path, payload)
+    manifest = root / "zlecenia" / "archiwum" / "manifest.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(json.dumps({"material_id": old_id} if linked else {"revisions": []}),
+                        encoding="utf-8-sig")
+    before = manifest.read_bytes()
+    if linked:
+        with pytest.raises(ValueError, match="wpis jest używany|Wpis jest używany"):
+            legacy.removal_preview(old_id)
+        assert old_id in LM.load_magazyn()["items"]
+    else:
+        source, entry = legacy.removal_preview(old_id)
+        legacy.remove_standalone_material(old_id, role="brygadzista", author="Test",
+                                          expected_path=source, expected_record=entry)
+        assert old_id not in LM.load_magazyn()["items"]
+    assert before == manifest.read_bytes()
+
+
+def test_utf8_bom_does_not_make_invalid_json_pass_the_guard(store):
+    path, root = store
+    bad = root / "zlecenia" / "manifest.json"
+    bad.parent.mkdir()
+    bad.write_text("{", encoding="utf-8-sig")
+    before = path.read_bytes()
+    with pytest.raises(RuntimeError, match="Nie można odczytać manifest.json"):
+        legacy.removal_preview("SUR-009")
+    assert path.read_bytes() == before

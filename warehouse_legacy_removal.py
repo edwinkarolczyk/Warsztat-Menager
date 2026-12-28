@@ -1,12 +1,23 @@
 """Remove an unused standalone raw material without changing the catalog or journal."""
 from datetime import datetime
+import json
 import math
 from pathlib import Path
 
 import logika_magazyn as LM
 from config.paths import get_path
 from machine_file_guard import warehouse_transaction_lock
-from magazyn_stock_adjustment import _read_json, _write_json_atomic
+from magazyn_stock_adjustment import _write_json_atomic
+
+
+def _read_json(path, default):
+    """Allow a Windows UTF-8 signature without ignoring unreadable references."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return default
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"Nie można odczytać {path.name}: {exc}") from exc
 
 
 def _key(value):
