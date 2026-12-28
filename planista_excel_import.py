@@ -26,6 +26,7 @@ _REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 _PKG_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 _NS = {"m": _MAIN_NS, "r": _REL_NS, "p": _PKG_REL_NS}
 _CELL_REF_RE = re.compile(r"^([A-Z]+)")
+DEFAULT_PLAN_SHEET = "PLAN 2026"
 
 
 class PlanExcelError(ValueError):
@@ -57,6 +58,17 @@ def _shared_strings(archive: ZipFile) -> list[str]:
     for item in root.findall("m:si", _NS):
         values.append("".join(node.text or "" for node in item.findall(".//m:t", _NS)))
     return values
+
+
+def list_workbook_sheets(path) -> list[str]:
+    """Zwróć nazwy zakładek; nie analizuj zleceń."""
+    try:
+        with ZipFile(path, "r") as archive:
+            root = ET.fromstring(archive.read("xl/workbook.xml"))
+        return [name for sheet in root.findall("m:sheets/m:sheet", _NS)
+                if (name := sheet.get("name"))]
+    except (OSError, BadZipFile, KeyError, ET.ParseError) as exc:
+        raise PlanExcelError(f"Nie można odczytać listy arkuszy Excel: {exc}") from exc
 
 
 def _sheet_xml_path(archive: ZipFile, sheet_name: str) -> str:
@@ -332,7 +344,7 @@ def _as_excel_date(value, *, today=None) -> str:
     """Znormalizuj datę Excel; dla zapisu bez roku zaproponuj rok względem dzisiaj."""
     return _parse_excel_date(value, today=today)[0]
 
-def load_production_plan(path, sheet_name: str = "PLAN 2026", *, today=None) -> dict:
+def load_production_plan(path, sheet_name: str = DEFAULT_PLAN_SHEET, *, today=None) -> dict:
     """Wczytaj linie planu produkcji bez modyfikowania źródłowego pliku XLSX."""
     source = Path(path)
     if source.suffix.casefold() != ".xlsx":
@@ -362,6 +374,15 @@ def load_production_plan(path, sheet_name: str = "PLAN 2026", *, today=None) -> 
     current_date_year_inferred = False
     current_date_rollover_source = ""
     reference_date = today or datetime.now().date()
+    named_year = re.fullmatch(r"PLAN\s+((?:19|20)\d{2})", sheet_name.strip(), re.IGNORECASE)
+    # Starsze instalacje zachowują dotychczasową propozycję daty w PLAN 2026.
+    sheet_year = int(named_year.group(1)) if named_year and sheet_name != DEFAULT_PLAN_SHEET else None
+
+    def in_sheet_year(iso: str) -> str:
+        try:
+            return date.fromisoformat(iso).replace(year=sheet_year).isoformat()
+        except (TypeError, ValueError):
+            return ""
 
     for row_no, cells in rows:
         if row_no <= header_row:
@@ -377,15 +398,17 @@ def load_production_plan(path, sheet_name: str = "PLAN 2026", *, today=None) -> 
         raw_date_value = cells.get(columns["date"], "")
         explicit_date, explicit_date_year_inferred = _parse_excel_date(raw_date_value, today=reference_date)
         rollover_source = ""
-        if (row_no, columns["date"]) in yearless_cells and not explicit_date_year_inferred:
-            proposed = _rollover_suggestion(explicit_date, reference_date)
-            if proposed:
+        if explicit_date_year_inferred:
+            # Zapis bez roku wymaga potwierdzenia także po 1 stycznia.
+            rollover_source = str(raw_date_value).strip()
+            if sheet_year is not None:
+                explicit_date = in_sheet_year(explicit_date) or explicit_date
+        elif (row_no, columns["date"]) in yearless_cells:
+            proposed = (in_sheet_year(explicit_date) if sheet_year is not None
+                        else _rollover_suggestion(explicit_date, reference_date))
+            if proposed and proposed != explicit_date:
                 rollover_source, explicit_date = explicit_date, proposed
                 explicit_date_year_inferred = True
-        if (explicit_date_year_inferred and not rollover_source
-                and explicit_date[:4] != str(reference_date.year)):
-            # Niezmieniony dzień/miesiąc nie może sam przeskoczyć do przyszłego roku.
-            rollover_source = str(raw_date_value).strip()
         invalid_1900_date = False
         if explicit_date:
             try:

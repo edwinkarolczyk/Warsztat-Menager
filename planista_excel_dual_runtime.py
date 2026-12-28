@@ -13,7 +13,7 @@ import threading
 
 from config_manager import ConfigManager
 from planista_excel_auto_runtime import parse_from_detached_copy
-from planista_excel_import import load_production_plan
+from planista_excel_import import DEFAULT_PLAN_SHEET, load_production_plan
 from planista_excel_match import (
     STATUS_AMBIGUOUS, STATUS_FOUND, guard_shared_excel_codes, match_production_plan,
     match_summary_for_rows,
@@ -89,11 +89,11 @@ def _signature(rows: dict[str, dict]) -> str:
     ).hexdigest()
 
 
-def _read_one(path: str, products: dict, mappings: dict) -> dict:
+def _read_one(path: str, products: dict, mappings: dict, sheet: str) -> dict:
     source = Path(path).expanduser().resolve()
     before = source.stat()
     def parse(temp: Path) -> dict:
-        payload = load_production_plan(temp, sheet_name="PLAN 2026")
+        payload = load_production_plan(temp, sheet_name=sheet)
         result = match_production_plan(payload, products, manual_mappings=mappings)
         result["source_sha256"] = hashlib.sha256(temp.read_bytes()).hexdigest()
         return result
@@ -118,6 +118,20 @@ def _source_scope(state: dict) -> list[str]:
     return [str((state["sources"].get(label) or {}).get("path") or "") for label in ("A", "B")]
 
 
+def _sheet_scope(state: dict) -> list[str]:
+    return [
+        (state["sources"].get(label) or {}).get("requested_sheet") or DEFAULT_PLAN_SHEET
+        for label in ("A", "B")
+    ]
+
+
+def _resolution_in_scope(selection: dict, state: dict) -> bool:
+    return (
+        selection.get("source_scope", _source_scope(state)) == _source_scope(state)
+        and selection.get("sheet_scope", [DEFAULT_PLAN_SHEET] * 2) == _sheet_scope(state)
+    )
+
+
 def _difference_fields(a: dict, b: dict) -> list[str]:
     names = ("produkt", "ilosc", "data_wysylki", "proces")
     return [name for name, av, bv in zip(names, _facts(a), _facts(b)) if av != bv]
@@ -138,6 +152,7 @@ def _decision_hint(state: dict, key: str, a: dict, b: dict) -> dict | None:
         for other, item in (state.get("resolutions") or {}).items()
         if other != key and _product_key(other) == product
         and isinstance(item, dict) and item.get("source_scope") == _source_scope(state)
+        and _resolution_in_scope(item, state)
         and item.get("difference_fields") == fields and item.get("decision") in {"A", "B"}
     ]
     if len(votes) >= 2 and len(set(votes)) == 1:
@@ -145,13 +160,15 @@ def _decision_hint(state: dict, key: str, a: dict, b: dict) -> dict | None:
     return None
 
 
-def saved_dual_conflicts(source_a: str, source_b: str) -> list[dict]:
+def saved_dual_conflicts(source_a: str, source_b: str, sheet_a=None, sheet_b=None) -> list[dict]:
     """Odczytaj trwałą kolejkę bez uruchamiania skanowania Excela."""
     if not source_a or not source_b:
         return []
     state = load_dual_state()
     scope = [str(Path(value).expanduser().resolve()) for value in (source_a, source_b)]
-    if _source_scope(state) != scope:
+    if _source_scope(state) != scope or _sheet_scope(state) != [
+        sheet_a or DEFAULT_PLAN_SHEET, sheet_b or DEFAULT_PLAN_SHEET,
+    ]:
         return []
     return _merge(state, fully_available=all(
         (state["sources"].get(label) or {}).get("status") == "OK" for label in ("A", "B")
@@ -281,7 +298,7 @@ def _merge(state: dict, *, fully_available: bool) -> dict:
             previous = resolutions.get(key) or {}
             decision = previous.get("decision") if (
                 previous.get("signature") == signature
-                and previous.get("source_scope", _source_scope(state)) == _source_scope(state)
+                and _resolution_in_scope(previous, state)
             ) else ""
             selected = dict(options.get(decision) or options["A"])
             if decision == "Własne":
@@ -293,6 +310,12 @@ def _merge(state: dict, *, fully_available: bool) -> dict:
             reason = ""
             signature = ""
             selected = dict((aa or bb)[0])
+            # Zgodne terminy nie mogą ukryć, że jedno źródło dopowiedziało rok.
+            if aa and bb and bb[0].get("data_wysylki_rok_do_potwierdzenia"):
+                for field in ("data_wysylki_rok_do_potwierdzenia",
+                              "data_wysylki_rok_domyslny", "data_wysylki_raw"):
+                    if field in bb[0]:
+                        selected[field] = bb[0][field]
         if reason:
             selected["match_status"] = STATUS_AMBIGUOUS
             selected["match_category"] = "Możliwy produkt — potwierdź"
@@ -316,7 +339,8 @@ def _merge(state: dict, *, fully_available: bool) -> dict:
     return {"rows": rows, "conflicts": conflicts}
 
 
-def inspect_dual_plans(source_a: str, source_b: str) -> dict:
+def inspect_dual_plans(source_a: str, source_b: str,
+                       sheet_a: str = DEFAULT_PLAN_SHEET, sheet_b: str = DEFAULT_PLAN_SHEET) -> dict:
     """Odczytaj obie odłączone kopie i przekaż scalony wynik staremu silnikowi."""
     from gui_magazyn_bom import WarehouseModel
     products = WarehouseModel().produkty
@@ -326,20 +350,26 @@ def inspect_dual_plans(source_a: str, source_b: str) -> dict:
         source_errors = []
         diagnostics = {"source_rows": 0, "imported_rows": 0,
                        "skipped_rows": [], "row_warnings": []}
-        for label, path in (("A", source_a), ("B", source_b)):
+        scope_changed = False
+        for label, path, sheet in (("A", source_a, sheet_a), ("B", source_b, sheet_b)):
             target = str(Path(path).expanduser().resolve()) if path else ""
             previous = state["sources"].get(label) or {}
-            if previous.get("path") != target:
+            if (previous.get("path") != target or
+                    (previous.get("requested_sheet") or DEFAULT_PLAN_SHEET) != sheet):
+                scope_changed = True
                 previous = {}
             if not target:
                 state["sources"][label] = {"path": "", "rows": [], "status": "Nie wskazano"}
                 source_errors.append(f"{label}: nie wskazano pliku")
                 continue
+            attempted_at = _now()
             try:
-                payload = _read_one(target, products, mappings)
+                payload = _read_one(target, products, mappings, sheet)
                 current = dict(previous)
                 current.update({"path": target, "rows": payload["rows"],
                                 "status": "OK", "checked_at": _now(),
+                                "sheet": sheet, "requested_sheet": sheet,
+                                "attempted_at": attempted_at,
                                 "source_sha256": payload.get("source_sha256", ""),
                                 "source_name": Path(target).name})
                 current["diff"] = compare_plan_rows(
@@ -350,6 +380,8 @@ def inspect_dual_plans(source_a: str, source_b: str) -> dict:
             except Exception as exc:
                 previous["path"] = target
                 previous["status"] = f"Błąd: {exc}"
+                previous["requested_sheet"] = sheet
+                previous["attempted_at"] = attempted_at
                 state["sources"][label] = previous
                 source_errors.append(f"{label}: {exc}")
             diag = state["sources"][label].get("diagnostics") or {}
@@ -366,7 +398,12 @@ def inspect_dual_plans(source_a: str, source_b: str) -> dict:
                 row for source in state["sources"].values() for row in source.get("rows", [])
             ])
         merged = _merge(state, fully_available=not source_errors)
-        comparison = compare_plan_rows(state.get("merged_rows"), merged["rows"])
+        previous_rows = state.get("merged_rows")
+        if scope_changed or state.get("complete_sheet_scope", [DEFAULT_PLAN_SHEET] * 2) != [sheet_a, sheet_b]:
+            previous_rows = None
+        comparison = compare_plan_rows(previous_rows, merged["rows"])
+        if not source_errors:
+            state["complete_sheet_scope"] = [sheet_a, sheet_b]
         # Przypisz globalne numery wierszy raportu, aby walidacja synchronizacji
         # odróżniała identyczne numery wierszy pochodzące z różnych plików.
         warnings = []
@@ -378,7 +415,8 @@ def inspect_dual_plans(source_a: str, source_b: str) -> dict:
                         warnings.append({"source_row": row["source_row"],
                                          "reasons": issue.get("reasons") or []})
         diagnostics["row_warnings"] = warnings
-        state["merged_rows"] = merged["rows"]
+        if not source_errors:
+            state["merged_rows"] = merged["rows"]
         state["history"] = (state.get("history") or [])[-199:] + [{
             "at": _now(), "event": "Kontrola źródeł",
             "changes": comparison.get("change_summary") or {},
@@ -389,12 +427,12 @@ def inspect_dual_plans(source_a: str, source_b: str) -> dict:
     counted, categories = match_summary_for_rows(comparison["rows"])
     return {
         **comparison, "source_name": "Excel A + Excel B",
-        "source_path": source_a, "sheet": "PLAN 2026",
+        "source_path": source_a, "sheet": sheet_a if sheet_a == sheet_b else f"A: {sheet_a} / B: {sheet_b}",
         "match_summary": counted, "match_category_summary": categories,
         "product_catalog_size": len(products),
         "source_sha256": hashlib.sha256(
-            "|".join(str(state["sources"].get(label, {}).get("source_sha256") or "")
-                     for label in ("A", "B")).encode("utf-8")
+            "|".join(f"{sheet}:{state['sources'].get(label, {}).get('source_sha256') or ''}"
+                     for label, sheet in (("A", sheet_a), ("B", sheet_b))).encode("utf-8")
         ).hexdigest(),
         "import_diagnostics": diagnostics, "dual_source_errors": source_errors,
         "dual_conflicts": merged["conflicts"], "dual_sources": state["sources"],
@@ -403,7 +441,7 @@ def inspect_dual_plans(source_a: str, source_b: str) -> dict:
 
 
 def resolve_dual_conflict(key: str, signature: str, decision: str,
-                          values: dict | None = None, user: str = "", *, source_scope=None) -> None:
+                          values: dict | None = None, user: str = "", *, source_scope=None, sheet_scope=None) -> None:
     if decision not in {"A", "B", "Własne"}:
         raise ValueError("Wybierz Excel A, Excel B lub własne wartości.")
     with _LOCK:
@@ -412,6 +450,8 @@ def resolve_dual_conflict(key: str, signature: str, decision: str,
             str(Path(value).expanduser().resolve()) if value else "" for value in source_scope
         ]:
             raise ValueError("Źródła zmieniły się podczas edycji. Odśwież porównanie.")
+        if sheet_scope is not None and _sheet_scope(state) != list(sheet_scope):
+            raise ValueError("Arkusze zmieniły się podczas edycji. Odśwież porównanie.")
         conflict = next((item for item in _merge(state, fully_available=True)["conflicts"]
                          if item["key"] == key and item["signature"] == signature), None)
         if not signature or not conflict:
@@ -420,6 +460,7 @@ def resolve_dual_conflict(key: str, signature: str, decision: str,
             "signature": signature, "decision": decision,
             "values": dict(values or {}), "user": user, "at": _now(),
             "source_scope": _source_scope(state),
+            "sheet_scope": _sheet_scope(state),
             "difference_fields": _difference_fields(conflict["A"][0], conflict["B"][0]),
         }
         state["history"] = (state.get("history") or [])[-199:] + [{
@@ -460,7 +501,7 @@ def accepted_source_for_order(order: dict) -> str:
     if len(options_a) == 1 and len(options_b) == 1:
         signature = _signature({"A": options_a[0], "B": options_b[0]})
         resolution = (state.get("resolutions") or {}).get(key) or {}
-        if resolution.get("signature") == signature:
+        if resolution.get("signature") == signature and _resolution_in_scope(resolution, state):
             decision = str(resolution.get("decision") or "").strip()
             if decision in {"A", "B", "Własne"}:
                 return decision
@@ -507,7 +548,7 @@ def accepted_process_for_order(order: dict) -> str:
         signature = _signature({"A": aa[0], "B": bb[0]})
         resolution = (state.get("resolutions") or {}).get(key) or {}
         decision = ""
-        if resolution.get("signature") == signature:
+        if resolution.get("signature") == signature and _resolution_in_scope(resolution, state):
             decision = str(resolution.get("decision") or "").strip()
         if decision == "A":
             return str(aa[0].get("proces") or "").strip()

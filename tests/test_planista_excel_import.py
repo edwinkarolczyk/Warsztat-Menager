@@ -620,7 +620,7 @@ def test_unmodified_yearless_date_cannot_silently_move_overdue_order_by_a_year(t
     book.save(path)
     current = load_production_plan(path, today=date(2026, 12, 15))["rows"][0]
     assert current["data_wysylki"] == "2026-12-15"
-    assert "data_wysylki_rok_do_potwierdzenia" not in current
+    assert current["data_wysylki_rok_do_potwierdzenia"] == "15.12"
     payload = load_production_plan(path, today=date(2026, 12, 16))
     proposal = payload["rows"][0]
     proposal.update(wm_symbol="WM-1", match_status=STATUS_FOUND)

@@ -359,6 +359,9 @@ def save_plan_snapshot(snapshot: dict, *, root=None) -> Path:
 def analyze_and_store_plan_changes(payload: dict, *, root=None) -> dict:
     """Porównaj z ostatnim snapshotem, a potem zapisz bieżącą analizę jako nowy punkt odniesienia."""
     previous = load_plan_snapshot(root=root)
+    if (previous and previous.get("sheet") and payload.get("sheet")
+            and previous["sheet"] != payload["sheet"]):
+        previous = None  # Zmiana arkusza to nowy punkt odniesienia, nie masowe usunięcie.
     previous_rows = None if previous is None else previous.get("rows", [])
     comparison = compare_plan_rows(previous_rows, list(payload.get("rows") or []))
 

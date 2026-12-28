@@ -51,3 +51,43 @@ def test_source_save_color(monkeypatch, tmp_path, modern, scheme):
         assert save.cget("style")!=DIRTY_STYLE
     finally:
         root.destroy()
+
+
+def test_pick_named_sheet_without_reading_orders(monkeypatch, tmp_path):
+    from openpyxl import Workbook
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        if os.environ.get("WM_REQUIRE_TK_TESTS"):
+            raise
+        pytest.skip(str(exc))
+    try:
+        path = tmp_path / "Plan.xlsx"
+        book = Workbook()
+        book.active.title = "PLAN 2026"
+        book.create_sheet("PLAN 2027")
+        book.save(path)
+        options = {"source_path": str(path)}
+        monkeypatch.setattr(ui, "load_auto_state", lambda: options.copy())
+        monkeypatch.setattr(ui, "save_auto_state", lambda **changes: options.update(changes))
+        monkeypatch.setattr(ui, "load_dual_state", lambda: {})
+        monkeypatch.setattr(ui, "saved_dual_conflicts", lambda *args: [])
+        ui.show_excel_sources_window(SimpleNamespace(root=root))
+        window = root._wm_excel_sources_window
+        controls = list(widgets(window))
+        combo = next(w for w in controls if isinstance(w, ttk.Combobox))
+        list_button = next(w for w in controls if isinstance(w, ttk.Button)
+                           and w.cget("text") == "Pobierz listę arkuszy")
+        save = next(w for w in controls if isinstance(w, ttk.Button) and w.cget("text") == "Zapisz źródła")
+        list_button.invoke()
+        assert tuple(combo.cget("values")) == ("PLAN 2026", "PLAN 2027")
+        assert combo.get() == "PLAN 2026"
+        combo.set("PLAN 2027")
+        assert save.cget("style") == DIRTY_STYLE
+        assert "source_sheet" not in options
+        save.invoke()
+        assert options["source_sheet"] == "PLAN 2027"
+        assert save.cget("style") != DIRTY_STYLE
+    finally:
+        root.destroy()

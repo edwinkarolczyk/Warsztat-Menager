@@ -17,7 +17,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from functools import wraps
 from pathlib import Path
 import threading
@@ -35,7 +35,7 @@ from planista_excel_changes import (
     analyze_and_store_plan_changes,
     last_plan_source_path,
 )
-from planista_excel_import import PlanExcelError, load_production_plan
+from planista_excel_import import DEFAULT_PLAN_SHEET, PlanExcelError, load_production_plan
 from planista_excel_dual_runtime import inspect_dual_plans
 from planista_excel_mappings import (
     forget_excel_mapping, load_manual_mappings, remember_manual_mapping,
@@ -93,12 +93,12 @@ def _match_with_current_catalog(payload: dict) -> dict:
     return match_production_plan(payload, products, manual_mappings=load_manual_mappings())
 
 
-def _load_match_and_compare(path: str) -> dict:
+def _load_match_and_compare(path: str, sheet_name: str = DEFAULT_PLAN_SHEET) -> dict:
     """Czytaj zawsze z odłączonej kopii; snapshot zachowuje ścieżkę oryginału."""
     original = Path(path).expanduser().resolve()
 
     def _parse(copy_path: Path) -> dict:
-        payload = load_production_plan(str(copy_path), sheet_name="PLAN 2026")
+        payload = load_production_plan(str(copy_path), sheet_name=sheet_name)
         # Parser widzi kopię tymczasową, ale biznesowo źródłem pozostaje oryginał.
         payload["source_name"] = original.name
         payload["source_path"] = str(original)
@@ -923,21 +923,53 @@ def _refresh_auto_pending(owner) -> None:
         payload = {}
     from planista_excel_dual_runtime import saved_dual_conflicts
     state = load_auto_state()
-    conflicts = saved_dual_conflicts(state["source_path"], state["source_path_b"])
+    conflicts = saved_dual_conflicts(
+        state["source_path"], state["source_path_b"], state.get("source_sheet"), state.get("source_sheet_b"),
+    )
     _set_pending_count(owner, _pending_sync_count(payload) + len(conflicts))
 
 
 def _load_auto_payload(owner, source: str) -> dict:
     """Zachowaj stary przebieg dla jednego Excela; dwa łącz przed synchronizacją."""
-    second = str(load_auto_state().get("source_path_b") or "").strip()
+    state = load_auto_state()
+    second = state.get("source_path_b")
+    first_sheet = state.get("source_sheet") or DEFAULT_PLAN_SHEET
     if second:
-        return inspect_dual_plans(source, second)
-    return _load_match_and_compare(source)
+        return inspect_dual_plans(source, second, first_sheet, state.get("source_sheet_b") or DEFAULT_PLAN_SHEET)
+    return _load_single_with_status(source, first_sheet)
+
+
+def _load_single_with_status(source: str, sheet: str) -> dict:
+    path = str(Path(source).expanduser().resolve())
+    before = load_auto_state()
+    same_source = (before.get("scan_source_path"), before.get("scan_source_sheet")) == (path, sheet)
+    status = {
+        "scan_source_path": path,
+        "scan_source_sheet": sheet,
+        "scan_attempted_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "scan_checked_at": before.get("scan_checked_at", "") if same_source else "",
+    }
+
+    def report(message):
+        try:
+            save_auto_state(scan_status={**status, "scan_status": message})
+        except OSError:
+            pass  # Status odczytu nie może zasłonić błędu źródła.
+
+    try:
+        payload = _load_match_and_compare(source, sheet)
+    except Exception as exc:
+        report(f"Błąd: {exc}")
+        raise
+    status["scan_checked_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    report("OK")
+    return payload
 
 
 def _handle_analysis(owner, path: str) -> None:
     try:
-        payload = _load_match_and_compare(path)
+        options = load_auto_state()
+        payload = _load_single_with_status(path, options.get("source_sheet") or DEFAULT_PLAN_SHEET)
     except (PlanExcelError, PlanChangeError) as exc:
         messagebox.showerror("Analiza planu Excel", str(exc), parent=owner)
         return

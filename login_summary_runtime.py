@@ -174,6 +174,46 @@ def _fmt_dt(value: object) -> str:
     return parsed.astimezone().strftime("%d-%m-%y %H:%M")
 
 
+def _saved_excel_scan_status(options, dual_state=None):
+    """Metadane z zapisanego skanu, bez ponownego otwierania pliku."""
+    from planista_excel_dual_runtime import load_dual_state
+    from planista_excel_import import DEFAULT_PLAN_SHEET
+
+    use_dual = bool(options.get("source_path") and options.get("source_path_b"))
+    cached = ((dual_state if dual_state is not None else load_dual_state()).get("sources") or {}
+              if use_dual else {})
+    result = []
+    for label, suffix in (("A", ""), ("B", "_b")):
+        path = options.get("source_path" + suffix)
+        if not path:
+            continue
+        path = Path(path).expanduser().resolve()
+        sheet = options.get("source_sheet" + suffix) or DEFAULT_PLAN_SHEET
+        record = cached.get(label) or {} if use_dual else {
+            "path": options.get("scan_source_path"),
+            "status": options.get("scan_status"),
+            "checked_at": options.get("scan_checked_at"),
+            "attempted_at": options.get("scan_attempted_at"),
+            "sheet": options.get("scan_source_sheet"),
+        }
+        requested_sheet = record.get("requested_sheet") or record.get("sheet") or DEFAULT_PLAN_SHEET
+        if record.get("path") != str(path) or requested_sheet != sheet:
+            record = {}
+        status = str(record.get("status") or "")
+        checked = _fmt_dt(record.get("checked_at")) if (record.get("sheet") or DEFAULT_PLAN_SHEET) == sheet else ""
+        if status == "OK" and checked:
+            detail, severity = f"Odczyt OK: {checked}", "message"
+        elif status.startswith("Błąd"):
+            attempt = _fmt_dt(record.get("attempted_at"))
+            detail = "Błąd odczytu" + (f" ({attempt})" if attempt else "")
+            detail += f" · wynik z {checked}" if checked else " · brak wyniku"
+            severity = "warning"
+        else:
+            detail, severity = "Jeszcze nie sprawdzono", "warning"
+        result.append((label, (f"{label} · {path.name} · {sheet} · {detail}", severity)))
+    return result
+
+
 def _unread_pm(login: str) -> list[dict[str, Any]]:
     try:
         from services.messages_service import list_inbox
@@ -376,6 +416,12 @@ def summary_sections(snapshot):
             ))
         sections.append((f"Planista · konflikty Excel A/B ({len(conflicts)})", entries))
 
+    scans = snapshot.get("planista_excel_scan_status") or []
+    if scans:
+        sections.append(("Planista · ostatni odczyt Excel", [
+            row(text, severity, "excel_work", "excel") for _label, (text, severity) in scans
+        ] + [row("Aby ponownie odczytać pliki, użyj „Sprawdź teraz” w Planiście.", "message")]))
+
     reminders = snapshot.get("planista_reminders", [])
     if reminders:
         sections.append(("Planista · przypomnienia", [
@@ -482,18 +528,28 @@ def _read_planista_summary(root, snapshot, *, previous=None):
         snapshot["planista_refresh_incomplete"] = True
         snapshot["planista_reminders"] = (previous or {}).get("planista_reminders", [])
 
+    sources = {}
     try:
         from planista_excel_auto_runtime import load_auto_state
         from planista_excel_dual_runtime import saved_dual_conflicts
         sources = load_auto_state()
         snapshot["planista_excel_conflicts"] = saved_dual_conflicts(
-            sources["source_path"], sources["source_path_b"],
+            sources.get("source_path"), sources.get("source_path_b"),
+            sources.get("source_sheet"), sources.get("source_sheet_b"),
         )
     except Exception:
         import logging
         logging.getLogger(__name__).exception("Nie można odczytać konfliktów Excel Planisty")
         snapshot["planista_refresh_incomplete"] = True
         snapshot["planista_excel_conflicts"] = (previous or {}).get("planista_excel_conflicts", [])
+
+    try:
+        snapshot["planista_excel_scan_status"] = _saved_excel_scan_status(sources)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Nie można odczytać statusów Excel Planisty")
+        snapshot["planista_refresh_incomplete"] = True
+        snapshot["planista_excel_scan_status"] = (previous or {}).get("planista_excel_scan_status", [])
 
 
 def show_login_summary(root, login: str, *, from_profile: bool = False) -> bool:

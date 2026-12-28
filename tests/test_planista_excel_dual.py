@@ -110,7 +110,7 @@ def test_source_state_and_resolution_survive_restart(tmp_path, monkeypatch):
 
 def test_visible_workflow_keeps_both_source_parsing_and_disables_auto_writes():
     source = Path("planista_excel_runtime.py").read_text(encoding="utf-8")
-    assert "inspect_dual_plans(source, second)" in source
+    assert "inspect_dual_plans(source, second, first_sheet," in source
     assert "def start_global_excel_watcher(_root)" in source
     assert '_open_excel_control(self)' in source
     assert "_queue_unaccepted_new_prints" not in source
@@ -148,7 +148,7 @@ def test_two_independent_snapshots_and_unavailable_copy(monkeypatch, tmp_path):
         "A.xlsx": [_row(100)],
         "B.xlsx": [_row(100)],
     }
-    def fake_reader(source, products, mappings):
+    def fake_reader(source, products, mappings, sheet):
         filename = Path(source).name
         if filename not in rows_by_file:
             raise FileNotFoundError(filename)

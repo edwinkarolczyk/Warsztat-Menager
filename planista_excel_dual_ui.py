@@ -9,7 +9,8 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from planista_excel_auto_runtime import load_auto_state, save_auto_state
+from planista_excel_auto_runtime import load_auto_state, parse_from_detached_copy, save_auto_state
+from planista_excel_import import DEFAULT_PLAN_SHEET, list_workbook_sheets
 from planista_excel_dual_runtime import (
     compact_conflict_fields, conflict_side_details, load_dual_state, resolve_dual_conflict, saved_dual_conflicts,
 )
@@ -51,16 +52,32 @@ def show_excel_sources_window(owner, *, conflict_key: str = "", show_work: bool 
 
     source_a = tk.StringVar(window, value=str(state.get("source_path") or ""))
     source_b = tk.StringVar(window, value=str(state.get("source_path_b") or ""))
+    sheet_a = tk.StringVar(window, value=state.get("source_sheet") or DEFAULT_PLAN_SHEET)
+    sheet_b = tk.StringVar(window, value=state.get("source_sheet_b") or DEFAULT_PLAN_SHEET)
     feedback = tk.StringVar(window, value="Sprawdzanie nie zatwierdza ani nie drukuje zleceń.")
     source_status: dict[str, tk.StringVar] = {}
     latest = {"payload": getattr(owner, "_excel_plan_import", None), "manual": None, "scope": None}
 
     def saved_source_scope():
         options = load_auto_state()
-        return tuple(str(options.get(key) or "").strip() for key in ("source_path", "source_path_b"))
+        return (
+            options.get("source_path") or "", options.get("source_path_b") or "",
+            options.get("source_sheet") or DEFAULT_PLAN_SHEET,
+            options.get("source_sheet_b") or DEFAULT_PLAN_SHEET,
+        )
+
+    def draft_source_scope():
+        a, b, sa, sb = (var.get().strip() for var in (source_a, source_b, sheet_a, sheet_b))
+        return a, b, sa or (DEFAULT_PLAN_SHEET if not a else ""), sb or (DEFAULT_PLAN_SHEET if not b else "")
 
     def save_options() -> bool:
-        a, b = source_a.get().strip(), source_b.get().strip()
+        if scanning["active"]:
+            messagebox.showwarning("Plan Excel", "Poczekaj na zakończenie odczytu.", parent=window)
+            return False
+        a, b, sa, sb = draft_source_scope()
+        if (a and not sa) or (b and not sb):
+            messagebox.showwarning("Plan Excel", "Wybierz arkusz dla każdego podłączonego pliku.", parent=window)
+            return False
         if not a and b:
             messagebox.showwarning("Plan Excel", "Wskaż Excel A albo odłącz też Excel B.", parent=window)
             return False
@@ -68,7 +85,7 @@ def show_excel_sources_window(owner, *, conflict_key: str = "", show_work: bool 
             messagebox.showwarning("Plan Excel", "Wskazany plik jest niedostępny.", parent=window)
             return False
         try:
-            save_auto_state(source_path=a, source_path_b=b)
+            save_auto_state(source_path=a, source_path_b=b, source_sheet=sa, source_sheet_b=sb)
         except Exception as exc:
             messagebox.showerror("Nie zapisano źródeł", str(exc), parent=window)
             return False
@@ -92,14 +109,35 @@ def show_excel_sources_window(owner, *, conflict_key: str = "", show_work: bool 
         sources_tab,
         text="Oba źródła są równorzędne. WM czyta tylko chwilowe kopie plików.",
     ).pack(anchor="w", pady=(0, 12))
-    for label, variable in (("A — Oryginał", source_a), ("B — Kopia", source_b)):
+    def load_sheet_names(variable, combo):
+        path = variable.get().strip()
+        if not path:
+            messagebox.showinfo("Arkusze Excel", "Najpierw wybierz plik.", parent=window)
+            return
+        try:
+            values = parse_from_detached_copy(path, list_workbook_sheets)
+        except Exception as exc:
+            messagebox.showerror("Arkusze Excel", str(exc), parent=window)
+            return
+        # Sam odczyt nazw niczego nie wybiera ani nie zapisuje.
+        combo.configure(values=values)
+
+    for label, variable, sheet_var in (("A — Oryginał", source_a, sheet_a), ("B — Kopia", source_b, sheet_b)):
         outer = ttk.LabelFrame(sources_tab, text=label, padding=9)
         outer.pack(fill="x", pady=(0, 8))
         line = ttk.Frame(outer)
         line.pack(fill="x")
         entry = ttk.Entry(line, textvariable=variable, state="readonly")
         entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        sheet_line = ttk.Frame(outer)
+        sheet_line.pack(fill="x", pady=(5, 0))
+        ttk.Label(sheet_line, text="Arkusz:").pack(side="left")
+        sheets = ttk.Combobox(sheet_line, textvariable=sheet_var, width=25)
+        sheets.pack(side="left", padx=6)
+        variable.trace_add("write", lambda *_args, combo=sheets: combo.configure(values=()))
         ttk.Button(line, text="Wybierz plik…", command=lambda var=variable: choose_file(var)).pack(side="left")
+        ttk.Button(sheet_line, text="Pobierz listę arkuszy",
+                   command=lambda var=variable, combo=sheets: load_sheet_names(var, combo)).pack(side="left")
         if label.startswith("B"):
             ttk.Button(line, text="Odłącz B", command=lambda: source_b.set("")).pack(side="left", padx=(7, 0))
         source_status[label[0]] = tk.StringVar(window, value="Jeszcze nie odczytano")
@@ -243,7 +281,7 @@ def show_excel_sources_window(owner, *, conflict_key: str = "", show_work: bool 
                 row.get("match_note", ""),
             ))
         selected_conflict = conflict_records.get(next(iter(conflict_tree.selection()), ""), {}).get("key")
-        conflicts = saved_dual_conflicts(source_a.get(), source_b.get())
+        conflicts = saved_dual_conflicts(*saved_source_scope())
         conflict_tree.delete(*conflict_tree.get_children())
         conflict_records.clear()
         for idx, conflict in enumerate(conflicts):
@@ -272,12 +310,11 @@ def show_excel_sources_window(owner, *, conflict_key: str = "", show_work: bool 
             f"Odczyt niepełny: {len(data.get('dual_source_errors') or [])}"
         )
         state_now = load_dual_state()
+        from login_summary_runtime import _saved_excel_scan_status
+        options_now = load_auto_state()
+        scan_labels = dict(_saved_excel_scan_status(options_now, state_now))
         for label in ("A", "B"):
-            record = state_now.get("sources", {}).get(label) or {}
-            source_status[label].set(
-                f"Status: {record.get('status') or 'Nie odczytano'}  |  "
-                f"Ostatni odczyt: {record.get('checked_at') or '—'}"
-            )
+            source_status[label].set(scan_labels.get(label, ("Nie podłączono pliku", ""))[0])
         history_text.configure(state="normal")
         history_text.delete("1.0", "end")
         for event in reversed((state_now.get("history") or [])[-100:]):
@@ -293,8 +330,9 @@ def show_excel_sources_window(owner, *, conflict_key: str = "", show_work: bool 
     def scan_now() -> None:
         if scanning["active"]:
             return
-        source, second = saved_source_scope()
-        if (source_a.get().strip(), source_b.get().strip()) != (source, second):
+        scope = saved_source_scope()
+        source = scope[0]
+        if draft_source_scope() != scope:
             messagebox.showwarning("Plan Excel", "Najpierw zapisz zmienione źródła na zakładce „Źródła”.", parent=window)
             notebook.select(sources_tab)
             return
@@ -313,11 +351,12 @@ def show_excel_sources_window(owner, *, conflict_key: str = "", show_work: bool 
             def finish():
                 scanning["active"] = False
                 if error:
+                    render()
                     feedback.set("Błąd odczytu: " + error)
-                elif saved_source_scope() != (source, second):
+                elif saved_source_scope() != scope:
                     feedback.set("Źródła zmieniły się podczas odczytu. Kliknij „Sprawdź teraz” ponownie.")
                 else:
-                    latest.update(manual=payload, scope=(source, second))
+                    latest.update(manual=payload, scope=scope)
                     render(payload)
                     feedback.set("Zakończono porównanie. Zmiany są gotowe do przeglądu.")
             try:
@@ -399,7 +438,7 @@ def show_excel_sources_window(owner, *, conflict_key: str = "", show_work: bool 
             resolve_dual_conflict(
                 record["key"], record["signature"], decision, values,
                 user=str(getattr(owner, "login", "") or "operator WM"),
-                source_scope=(source_a.get(), source_b.get()),
+                source_scope=saved_source_scope()[:2], sheet_scope=saved_source_scope()[2:],
             )
         except ValueError as exc:
             render()
@@ -449,7 +488,7 @@ def show_excel_sources_window(owner, *, conflict_key: str = "", show_work: bool 
     ttk.Label(window, textvariable=feedback).pack(fill="x", padx=13, pady=(0, 10))
 
     from planista_catalog_draft import CatalogDraft
-    settings_vars = (source_a, source_b)
+    settings_vars = (source_a, source_b, sheet_a, sheet_b)
     settings_draft = CatalogDraft(save_settings, lambda: tuple(var.get() for var in settings_vars))
     settings_draft.watch(*settings_vars)
 
