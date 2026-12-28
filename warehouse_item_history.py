@@ -12,11 +12,13 @@ _OPS = {
     "pz": "PZ", "przyjecie": "PZ", "przyjęcie": "PZ",
     "rw": "RW", "zuzycie": "RW", "zużycie": "RW",
     "zw": "ZW", "zwrot": "ZW",
+    "check": "CHECK",
     "adjust": "ADJUST", "korekta_stanu": "ADJUST", "korekta": "ADJUST",
     "reserve": "RESERVE", "rezerwacja": "RESERVE",
     "unreserve": "UNRESERVE", "zwolnienie": "UNRESERVE", "zwolnienie_rezerwacji": "UNRESERVE",
 }
 LABELS = {
+    "CHECK": "Sprawdzenie stanu",
     "PZ": "Przyjęcie", "RW": "Zużycie", "ZW": "Zwrot", "ADJUST": "Korekta stanu",
     "RESERVE": "Rezerwacja", "UNRESERVE": "Zwolnienie rezerwacji",
 }
@@ -175,7 +177,14 @@ def read_item_history(item_id, *, warehouse_path: Path, orders_dir: Path | None,
     account = _mapping(states.get(item_id))
     journal = read(warehouse_path.with_name("magazyn_history.json"), list)
     receipts = read(warehouse_path.with_name("przyjecia.json"), list)
+    verification = read(warehouse_path.with_name("sprawdzenia_stanu.json"), dict)
+    checks = [
+        {**event, "op": "CHECK", "stan_przed": event.get("stan"), "stan_po": event.get("stan"),
+         "comment": "Stan fizyczny potwierdzony bez zmiany ilości"}
+        for event in _records(verification.get(item_id)) if isinstance(event, dict)
+    ]
     rows = _rows_from_sources([
+        ("verified", [_normalize(row, item_id, scoped=True) for row in checks]),
         ("journal", [_normalize(row, item_id) for row in journal]),
         ("receipts", [_normalize(row, item_id, default_op="PZ") for row in receipts]),
         ("counts", [_normalize(row, item_id, scoped=True, default_op="ADJUST")

@@ -1037,6 +1037,15 @@
                   "max": 100
                 },
                 {
+                  "type": "int",
+                  "key": "magazyn.stock_check_days",
+                  "label": "WMM: przypomnij brygadziście o sprawdzeniu stanu po (dni; 0 = wyłącz)",
+                  "default": 30,
+                  "min": 0,
+                  "max": 3650,
+                  "tooltip": "Jedna lista po zalogowaniu. Bez pushy i automatycznych dyspozycji."
+                },
+                {
                   "type": "boolean",
                   "key": "warehouse.reserve_on_order",
                   "label": "Rezerwuj materiał przy zleceniu",

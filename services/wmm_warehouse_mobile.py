@@ -325,6 +325,39 @@ def _correct_from_session(handler: Any, impl: Any, loader: WarehouseLoader, item
         handler._send(500, {"ok": False, "error": "Nie udało się potwierdzić zapisu korekty."})
 
 
+def _stock_check_api(handler, impl, loader, item_id=None, payload=None):
+    if not handler._require_pairing_key():
+        return
+    from zlecenia_logika import list_zlecenia
+    import warehouse_stock_checks as checks
+
+    user = impl._touch_session(str(handler.headers.get("X-WMM-Session") or "").strip())
+    if not isinstance(user, dict):
+        handler._send(401, {"ok": False, "error": "Zaloguj się ponownie w WMM."})
+        return
+    role = str(user.get("role") or "").strip().casefold()
+    actor = str(user.get("login") or user.get("name") or "").strip()
+    if role != "brygadzista" or not actor:
+        handler._send(403, {"ok": False, "error": "Sprawdzenia są dostępne dla brygadzisty."})
+        return
+    try:
+        days = checks.reminder_days()
+        if item_id is None:
+            items = checks.queue(impl._data_dir(), loader, list_zlecenia, days=days)
+            handler._send(200, {"ok": True, "days": days, "items": items})
+        else:
+            result = checks.confirm(impl._data_dir(), loader, list_zlecenia, item_id,
+                                    days=days, author=actor, role=role, payload=payload)
+            handler._send(200, {"ok": True, "check": result})
+    except StockAdjustmentConflict as exc:
+        handler._send(409, {"ok": False, "error": str(exc)})
+    except ValueError as exc:
+        handler._send(400, {"ok": False, "error": str(exc)})
+    except Exception:
+        impl.logger.exception("[WMM API] błąd zapisu lub odczytu sprawdzeń stanu")
+        handler._send(503, {"ok": False, "error": "Nie udało się odczytać lub zapisać sprawdzenia. Odśwież listę."})
+
+
 def install(impl: Any) -> None:
     """Dołącz odczyt historii i POST /warehouse/<id>/receive do WMM API."""
 
@@ -342,7 +375,10 @@ def install(impl: Any) -> None:
     original_do_post = impl._WmmHandler.do_POST
 
     def warehouse_do_get(self) -> None:  # noqa: N802
-        if urlparse(self.path).path == "/api/v1/warehouse/catalog":
+        path = urlparse(self.path).path
+        if path == "/api/v1/warehouse/checks":
+            return _stock_check_api(self, impl, base_loader)
+        if path == "/api/v1/warehouse/catalog":
             return catalog_request(self, impl, "GET")
         return original_do_get(self)
 
@@ -350,6 +386,9 @@ def install(impl: Any) -> None:
         path = urlparse(self.path).path
         if path == "/api/v1/warehouse/catalog":
             return catalog_request(self, impl, "POST", self._read_json())
+        check = impl.re.fullmatch(r"/api/v1/warehouse/([^/]+)/confirm-check", path)
+        if check:
+            return _stock_check_api(self, impl, base_loader, unquote(check.group(1)), self._read_json())
         match = impl.re.fullmatch(r"/api/v1/warehouse/([^/]+)/(receive|adjust|adjust-bars)", path)
         if not match:
             return original_do_post(self)

@@ -327,6 +327,10 @@ def build_magazyn_toolbar(toolbar: ttk.Frame, owner):
     menu.add_separator()
     menu.add_command(label="Kreator zleceń", command=owner._quick_add_to_orders)
     menu.add_command(label="Zamów brakujące", command=lambda: _open_orders_for_shortages(owner))
+    if str(getattr(owner, "user_role", "") or "").strip().casefold() == "brygadzista":
+        menu.add_command(label="Zleć sprawdzenie stanu…",
+                         command=lambda: owner._assign_stock_check())
+
     more.pack(side="left", padx=3)
 
     # Natural widths account for Windows scaling and the current theme.
@@ -1346,6 +1350,24 @@ class MagazynFrame(ttk.Frame):
             return None
         values = self.tree.item(sel[0], "values")
         return values[0] if values else None
+
+    def _assign_stock_check(self):
+        if str(self.user_role or "").strip().casefold() != "brygadzista":
+            return
+        from gui_dyspozycje_creator import open_dyspozycje_creator
+
+        code, item = _get_selected_item(self)
+        if not code or not item or _warehouse_section(item) != "Surowce":
+            messagebox.showinfo("Sprawdzenie stanu", "Zaznacz surowiec w Magazynie.", parent=self)
+            return
+        name = str(item.get("nazwa") or code)
+        size = str(item.get("rozmiar") or "").strip()
+        open_dyspozycje_creator(self, autor=self.user_login, context={
+            "typ_dyspozycji": "zlecenie_ogolne",
+            "opis": f"Sprawdź stan surowca: {name} {size} [{code}]\n"
+                    "Przelicz faktyczny stan i zgłoś, jeśli nie zgadza się z Magazynem.",
+            "meta": {"zakres_ogolny": "Inne zadanie", "surowiec_id": code},
+        })
 
     def _rez_do_polproduktu(self):
         item_id = self._selected_item_id()
