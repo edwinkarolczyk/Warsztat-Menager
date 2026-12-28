@@ -864,7 +864,11 @@ def _install_order_editor() -> None:
                     f"{label}: {GPP._fmt_amount(amount, unit)}" if amount is not None else label
                     for label, unit, amount in availability
                 )
-            shortages = current.get("braki") or []
+            # Old snapshots remain intact, but a conflicting saved shortage is
+            # not a usable quantity for today's stock or a purchase.
+            conflicts = {row.get("code") for row in (material_rows or ()) if row.get("unit_conflict")}
+            shortages = [rec for rec in (current.get("braki") or [])
+                         if isinstance(rec, dict) and str(rec.get("kod") or rec.get("id") or "") not in conflicts]
             if shortages:
                 lines += ["", "BRAKI SUROWCA:"]
                 for rec in shortages:

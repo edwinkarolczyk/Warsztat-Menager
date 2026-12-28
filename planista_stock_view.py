@@ -2,8 +2,9 @@
 from collections import defaultdict
 from math import isfinite
 
+from planista_material_units import conflict_caption, conflicting_units, unit_key
+
 _EPS = 1e-8
-_LINEAR = {"mm", "milimetr", "milimetry", "milimetrów"}
 
 
 def _qty(value):
@@ -18,9 +19,11 @@ def _mapping(value):
     return value if isinstance(value, dict) else {}
 
 
-def project_stock(items, orders):
+def project_stock(items, orders, *, definitions=None):
     """Deduct each planned quantity once; keep unrelated reservations unavailable."""
     demand, overlapping = defaultdict(float), defaultdict(float)
+    conflicts = {}
+    definitions = _mapping(definitions)
     pending = False
     for order in orders:
         if not isinstance(order, dict) or order.get("status") == "anulowane":
@@ -39,6 +42,16 @@ def project_stock(items, orders):
             reservations = _mapping(order.get(reservations_field))
             for code, row in _mapping(order.get(plan_field)).items():
                 needed = _qty(_mapping(row).get(qty_field)) * factor
+                if needed and plan_field == "zapotrzebowanie_surowce":
+                    planned_unit = _mapping(row).get("jednostka")
+                    stock_unit = _mapping(items.get(code)).get("jednostka")
+                    catalog_unit = _mapping(definitions.get(code)).get("jednostka")
+                    if conflicting_units(planned_unit, catalog_unit):
+                        conflicts.setdefault(code, conflict_caption(planned_unit, catalog_unit))
+                        continue
+                    if conflicting_units(planned_unit, stock_unit):
+                        conflicts.setdefault(code, conflict_caption(planned_unit, stock_unit, source="Magazyn"))
+                        continue
                 demand[code] += needed
             if status != "do akceptacji":
                 # Own reservations already represented by the order must not
@@ -50,6 +63,10 @@ def project_stock(items, orders):
         stock = _qty(item.get("stan", item.get("ilosc", item.get("ilość"))))
         reserved = _qty(item.get("rezerwacje"))
         left = stock - demand[code] - max(0, reserved - overlapping[code])
+        if code in conflicts:
+            result[code] = {"stock": stock, "left": None, "shortage": None,
+                            "fraction": None, "unit_conflict": conflicts[code]}
+            continue
         result[code] = {
             "stock": stock, "left": max(0, left), "shortage": max(0, -left),
             "fraction": max(0, left) / stock if stock else 0,
@@ -91,12 +108,13 @@ def order_material_rows(order):
             "unit": unit, "reserved": own, "shortage": None,
         }
         current_unit = str(item.get("jednostka") or unit)
-        if current_unit.casefold() != unit.casefold() and not {
-            current_unit.casefold(), unit.casefold()
-        } <= _LINEAR:
-            rows.append({**row_info, "reserved": None, "status": "Sprawdź jednostkę"})
+        conflict = str(row.get("konflikt_jednostki") or "")
+        if not conflict and conflicting_units(unit, current_unit):
+            conflict = conflict_caption(unit, current_unit, source="Magazyn")
+        if conflict:
+            rows.append({**row_info, "reserved": None, "status": conflict, "unit_conflict": True})
             continue
-        if unit.casefold() in _LINEAR:
+        if unit_key(unit) == "mm":
             bar_len = _qty(row.get("dlugosc_sztangi_mm"))
             bars = row.get("sztangi_potrzebne")
             if code not in planned_cuts or row.get("blad_ciecia") or not bar_len or not _qty(bars):
@@ -105,7 +123,7 @@ def order_material_rows(order):
             need = max(need, bar_len * _qty(bars))
         other_reserved = reserved - own
         available = max(0, _qty(item.get("stan")) - other_reserved)
-        if unit.casefold() in _LINEAR:
+        if unit_key(unit) == "mm":
             available = int((available + _EPS) / bar_len) * bar_len
         short = max(0, need - available)
         rows.append({**row_info,
@@ -128,7 +146,7 @@ def order_availability(order, *, material_rows=None):
 def order_material_cell_amount(value, unit):
     if value is None:
         return "—"
-    if unit.casefold() in _LINEAR:
+    if unit_key(unit) == "mm":
         value, unit = value / 1000, "m"
     return f"{value:.8f}".rstrip("0").rstrip(".").replace(".", ",") + (f" {unit}" if unit else "")
 

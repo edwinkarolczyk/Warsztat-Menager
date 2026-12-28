@@ -18,9 +18,10 @@ def _widgets(widget):
         yield from _widgets(child)
 
 
+@pytest.mark.parametrize("conflict", [False, True])
 @pytest.mark.parametrize("modern", [True, False])
 @pytest.mark.parametrize("scheme", ["default", "warm", "christmas"])
-def test_order_editor_guides_semi_operations_without_changing_order(monkeypatch, modern, scheme):
+def test_order_editor_guides_semi_operations_without_changing_order(monkeypatch, modern, scheme, conflict):
     order = {
         "id": "000014", "produkt": "2", "version": "1.0",
         "ilosc": 10, "wykonano": 0, "status": "w trakcie",
@@ -29,6 +30,9 @@ def test_order_editor_guides_semi_operations_without_changing_order(monkeypatch,
             "POL-002": {"nazwa": "Zawleczka", "potrzeba": 11},
         },
     }
+    if conflict:
+        order["zapotrzebowanie_surowce"] = {"SUR-01": {"ilosc": 1760, "jednostka": "mm"}}
+        order["braki"] = [{"kod": "SUR-01", "brakuje": 1760, "jednostka": "mm"}]
     before = repr(order)
     rows = [
         {"kod": "POL-003", "nazwa": "Rurka", "potrzeba": 11,
@@ -39,7 +43,9 @@ def test_order_editor_guides_semi_operations_without_changing_order(monkeypatch,
     import planista_stock_view as stock_view
     monkeypatch.setattr(stock_view, "order_material_rows", lambda _order: [
         {"code": "SUR-01", "name": "Profil 40×20", "unit": "mm",
-         "reserved": 6000, "shortage": 12000, "status": "Zamówić"},
+         **({"reserved": None, "shortage": None,
+             "status": "Niezgodna jednostka: plan mm, kartoteka szt.", "unit_conflict": True}
+            if conflict else {"reserved": 6000, "shortage": 12000, "status": "Zamówić"})},
     ])
     monkeypatch.setattr(ZL, "_order_path", lambda _id: "dummy.json")
     monkeypatch.setattr(ZL, "_read_json", lambda _path: dict(order))
@@ -51,6 +57,7 @@ def test_order_editor_guides_semi_operations_without_changing_order(monkeypatch,
     monkeypatch.setattr(PS, "pending_semi_surplus", lambda _order, _code: 0)
     monkeypatch.setattr(PS, "proposed_product_completion", lambda _order: {
         "available": True, "complete_sets": 0, "planned": 10, "additional": 0,
+        "from_semis": 0, "reason": "Nie ma gotowych kompletów.",
     })
 
     fake = types.ModuleType("gui_planista_panel")
@@ -96,7 +103,10 @@ def test_order_editor_guides_semi_operations_without_changing_order(monkeypatch,
                              and "rezerwacja" in w["columns"])
         assert material_tree.winfo_ismapped()
         item, = material_tree.get_children()
-        assert material_tree.item(item, "values") == ("Profil 40×20 · SUR-01", "6 m", "Brakuje 12 m")
+        expected = ("Profil 40×20 · SUR-01", "—", "Niezgodna jednostka: plan mm, kartoteka szt.") if conflict else (
+            "Profil 40×20 · SUR-01", "6 m", "Brakuje 12 m"
+        )
+        assert material_tree.item(item, "values") == expected
         label_button = next(w for w in widgets if isinstance(w, ttk.Button)
                             and w.cget("text") == "Drukuj etykiety…")
         assert label_button.winfo_ismapped()
@@ -117,6 +127,13 @@ def test_order_editor_guides_semi_operations_without_changing_order(monkeypatch,
         notebook, details = [w for w in widgets if isinstance(w, ttk.Notebook)]
         assert [notebook.tab(w, "text") for w in notebook.tabs()] == ["Ogólne", "Szczegóły"]
         notebook.select(notebook.tabs()[1])
+        if conflict:
+            materials = next(w for w in details.tabs() if details.tab(w, "text") == "Materiały")
+            details.select(materials)
+            text = next(w for w in _widgets(window.nametowidget(materials)) if isinstance(w, tk.Text))
+            assert "plan mm, kartoteka szt." in text.get("1.0", "end")
+            assert "Zamówić" not in text.get("1.0", "end")
+            assert "BRAKI SUROWCA:" not in text.get("1.0", "end")
         semi_tab = next(w for w in details.tabs() if details.tab(w, "text") == "Półprodukty")
         details.select(semi_tab)
         root.update()

@@ -1,3 +1,4 @@
+# WM 1.16.34: blokuj błędną dostępność i prognozę przy zmianie jednostki surowca.
 # WM 1.16.33: kompletna kontrola powiązań w starszych strumieniach JSON.
 # WM 1.16.32: pomiń obcy plik listy przełączników przy kontroli powiązań surowca.
 # WM 1.16.31: skrót z karty produktu do edycji przypisanego półproduktu.
@@ -122,7 +123,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.16.33"
+__version__ = "1.16.34"
 
 
 def get_version() -> str:

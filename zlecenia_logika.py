@@ -196,18 +196,29 @@ def _bars_for_cuts(cut_lengths_mm, bar_length_mm: float, total_need_mm: float):
     }
 
 
-def _attach_bar_plan(plan_pp: dict, raw_total: dict, cut_mm: float, *, pack_bars=True) -> dict:
+def _attach_bar_plan(plan_pp: dict, raw_total: dict, cut_mm: float, *, pack_bars=True, saved_plan=False) -> dict:
     """Uzupełnia surowce liniowe o długość sztangi i realną liczbę sztang do pobrania."""
+    from planista_material_units import conflict_caption, conflicting_units, legacy_eye_count, unit_key
+
     definitions = _raw_definitions()
     cuts_by_raw: dict[str, list[float]] = {}
+    saved_norm_units: dict[str, set[str]] = {}
 
-    for pp_code, rec in ((plan_pp or {}).items() if pack_bars else ()):
+    for pp_code, rec in (plan_pp or {}).items():
         if not isinstance(rec, dict):
             continue
         sr = rec.get("surowiec") if isinstance(rec.get("surowiec"), dict) else {}
         raw_code = str(sr.get("kod") or sr.get("id") or "").strip()
-        unit = str(definitions.get(raw_code, {}).get("jednostka") or sr.get("jednostka") or "").strip().lower()
-        if not raw_code or unit not in {"mm", "milimetr", "milimetry", "milimetrów"}:
+        catalog_unit = definitions.get(raw_code, {}).get("jednostka")
+        norm_unit = sr.get("jednostka")
+        if saved_plan and raw_code and unit_key(norm_unit):
+            saved_norm_units.setdefault(raw_code, set()).add(unit_key(norm_unit))
+        saved_info = raw_total.get(raw_code)
+        saved_unit = saved_info.get("jednostka") if saved_plan and isinstance(saved_info, dict) else None
+        unit = (saved_unit or norm_unit) if saved_plan else (catalog_unit or norm_unit)
+        if not pack_bars or not raw_code or unit_key(unit) != "mm":
+            continue
+        if saved_plan and (conflicting_units(unit, catalog_unit) or conflicting_units(unit, norm_unit)):
             continue
         try:
             piece = max(0.0, float(sr.get("ilosc_na_szt", 0) or 0)) + max(0.0, float(cut_mm or 0))
@@ -242,9 +253,34 @@ def _attach_bar_plan(plan_pp: dict, raw_total: dict, cut_mm: float, *, pack_bars
         except Exception:
             bar_length = 0.0
         rec["nazwa"] = definition.get("nazwa") or rec.get("nazwa") or raw_code
-        rec["jednostka"] = definition.get("jednostka") or rec.get("jednostka") or ""
+        catalog_unit = str(definition.get("jednostka") or "").strip()
+        if saved_plan:
+            stored_unit = str(rec.get("jednostka") or "").strip()
+            norm_units = saved_norm_units.get(str(raw_code), set())
+            if not stored_unit and len(norm_units) == 1:
+                stored_unit = next(iter(norm_units))
+            # Existing chain cards labelled the same count of eyes as pieces.
+            # Keep that compatibility; it was never a length-to-count conversion.
+            if legacy_eye_count(stored_unit, catalog_unit) and norm_units <= {"szt", "oczek"}:
+                stored_unit = catalog_unit
+                norm_units = {unit_key(catalog_unit)}
+            rec["jednostka"] = stored_unit
+            rec["jednostka_kartoteki"] = catalog_unit
+            rec.pop("konflikt_jednostki", None)
+            if len(norm_units) > 1 or any(conflicting_units(stored_unit, unit) for unit in norm_units):
+                rec["konflikt_jednostki"] = "Niezgodne jednostki w zapisanym planie półproduktów."
+            elif conflicting_units(stored_unit, catalog_unit):
+                rec["konflikt_jednostki"] = conflict_caption(stored_unit, catalog_unit)
+            elif not stored_unit and catalog_unit:
+                rec["konflikt_jednostki"] = f"Brak jednostki w zapisanym planie; kartoteka {unit_key(catalog_unit)}."
+            if rec.get("konflikt_jednostki"):
+                rec.update(sztangi_potrzebne=None, odpad_mm=None, blad_ciecia=rec["konflikt_jednostki"])
+                enriched[str(raw_code)] = rec
+                continue
+        else:
+            rec["jednostka"] = catalog_unit or rec.get("jednostka") or ""
         rec["dlugosc_sztangi_mm"] = bar_length
-        if str(rec.get("jednostka") or "").strip().lower() in {"mm", "milimetr", "milimetry", "milimetrów"}:
+        if unit_key(rec.get("jednostka")) == "mm":
             if pack_bars:
                 plan = _bars_for_cuts(cuts_by_raw.get(str(raw_code), []), bar_length, rec.get("ilosc", 0))
                 rec.update(plan)
@@ -264,7 +300,7 @@ def material_bar_summary(order: dict, *, pack_bars=True) -> dict:
         order.get("plan_polprodukty") or {},
         raw,
         float(order.get("rzaz_mm", DEFAULT_CUT_MM) or 0),
-        pack_bars=pack_bars,
+        pack_bars=pack_bars, saved_plan=True,
     )
 
 
@@ -277,7 +313,15 @@ def _raw_need_for_pp(kod_pp: str, qty: float, cut_mm: float, *, card=None):
     if not raw_code:
         raise KeyError(f"Półprodukt {kod_pp} nie ma przypisanego surowca")
     base = float(sr.get("ilosc_na_szt", 0) or 0)
-    unit = str(_raw_definitions().get(raw_code, {}).get("jednostka") or sr.get("jednostka") or "").strip()
+    from planista_material_units import changes_length_scale, conflict_caption
+
+    catalog_unit = _raw_definitions().get(raw_code, {}).get("jednostka")
+    norm_unit = sr.get("jednostka")
+    if changes_length_scale(norm_unit, catalog_unit):
+        raise ValueError(f"{kod_pp} / {raw_code}: "
+                         f"{conflict_caption(norm_unit, catalog_unit, source='kartoteka')} "
+                         "Najpierw popraw ilość i jednostkę surowca na karcie półproduktu.")
+    unit = str(catalog_unit or norm_unit or "").strip()
     if not unit:
         try:
             unit = next(iter(bom.compute_sr_for_pp(kod_pp, 1).values())).get("jednostka", "")

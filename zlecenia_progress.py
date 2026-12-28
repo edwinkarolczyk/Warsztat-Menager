@@ -598,6 +598,25 @@ def _planned_consumption(order, factor):
 def _validate_stock_before_consumption(order, semis, raw):
     from planista_stock_view import order_material_cell_amount
 
+    from planista_material_units import changes_length_scale, conflict_caption
+
+    raw_plan = order.get("zapotrzebowanie_surowce") or {}
+    definitions = ZL._raw_definitions() if raw else {}
+    for code, amount in raw.items():
+        record = raw_plan.get(code) or {}
+        saved_unit = record.get("jednostka") if isinstance(record, dict) else None
+        if not saved_unit or amount <= 1e-9:
+            continue
+        physical = LM.get_item(code) or {}
+        for source, current_unit in (("kartoteka", (definitions.get(code) or {}).get("jednostka")),
+                                     ("Magazyn", physical.get("jednostka"))):
+            if changes_length_scale(saved_unit, current_unit):
+                raise ValueError(
+                    f"Nie można rozliczyć materiału {code}. "
+                    f"{conflict_caption(saved_unit, current_unit, source=source)} "
+                    "Sprawdź normę półproduktu i zapisany plan przed rozliczeniem."
+                )
+
     shortages = []
     own_releases = {}
     totals = {}

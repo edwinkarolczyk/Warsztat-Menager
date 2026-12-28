@@ -1071,10 +1071,12 @@ class MagazynFrame(ttk.Frame):
             self._filter_typ.set("(wszystkie)")
 
         from planista_stock_view import project_stock
-        from zlecenia_logika import list_zlecenia
+        from zlecenia_logika import _raw_definitions, list_zlecenia
 
         try:
-            self._forecasts, self._forecast_pending = project_stock(self._items_map, list_zlecenia())
+            self._forecasts, self._forecast_pending = project_stock(
+                self._items_map, list_zlecenia(), definitions=_raw_definitions(),
+            )
         except Exception:
             self._forecasts, self._forecast_pending = {}, False
         self._apply_filters()
@@ -1109,6 +1111,10 @@ class MagazynFrame(ttk.Frame):
         unit = str(item.get("jednostka") or item.get("jm") or "").strip()
         n = _format_warehouse_number
         width, height = _FORECAST_BAR_WIDTH, _FORECAST_BAR_HEIGHT
+        if forecast.get("unit_conflict"):
+            self._forecast_bar.create_rectangle(0, 0, width, height, fill="#526071", outline="")
+            self._forecast_label.configure(text=f"{code} · Bez prognozy. {forecast['unit_conflict']}")
+            return
         if forecast["shortage"] > 1e-8:
             label = f"{code} · Brakuje {n(forecast['shortage'])} {unit}".rstrip()
             self._forecast_bar.create_rectangle(0, 0, width, height, fill="#ef4444", outline="")
@@ -1229,6 +1235,8 @@ class MagazynFrame(ttk.Frame):
             forecast = getattr(self, "_forecasts", {}).get(item_id)
             if forecast is None:
                 summary = "—"
+            elif forecast.get("unit_conflict"):
+                summary = "Sprawdź jednostkę"
             elif forecast["shortage"] > 1e-8:
                 summary = f"Brak {_format_warehouse_number(forecast['shortage'])}"
             else:
