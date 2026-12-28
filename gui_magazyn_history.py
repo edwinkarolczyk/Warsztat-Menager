@@ -12,7 +12,8 @@ _COLUMNS = {
 }
 
 
-def open_item_history(parent, item_id, item, *, warehouse_path: Path, orders_dir: Path):
+def open_item_history(parent, item_id, item, *, warehouse_path: Path, orders_dir: Path,
+                      show_reservations=False):
     win = tk.Toplevel(parent)
     win.title("Historia surowca")
     win.transient(parent.winfo_toplevel())
@@ -73,4 +74,6 @@ def open_item_history(parent, item_id, item, *, warehouse_path: Path, orders_dir
     ttk.Button(footer, text="Odśwież", command=refresh).pack(side="right", padx=(0, 8))
     win.bind("<Escape>", lambda _event: win.destroy())
     refresh()
+    if show_reservations:
+        notebook.select(1)
     return win

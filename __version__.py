@@ -1,3 +1,4 @@
+# WM 1.16.37: Diagnostyka 0.6.0, skróty do źródła i ponowna kontrola usterek.
 # WM 1.16.36: Diagnostyka 0.5.0, historia rezerwacji obok aktualnej karty.
 # WM 1.16.35: Diagnostyka 0.4.0, nowa kartoteka półproduktów i następne kroki.
 # WM 1.16.34: blokuj błędną dostępność i prognozę przy zmianie jednostki surowca.
@@ -125,7 +126,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.16.36"
+__version__ = "1.16.37"
 
 
 def get_version() -> str:

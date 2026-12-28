@@ -1,4 +1,4 @@
-# WM Diagnostics 0.5.0 (tylko odczyt)
+# WM Diagnostics 0.6.0 (tylko odczyt)
 
 W panelu WM wybierz **Diagnostyka** (brygadzista lub administrator).
 Skanowanie uruchamia się po otwarciu widoku i nie blokuje GUI. Można je
@@ -28,6 +28,20 @@ zapisane na dysku, nie stan kontrolek lub pamięci podręcznej urządzenia.
 Porównanie metadanych plików pozwala odrzucić wynik, jeśli źródła zmieniły
 się podczas skanowania; nie jest to transakcyjna migawka całego systemu.
 Jeśli dane się zmieniły, należy powtórzyć skan.
+
+## Zmiany 0.6.0
+
+- Konflikt jednostek zlecenia prowadzi do **Szczegóły → Materiały**
+  w jego edytorze; możliwa osierocona rezerwacja otwiera zakładkę
+  **Rezerwacje** w historii wskazanego surowca. Istniejący skrót do karty
+  surowca pozostaje. Przejścia nadal wymagają uprawnień do modułu.
+- **Dlaczego nie mogę zapisać?** rozróżnia niezgodną jednostkę planu
+  od pola, którego nie edytuje się na karcie. Blokada zmiany jednostki
+  na karcie pokazuje ID, stan i łączną rezerwację w starej jednostce.
+- **Sprawdź ponownie** uruchamia ten sam bezpieczny skan i sprawdza,
+  czy wróciło wskazane zgłoszenie. Przy niepełnym odczycie nie potwierdza
+  poprawy. Po powrocie z nowego skrótu Diagnostyka sprawdza ostatnie
+  zgłoszenie automatycznie. Żadna z tych akcji nie zmienia danych.
 
 ## Zmiany 0.5.0
 

@@ -142,8 +142,12 @@ def require_raw_unit_change_allowed(code: str, new_unit, definition: dict, physi
     if old_unit != _normalized_raw_unit(new_unit) and _has_stock_or_reservations(numbers):
         name = numbers.get("nazwa") or definition.get("nazwa") or code
         raise RawUnitChangeError(
-            f"Nie można zmienić sposobu ewidencji mm / szt. / oczek: {name} [{code}] "
-            "ma stan lub rezerwacje. Najpierw rozlicz stan i rezerwacje w Magazynie."
+            f"Pole Jednostka · {name} [{code}]\n"
+            f"Zmiana {old_unit} → {_normalized_raw_unit(new_unit)} jest zablokowana: "
+            f"stan {_fmt_num(_num(numbers.get('stan')))} {old_unit}, "
+            f"łączna rezerwacja {_fmt_num(_num(numbers.get('rezerwacje')))} {old_unit}.\n"
+            "Sprawdź Magazyn → Historia surowca → Rezerwacje. "
+            "Nie zeruj ilości, żeby zmienić jednostkę."
         )
 
 

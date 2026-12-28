@@ -12,7 +12,7 @@ from planista_order_parts import validate_parts
 from warehouse_material_suggestions import material_suggestions
 
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 AREAS = {
     "sources": "Spójność źródeł WM/WMM",
     "orders": "Zlecenia",
@@ -356,7 +356,8 @@ def _read_semis(snap, data, legacy_path):
     return {**modern, **legacy}, set(modern) - set(legacy), complete
 
 
-def _unit_warning(report, area, code, saved, current, *, plan_qty=None, booked=None):
+def _unit_warning(report, area, code, saved, current, *, plan_qty=None, booked=None,
+                  order_id=None, material_id=None):
     if not conflicting_units(saved, current):
         return
     level = "warning" if legacy_eye_count(saved, current) else "error"
@@ -365,9 +366,20 @@ def _unit_warning(report, area, code, saved, current, *, plan_qty=None, booked=N
         detail += f" Zapisane zapotrzebowanie: {plan_qty:g} {unit_key(saved)}."
     if booked is not None:
         detail += f" Liczba zapisana jako rezerwacja: {booked:g} (bez wnioskowania o jej jednostce)."
+    target = {}
+    if order_id and material_id:
+        target = {
+            "order_id": order_id, "material_id": material_id,
+            "edit_help": (
+                f"Pole: jednostka i norma surowca {material_id} w zleceniu {order_id}. "
+                f"Plan zapisano w {unit_key(saved)}, a kartoteka używa {unit_key(current)}. "
+                "Zmiana etykiety nie przelicza ilości. Sprawdź normę na karcie półproduktu "
+                "i przelicz plan dopiero po uzgodnieniu jednostek."
+            ),
+        }
     report.add(area, level, "UNIT_CONFLICT", code,
                f"Niezgodne jednostki: {unit_key(saved)} i {unit_key(current)}."
-               f"{detail} Nie przeliczano ani nie zmieniano ilości.")
+               f"{detail} Nie przeliczano ani nie zmieniano ilości.", **target)
 
 
 def _check_stock(report, canonical, raw, semis, states, semi_definitions_only):
@@ -473,7 +485,8 @@ def _check_reservations(report, orders, cards, raw, history, *, canonical, order
                     current = catalog_unit if conflicting_units(planned, catalog_unit) else stock_unit
                     _unit_warning(report, "reservations", f"{order_id} / {code}",
                                   planned, current, plan_qty=_number(need.get("ilosc")),
-                                  booked=_number(booked_raw.get(code)))
+                                  booked=_number(booked_raw.get(code)), order_id=order_id,
+                                  material_id=code)
 
     if history is None or not orders_complete or not cards_complete:
         report.add("reservations", "unchecked", "ORPHANS_UNCHECKED", "",
@@ -503,6 +516,11 @@ def _check_reservations(report, orders, cards, raw, history, *, canonical, order
                        f"{order_id} / {code}",
                        "Historia ma dodatnie saldo rezerwacji dla zlecenia "
                        "nieodnalezionego w zapisanych danych. Sprawdź ręcznie.",
+                       edit_help=(
+                           "Pole „Zarezerwowane” nie jest edytowane na karcie. "
+                           "Historia nie wskazuje pewnej ilości do zwolnienia dla tego zlecenia. "
+                           "Najpierw porównaj zapisy z Archiwum i aktualną rezerwacją."
+                       ),
                        reservation_comparison=_reservation_comparison(
                            order_id, code, totals, canonical.get(code)),
                        **({"warehouse_item_id": code} if code in canonical or code in raw else {}))

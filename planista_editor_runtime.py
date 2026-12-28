@@ -213,7 +213,7 @@ def _install_order_editor() -> None:
         dlg.protocol("WM_DELETE_WINDOW", close_new_order)
         frm.columnconfigure(1, weight=1)
 
-    def edit_order(self, *, order=None):
+    def edit_order(self, *, order=None, open_materials=False):
         order = self._selected() if order is None else order
         if not order:
             messagebox.showinfo("Planista", "Wybierz zlecenie do edycji.", parent=self)
@@ -2289,6 +2289,8 @@ def _install_order_editor() -> None:
                 from planista_modern_ui import apply_styles
                 apply_styles(dlg, True)
             refresh_save_states()
+            if open_materials:
+                open_detail(requirements_tab)
             return dlg
 
 

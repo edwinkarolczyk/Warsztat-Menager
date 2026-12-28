@@ -290,6 +290,28 @@ class DiagnosticsTests(unittest.TestCase):
         assert "1760 szt" not in collision["message"]
         assert "Planista" not in collision["message"]
         assert "przelicz plan" in collision["next_step"]
+        assert collision["order_id"] == "0001"
+        assert collision["material_id"] == "SUR1"
+        assert "jednostka i norma" in collision["edit_help"]
+
+    def test_check_again_is_conservative(self):
+        from gui_diagnostics import check_again_result, issue_key
+
+        data = self.data
+        path = data / "magazyn" / "magazyn_history.json"
+        write(path, [{"item_id": "SUR1", "op": "RESERVE", "qty": 7,
+                      "comment": "zlecenie:000002"}])
+        before = snapshot(data)
+        report = run(data)
+        problem = next(x for x in report["issues"] if x["code"] == "POSSIBLE_ORPHAN")
+        key = issue_key(problem)
+        assert "nadal występuje" in check_again_result(report, key)
+        assert snapshot(data) == before
+        path.unlink()
+        assert "Nie potwierdzono poprawy" in check_again_result(run(data), key)
+        write(path, [])
+        assert "nie pojawił się" in check_again_result(run(data), key)
+
 
 
     def test_concurrent_new_semi_card_discards_partial_snapshot(self):
@@ -372,7 +394,9 @@ class DiagnosticDisplayTests(unittest.TestCase):
 
         result = Report()
         result.add("stock", "warning", "BAR_LENGTH", "SUR-022", "Brak długości.")
-        result.add("reservations", "error", "UNIT_CONFLICT", "0055 / SUR-030", "Plan mm, karta szt.")
+        result.add("reservations", "error", "UNIT_CONFLICT", "0055 / SUR-030",
+                   "Plan mm, karta szt.", order_id="0055", material_id="SUR-030",
+                   edit_help="Pole: jednostka zlecenia 0055.")
         report = result.result()
         self.assertIn("Co zrobić:", gui.report_text(report))
         self.assertLess(gui.report_text(report).index("0055 / SUR-030"),
@@ -435,6 +459,45 @@ class DiagnosticDisplayTests(unittest.TestCase):
             tree.selection_set(key)
             root.update()
             self.assertFalse(open_card.winfo_viewable())
+            target = next(w for w in children(root) if isinstance(w, ttk.Button)
+                          and w["text"] == "Otwórz materiały zlecenia")
+            target.invoke()
+            self.assertEqual(calls[-1], (("planowanie", "0055"), {"exact": True, "detail": "materials"}))
+            why = next(w for w in children(root) if isinstance(w, ttk.Button)
+                       and w["text"] == "Dlaczego nie mogę zapisać?")
+            with patch.object(gui.messagebox, "showinfo") as show:
+                why.invoke()
+            self.assertIn("0055", show.call_args.args[1])
+            tree.selection_set(orphan)
+            root.update()
+            self.assertEqual(target["text"], "Otwórz historię rezerwacji")
+            target.invoke()
+            self.assertEqual(calls[-1], (("magazyn", "SUR1"), {"exact": True, "detail": "reservations"}))
+            self.assertEqual(root._wm_diagnostics_return,
+                             ("test", ("reservations", "POSSIBLE_ORPHAN", "000002 / SUR1")))
+            recheck = next(w for w in children(root) if isinstance(w, ttk.Button)
+                           and w["text"] == "Sprawdź ponownie")
+            recheck.invoke()
+            until = time.monotonic() + 2
+            while time.monotonic() < until:
+                root.update()
+                if any("nadal występuje" in str(w["text"]) for w in children(root)
+                       if isinstance(w, ttk.Label)):
+                    break
+                time.sleep(0.02)
+            else:
+                self.fail("Ponowny skan nie pokazał wyniku")
+            self.assertEqual(tree.set(tree.selection()[0], "object"), "000002 / SUR1")
+
+            from gui_magazyn_history import open_item_history
+            history = open_item_history(
+                root, "SUR1", {"jednostka": "mm"},
+                warehouse_path=data / "magazyn" / "magazyn.json",
+                orders_dir=data / "zlecenia", show_reservations=True,
+            )
+            tabs = next(w for w in children(history) if isinstance(w, ttk.Notebook))
+            self.assertEqual(tabs.tab(tabs.select(), "text"), "Rezerwacje")
+            history.destroy()
 
     def test_selected_warehouse_card_opens_same_editor_as_double_click(self):
         import gui_magazyn as warehouse

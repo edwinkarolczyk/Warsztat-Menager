@@ -60,6 +60,28 @@ def report_text(report):
     return "\n".join(lines)
 
 
+def issue_key(issue):
+    return issue["area"], issue["code"], issue["object_id"]
+
+
+def check_again_result(report, key):
+    area, _code, object_id = key
+    label = object_id or AREAS[area]
+    if any(issue_key(issue) == key for issue in report["issues"]):
+        return f"{label}: ten problem nadal występuje."
+    if not any(row["id"] == area and row["complete"] for row in report["sections"]):
+        return f"{label}: kontrola niepełna. Nie potwierdzono poprawy."
+    return f"{label}: ten problem nie pojawił się w nowym skanie."
+
+
+def repair_destination(issue):
+    if issue.get("order_id") and issue["code"] == "UNIT_CONFLICT":
+        return "planowanie", issue["order_id"], "materials", "Otwórz materiały zlecenia"
+    if issue.get("warehouse_item_id") and issue["code"] == "POSSIBLE_ORPHAN":
+        return "magazyn", issue["warehouse_item_id"], "reservations", "Otwórz historię rezerwacji"
+    return None
+
+
 def open_diagnostics(root, parent, login=None, rola=None):
     if not login or not permitted(rola):
         ttk.Label(parent, text="Diagnostyka: brak uprawnień.").pack(pady=20)
@@ -141,7 +163,19 @@ def open_diagnostics(root, parent, login=None, rola=None):
     material_button = ttk.Button(comparison_panel, text="Otwórz kartę surowca",
                                  command=open_material)
     material_button.grid(row=1, column=0, columnspan=2, sticky="w", pady=4)
-    state = {"report": None, "running": False}
+    actions = ttk.Frame(panel)
+    actions.pack(fill="x", pady=(0, 3))
+    target_button = ttk.Button(actions)
+    why_button = ttk.Button(actions, text="Dlaczego nie mogę zapisać?")
+    recheck_button = ttk.Button(actions, text="Sprawdź ponownie")
+    recheck_status = ttk.Label(panel, text="")
+    recheck_status.pack(fill="x")
+
+    resume = getattr(root, "_wm_diagnostics_return", None)
+    if resume is not None:
+        delattr(root, "_wm_diagnostics_return")
+    resume_key = resume[1] if resume and resume[0] == login else None
+    state = {"report": None, "running": False, "recheck": None}
     results = Queue()
     issue_rows = {}
 
@@ -150,6 +184,7 @@ def open_diagnostics(root, parent, login=None, rola=None):
         issue_rows.clear()
         detail.configure(text="")
         comparison_panel.pack_forget()
+        sync_actions(None)
         report = state["report"]
         if report is None:
             return
@@ -167,8 +202,51 @@ def open_diagnostics(root, parent, login=None, rola=None):
         selected = tree.selection()
         return issue_rows.get(selected[0]) if selected else None
 
+    def open_repair_destination():
+        issue = selected_issue()
+        destination = repair_destination(issue) if issue else None
+        navigate = getattr(root, "_wm_open_module", None)
+        if destination and callable(navigate):
+            module, code, page, _label = destination
+            root._wm_diagnostics_return = (login, issue_key(issue))
+            if not navigate(module, code, exact=True, detail=page):
+                if panel.winfo_exists():
+                    delattr(root, "_wm_diagnostics_return")
+                messagebox.showinfo(
+                    "Diagnostyka",
+                    f"Nie można otworzyć {code}. Sprawdź dostęp do modułu i czy pozycja nadal istnieje.",
+                    parent=root,
+                )
+
+    def explain_edit():
+        issue = selected_issue()
+        if issue and issue.get("edit_help"):
+            messagebox.showinfo("Dlaczego nie mogę zapisać?", issue["edit_help"], parent=panel)
+
+    def recheck_selected():
+        issue = selected_issue()
+        if issue:
+            start_scan(issue_key(issue))
+
+    target_button.configure(command=open_repair_destination)
+    why_button.configure(command=explain_edit)
+    recheck_button.configure(command=recheck_selected)
+
+    def sync_actions(issue):
+        for button in (target_button, why_button, recheck_button):
+            button.pack_forget()
+        if issue:
+            destination = repair_destination(issue)
+            if destination and callable(getattr(root, "_wm_open_module", None)):
+                target_button.configure(text=destination[3])
+                target_button.pack(side="left", padx=(0, 6))
+            if issue.get("edit_help"):
+                why_button.pack(side="left", padx=(0, 6))
+            recheck_button.pack(side="left")
+
     def show_detail(_event=None):
         issue = selected_issue()
+        sync_actions(issue)
         if not issue:
             detail.configure(text="")
             comparison_panel.pack_forget()
@@ -240,12 +318,15 @@ def open_diagnostics(root, parent, login=None, rola=None):
         except Empty:
             panel.after(100, poll)
             return
-        state.update(report=report, running=False)
+        recheck = state["recheck"]
+        state.update(report=report, running=False, recheck=None)
         scan_button.configure(state="normal")
         summary.delete(*summary.get_children())
         render_issues()
         if error is not None:
             status.configure(text=f"Skan nieukończony: {error}")
+            if recheck:
+                recheck_status.configure(text="Nie potwierdzono poprawy. Skan nie został ukończony.")
             return
         counts = report["summary"]
         status.configure(text=(
@@ -260,14 +341,24 @@ def open_diagnostics(root, parent, login=None, rola=None):
             summary.insert("", "end", values=(
                 section["name"], label, section["checked"], section["issues"],
             ))
+        if recheck:
+            recheck_status.configure(text=check_again_result(report, recheck))
+            for row, issue in issue_rows.items():
+                if issue_key(issue) == recheck:
+                    tree.selection_set(row)
+                    tree.focus(row)
+                    tree.see(row)
+                    show_detail()
+                    break
         copy_button.configure(state="normal")
         summary_button.configure(state="normal")
         export_button.configure(state="normal")
 
-    def start_scan():
+    def start_scan(recheck=None):
         if state["running"]:
             return
-        state.update(running=True, report=None)
+        state.update(running=True, report=None, recheck=recheck)
+        recheck_status.configure(text="Sprawdzam zaznaczony problem…" if recheck else "")
         scan_button.configure(state="disabled")
         copy_button.configure(state="disabled")
         summary_button.configure(state="disabled")
@@ -289,5 +380,5 @@ def open_diagnostics(root, parent, login=None, rola=None):
     export_button = ttk.Button(controls, text="Eksport JSON", command=save_report,
                                state="disabled")
     export_button.pack(side="left")
-    panel.after_idle(start_scan)
+    panel.after_idle(start_scan, resume_key)
     return panel

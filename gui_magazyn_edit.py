@@ -567,8 +567,11 @@ class MagazynEditDialog:
         reserved = _parse_non_negative_number(self.item.get("rezerwacje", 0), "Rezerwacje")
         if old_unit != new_unit and (stock > 0 or reserved > 0):
             raise ValueError(
-                "Nie można zmienić sposobu ewidencji mm ↔ szt., gdy surowiec ma "
-                "stan lub rezerwacje. Najpierw rozlicz stan i rezerwacje."
+                f"Pole Jednostka · surowiec {self.item_id}\n"
+                f"Zmiana {old_unit} → {new_unit} jest zablokowana: "
+                f"stan {stock:g} {old_unit}, łączna rezerwacja {reserved:g} {old_unit}.\n"
+                "Sprawdź Historię surowca → Rezerwacje. Nie zeruj stanu ani rezerwacji, "
+                "żeby zmienić jednostkę."
             )
 
         if self.is_linked_raw:

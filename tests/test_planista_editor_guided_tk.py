@@ -95,10 +95,16 @@ def test_order_editor_guides_semi_operations_without_changing_order(monkeypatch,
         ui_theme.apply_theme(root, scheme=scheme)
         root._wm_planista_modern = modern
         panel = Panel(root)
-        panel.edit_order()
+        panel.edit_order(open_materials=conflict)
         root.update_idletasks()
         window = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
         widgets = list(_widgets(window))
+        notebook, details = [w for w in widgets if isinstance(w, ttk.Notebook)]
+        if conflict:
+            assert notebook.tab(notebook.select(), "text") == "Szczegóły"
+            assert details.tab(details.select(), "text") == "Materiały"
+            notebook.select(notebook.tabs()[0])
+            root.update_idletasks()
         material_tree = next(w for w in widgets if isinstance(w, ttk.Treeview)
                              and "rezerwacja" in w["columns"])
         assert material_tree.winfo_ismapped()
@@ -124,7 +130,6 @@ def test_order_editor_guides_semi_operations_without_changing_order(monkeypatch,
         root.update()
         assert root.grab_current() is window
 
-        notebook, details = [w for w in widgets if isinstance(w, ttk.Notebook)]
         assert [notebook.tab(w, "text") for w in notebook.tabs()] == ["Ogólne", "Szczegóły"]
         notebook.select(notebook.tabs()[1])
         if conflict:

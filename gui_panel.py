@@ -1194,7 +1194,7 @@ def uruchom_panel(root, login, rola):
                 flow.end()
 
     def _wm_open_module(module_key: str, object_id: str = "", *, exact: bool = False,
-                        open_card: bool = False) -> bool:
+                        open_card: bool = False, detail: str = "") -> bool:
         """Przełącz główny obszar WM na moduł źródłowy bez tworzenia Toplevel."""
         aliases = {
             "planista": "planowanie",
@@ -1248,11 +1248,16 @@ def uruchom_panel(root, login, rola):
         focus = getattr(result, "focus_object", None)
         if not callable(focus) or not focus(wanted):
             return False
+        if key == "magazyn" and detail == "reservations":
+            opener = getattr(result, "open_selected_history", None)
+            return bool(callable(opener) and opener(show_reservations=True))
         if key == "magazyn" and open_card:
             opener = getattr(result, "open_selected_card", None)
             return bool(callable(opener) and opener())
         if key == "planowanie":
             editor = getattr(result, "edit_order", None)
+            if detail == "materials":
+                return bool(callable(editor) and editor(open_materials=True))
             if callable(editor):
                 editor()
         elif key == "narzedzia":

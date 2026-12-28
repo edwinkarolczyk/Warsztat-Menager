@@ -1345,6 +1345,9 @@ class MagazynFrame(ttk.Frame):
         return open_material_suggestions(self, self._suggestion_rows)
 
     def _open_selected_history(self):
+        return self.open_selected_history()
+
+    def open_selected_history(self, *, show_reservations=False):
         item_id = self._selected_item_id()
         item = getattr(self, "_items_map", {}).get(item_id)
         if not isinstance(item, dict):
@@ -1355,6 +1358,7 @@ class MagazynFrame(ttk.Frame):
 
         return open_item_history(
             self, item_id, item, warehouse_path=Path(LM._warehouse_path()), orders_dir=_paths()[3],
+            show_reservations=show_reservations,
         )
 
     def _selected_item_id(self):
