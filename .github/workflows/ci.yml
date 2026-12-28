@@ -48,6 +48,8 @@ jobs:
           python -m compileall -q .
       - name: Verify colored login links and exact row selection
         run: xvfb-run -a pytest -q tests/test_login_summary_runtime.py
+      - name: Verify read-only warehouse material suggestions
+        run: WM_REQUIRE_TK_TESTS=1 xvfb-run -a pytest -q tests/test_warehouse_material_suggestions.py
       - name: Verify the order editor with saved production parts
         run: xvfb-run -a pytest -q tests/test_planista_parts_ui.py
       - name: Run tool disposition bidirectional sync regressions

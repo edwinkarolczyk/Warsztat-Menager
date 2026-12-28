@@ -1,3 +1,4 @@
+# WM 1.16.19: podgląd sugestii duplikatów surowców bez zmian w danych.
 # WM 1.16.18: historia ruchów i rezerwacji surowca w Magazynie.
 # WM 1.16.17: blokada korekty surowca przed rozliczeniem gotowych kompletów.
 # WM 1.16.16: gotowe wyroby z kompletów i ręczne zamknięcie zlecenia.
@@ -107,7 +108,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.16.18"
+__version__ = "1.16.19"
 
 
 def get_version() -> str:

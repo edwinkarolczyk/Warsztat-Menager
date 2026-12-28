@@ -842,6 +842,10 @@ class MagazynFrame(ttk.Frame):
             forecast_frame, text="Historia surowca", command=self._open_selected_history,
             style="WM.Side.TButton",
         ).pack(side="right", padx=(8, 0))
+        ttk.Button(
+            forecast_frame, text="Sugestie surowców", command=self._open_material_suggestions,
+            style="WM.Side.TButton",
+        ).pack(side="right", padx=(8, 0))
         self._forecast_label.pack(anchor="w", pady=(0, 5))
         self._forecast_bar = tk.Canvas(
             forecast_frame, height=_FORECAST_BAR_HEIGHT, width=_FORECAST_BAR_WIDTH,
@@ -1155,6 +1159,13 @@ class MagazynFrame(ttk.Frame):
             self.user_login or "brygadzista",
             on_saved=lambda _id=item_id: self.refresh(),
         )
+
+    def _open_material_suggestions(self):
+        from gui_magazyn_suggestions import open_material_suggestions
+
+        raw_items = [(item_id, item) for item_id, item in self._all_rows
+                     if _warehouse_section(item) == "Surowce"]
+        return open_material_suggestions(self, raw_items)
 
     def _open_selected_history(self):
         item_id = self._selected_item_id()
