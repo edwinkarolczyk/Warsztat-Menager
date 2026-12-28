@@ -2,11 +2,8 @@
 import tkinter as tk
 from tkinter import ttk
 
-from warehouse_material_suggestions import material_suggestions
 
-
-def open_material_suggestions(parent, items):
-    rows = material_suggestions(items)
+def open_material_suggestions(parent, rows):
     win = tk.Toplevel(parent)
     win.title("Sugestie surowców")
     win.transient(parent.winfo_toplevel())

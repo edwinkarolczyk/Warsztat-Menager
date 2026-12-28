@@ -842,10 +842,11 @@ class MagazynFrame(ttk.Frame):
             forecast_frame, text="Historia surowca", command=self._open_selected_history,
             style="WM.Side.TButton",
         ).pack(side="right", padx=(8, 0))
-        ttk.Button(
+        self._suggestions_button = ttk.Button(
             forecast_frame, text="Sugestie surowców", command=self._open_material_suggestions,
             style="WM.Side.TButton",
-        ).pack(side="right", padx=(8, 0))
+        )
+        self._suggestions_button.pack(side="right", padx=(8, 0))
         self._forecast_label.pack(anchor="w", pady=(0, 5))
         self._forecast_bar = tk.Canvas(
             forecast_frame, height=_FORECAST_BAR_HEIGHT, width=_FORECAST_BAR_WIDTH,
@@ -945,6 +946,8 @@ class MagazynFrame(ttk.Frame):
                 item.setdefault("stan", item.get("ilosc", item.get("ilość", 0)))
                 self._all_rows.append((item_id, item))
                 self._items_map[item_id] = item
+
+        self._refresh_material_suggestions()
 
         try:
             print(f"[WM-DBG][MAGAZYN] rows={len(self._all_rows)}")
@@ -1160,12 +1163,18 @@ class MagazynFrame(ttk.Frame):
             on_saved=lambda _id=item_id: self.refresh(),
         )
 
+    def _refresh_material_suggestions(self):
+        from warehouse_material_suggestions import material_suggestions
+
+        raws = ((item_id, item) for item_id, item in self._all_rows
+                if _warehouse_section(item) == "Surowce")
+        self._suggestion_rows = material_suggestions(raws)
+        self._suggestions_button.configure(text=f"Sugestie surowców ({len(self._suggestion_rows)})")
+
     def _open_material_suggestions(self):
         from gui_magazyn_suggestions import open_material_suggestions
 
-        raw_items = [(item_id, item) for item_id, item in self._all_rows
-                     if _warehouse_section(item) == "Surowce"]
-        return open_material_suggestions(self, raw_items)
+        return open_material_suggestions(self, self._suggestion_rows)
 
     def _open_selected_history(self):
         item_id = self._selected_item_id()

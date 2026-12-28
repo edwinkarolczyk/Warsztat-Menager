@@ -82,7 +82,16 @@ def test_button_uses_all_raw_cards_but_no_finished_products_or_write(monkeypatch
                 yield from descendants(child)
 
         widgets = descendants(frame)
-        button = next(w for w in widgets if isinstance(w, ttk.Button) and w.cget("text") == "Sugestie surowców")
+        button = next(w for w in widgets if isinstance(w, ttk.Button) and str(w.cget("text")).startswith("Sugestie surowców"))
+        assert button.cget("text") == "Sugestie surowców (1)"
+        assert not frame.tree.selection()
+        # Dodatkowa karta o tych samych parametrach tworzy dwie nowe pary.
+        cards["SUR-03"] = card("Profil 40x20")
+        frame.refresh()
+        assert button.cget("text") == "Sugestie surowców (3)"
+        del cards["SUR-03"]
+        frame.refresh()
+        assert button.cget("text") == "Sugestie surowców (1)"
         button.invoke()
         window = next(w for w in descendants(root) if isinstance(w, tk.Toplevel) and w.title() == "Sugestie surowców")
         table = next(w for w in descendants(window) if isinstance(w, ttk.Treeview))
