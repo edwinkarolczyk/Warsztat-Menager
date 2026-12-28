@@ -62,14 +62,22 @@ def get_produkt(kod: str, version: str | None = None) -> dict:
     return sorted(candidates, key=_sort_key)[0]
 
 
-def get_polprodukt(kod: str) -> dict:
-    path = DATA_DIR / "polprodukty" / f"{kod}.json"
+def get_polprodukt(kod: str, *, data_dir: Path | None = None) -> dict:
+    root = Path(data_dir).resolve() if data_dir is not None else DATA_DIR
+    path = root / "polprodukty" / f"{kod}.json"
+    legacy = root / "magazyn" / "polprodukty.json"
+    if data_dir is not None:
+        if (not kod or kod in {".", ".."} or
+                any(separator in kod for separator in ("/", chr(92), ":", chr(0)))):
+            raise ValueError("Nieprawidłowy kod półproduktu.")
+        # Odczyt zdjęć dla WMM nie może sięgać do innego katalogu danych.
+        for candidate in (path, legacy):
+            candidate.resolve().relative_to(root)
     if path.exists():
         with path.open(encoding="utf-8") as f:
             return json.load(f)
 
     # zgodność z wcześniejszym pojedynczym plikiem słownikowym
-    legacy = DATA_DIR / "magazyn" / "polprodukty.json"
     if legacy.exists():
         with legacy.open(encoding="utf-8") as f:
             payload = json.load(f)

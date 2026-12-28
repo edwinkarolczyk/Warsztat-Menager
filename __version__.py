@@ -1,3 +1,4 @@
+# WM 1.16.24: zdjęcia półproduktów w szczegółach mobilnego zlecenia.
 # WM 1.16.23: wybór arkuszy Excel, potwierdzenie roku i status odczytu.
 # WM 1.16.22: zapamiętywanie widoku Lista / Drzewko w Magazynie.
 # WM 1.16.21: drzewko rodzaju i wymiaru surowca w Magazynie.
@@ -112,7 +113,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.16.23"
+__version__ = "1.16.24"
 
 
 def get_version() -> str:

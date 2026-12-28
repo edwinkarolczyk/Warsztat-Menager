@@ -44,13 +44,30 @@ def _read_order(order_id: str) -> dict[str, Any]:
     return row
 
 
-def _product_card_media(order, data_dir):
-    """Małe zdjęcie wyłącznie w odpowiedzi autoryzowanego GET szczegółów."""
+def _card_thumbnail(data_dir, card) -> str:
+    """Przygotuj ograniczoną miniaturę zamiast przesyłania oryginału."""
     from base64 import b64encode
     from io import BytesIO
-
-    import bom
     from planista_product_media_runtime import order_product_preview
+
+    if not isinstance(card, dict):
+        return ""
+    image = order_product_preview(data_dir, card, (320, 240))
+    if image is None:
+        return ""
+    converted = image.convert("RGB")
+    for quality in (78, 60, 42):
+        buffer = BytesIO()
+        converted.save(buffer, "JPEG", quality=quality, optimize=True)
+        blob = buffer.getvalue()
+        if len(blob) <= 64 * 1024:
+            return b64encode(blob).decode("ascii")
+    return ""
+
+
+def _product_card_media(order, data_dir):
+    """Małe zdjęcie wyłącznie w odpowiedzi autoryzowanego GET szczegółów."""
+    import bom
 
     result = {}
     code = str(order.get("produkt") or "").strip()
@@ -61,13 +78,9 @@ def _product_card_media(order, data_dir):
         name = str(product.get("nazwa") or "").strip()
         if name:
             result["wmm_produkt_nazwa"] = name
-        image = order_product_preview(data_dir, product, (320, 240))
-        if image is not None:
-            buffer = BytesIO()
-            image.convert("RGB").save(buffer, "JPEG", quality=78, optimize=True)
-            blob = buffer.getvalue()
-            if len(blob) <= 64 * 1024:
-                result["wmm_produkt_jpeg"] = b64encode(blob).decode("ascii")
+        thumbnail = _card_thumbnail(data_dir, product)
+        if thumbnail:
+            result["wmm_produkt_jpeg"] = thumbnail
     except (OSError, ValueError, RuntimeError, KeyError, TypeError):
         pass
     return result
@@ -221,11 +234,31 @@ def _mobile_order(impl: Any, order: dict[str, Any]) -> dict[str, Any]:
     return impl._wmm_revision_item(result)
 
 
+def _add_semiproduct_media(detail: dict, data_dir) -> None:
+    """Jedna miniatura na półprodukt, współdzielona przez widoki partii WMM."""
+    import bom
+
+    for record in detail.get("wmm_polprodukty") or ():
+        code = str(record.get("kod") or "").strip()
+        if not code:
+            continue
+        try:
+            card = bom.get_polprodukt(code, data_dir=data_dir)
+            thumbnail = _card_thumbnail(data_dir, card)
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+            continue  # Uszkodzony plik zdjęcia/karty nie blokuje zlecenia.
+        if thumbnail:
+            record["wmm_polprodukt_jpeg"] = thumbnail
+
+
 def _find_mobile_order(impl: Any, order_id: str) -> dict[str, Any]:
     import zlecenia_logika as ZL
 
     order = _read_order(order_id)
-    return {**_mobile_order(impl, order), **_product_card_media(order, ZL._data_dir())}
+    data_dir = ZL._data_dir()
+    detail = _mobile_order(impl, order)
+    _add_semiproduct_media(detail, data_dir)
+    return {**detail, **_product_card_media(order, data_dir)}
 
 
 def install(impl: Any) -> None:

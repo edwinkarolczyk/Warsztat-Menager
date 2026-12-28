@@ -408,3 +408,50 @@ def test_replan_after_batch_progress_keeps_next_batch_writable(tmp_path, monkeyp
     assert updated["postep_operacji_polproduktow"]["P1"] == {"Cięcie": 24, "Wiercenie": 24}
     assert updated["wykonano"] == 10
     assert "materialy_rozliczono_do" not in updated
+
+
+def test_wmm_detail_get_includes_order_semi_thumbnails_without_copying_into_batches(monkeypatch, tmp_path):
+    import base64
+    from io import BytesIO
+
+    from PIL import Image
+    from services import wmm_api_impl as api
+
+    root = tmp_path / "data"
+    (root / "zlecenia").mkdir(parents=True)
+    (root / "polprodukty").mkdir()
+    with Image.new("RGB", (800, 600), "green") as photo:
+        photo.save(root / "detail.png")
+        photo.save(tmp_path / "outside.png")
+    ZL._write_json(root / "polprodukty" / "P1.json", {"zdjecie": "detail.png"})
+    ZL._write_json(root / "polprodukty" / "P2.json", {"zdjecie": "../outside.png"})
+    ZL._write_json(root / "polprodukty" / "P3.json", {"zdjecie": "not-found.jpg"})
+    monkeypatch.setattr(ZL, "_data_dir", lambda: root)
+    monkeypatch.setattr(ZL, "material_bar_summary", lambda _: {})
+    order = {"id": "0073", "ilosc": 24, "pozostalo": 24, "partie": [10, 14], "status": "nowe",
+             "plan_polprodukty": {code: {"potrzeba": 24, "do_wykonania": 24, "czynnosci": ["Cięcie"]}
+                                  for code in ("P1", "P2", "P3")}}
+    ZL._write_json(root / "zlecenia" / "0073.json", order)
+
+    calls = []
+    handler = type("Request", (), {})()
+    handler.path = "/api/v1/planista/orders/0073"
+    handler._send = lambda code, payload: calls.append((code, payload))
+    handler._require_pairing_key = lambda: False
+    api._WmmHandler.do_GET(handler)
+    assert not calls
+    handler._require_pairing_key = lambda: True
+    api._WmmHandler.do_GET(handler)
+    assert calls[0][0] == 200
+    detail = calls[0][1]["item"]
+    rows = {record["kod"]: record for record in detail["wmm_polprodukty"]}
+    jpeg = base64.b64decode(rows["P1"]["wmm_polprodukt_jpeg"], validate=True)
+    assert len(jpeg) <= 64 * 1024
+    with Image.open(BytesIO(jpeg)) as image:
+        assert image.format == "JPEG" and image.size == (320, 240)
+    assert "wmm_polprodukt_jpeg" not in rows["P2"]
+    assert "wmm_polprodukt_jpeg" not in rows["P3"]
+    assert all("wmm_polprodukt_jpeg" not in part["polprodukty"]["P1"]
+               for part in detail["wmm_partie"])
+    assert "wmm_polprodukt_jpeg" not in api._planista_mobile_order(order)["wmm_polprodukty"][0]
+    assert detail["wmm_revision"] == api._wmm_revision(order)
