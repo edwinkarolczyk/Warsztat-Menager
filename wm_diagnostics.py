@@ -12,7 +12,7 @@ from planista_order_parts import validate_parts
 from warehouse_material_suggestions import material_suggestions
 
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 AREAS = {
     "sources": "Spójność źródeł WM/WMM",
     "orders": "Zlecenia",
@@ -26,6 +26,27 @@ ORDER_CONTEXT = re.compile(
     r"(?:zlecenie|anulowanie|przeliczenie|usuniecie|wykonanie|"
     r"rozliczenie-materialu|nadprodukcja(?:-wyrobu)?):([\w.-]+)"
 )
+
+
+NEXT_STEPS = {
+    "BAR_LENGTH": "Otwórz Planista → Surowce i sprawdź jednostkę oraz rzeczywistą długość materiału. Nie wpisuj domyślnej długości bez pomiaru.",
+    "MISSING_FILE": "Sprawdź, czy WM korzysta z właściwego katalogu danych. Nie twórz pustego pliku w miejsce brakującego źródła.",
+    "SEMI_CATALOG_UNCHECKED": "Sprawdź katalog polprodukty oraz starszą kartotekę Magazynu w aktywnym folderze danych WM.",
+    "CATALOG_UNCHECKED": "Sprawdź, czy kartoteka surowców daje się odczytać i nie ma w niej powtórzonych ID.",
+    "ORPHANS_UNCHECKED": "Najpierw sprawdź brakujące lub uszkodzone źródło opisane w tym raporcie, potem powtórz skan.",
+    "POSSIBLE_ORPHAN": "Porównaj z historią surowca i zleceniami archiwalnymi; nie zwalniaj rezerwacji automatycznie.",
+    "POSSIBLE_DUPLICATE": "Otwórz Magazyn → Sugestie surowców. Porównaj jednostkę, wymiar i materiał przed decyzją.",
+    "INVALID_JSON": "Sprawdź wskazany plik lub jego kopię zapasową. Skan nie naprawia ani nie zastępuje plików.",
+}
+
+
+def next_step_for(area, code):
+    if code == "UNIT_CONFLICT":
+        if area == "reservations":
+            return ("Otwórz wskazane zlecenie → Materiały. Sprawdź jednostkę i normę na karcie półproduktu; "
+                    "dopiero po ich uzgodnieniu przelicz plan. Nie zamawiaj ilości z konfliktu.")
+        return "Porównaj jednostkę na karcie surowca i zapis stanu fizycznego; nie przeliczaj ilości na podstawie samej etykiety."
+    return NEXT_STEPS.get(code, "")
 
 
 def permitted(role):
@@ -59,6 +80,9 @@ class Report:
             area=area, severity=severity, code=code,
             object_id=str(object_id), message=message,
         ))
+        step = next_step_for(area, code)
+        if step:
+            self.items[-1]["next_step"] = step
         if severity == "unchecked":
             self.incomplete.add(area)
 
@@ -277,20 +301,84 @@ def _catalog(report, raw, filename):
     return result
 
 
-def _unit_warning(report, area, code, saved, current):
+def _read_catalog(snap, path, *, required=True):
+    before = len(snap.report.items)
+    value = snap.read("stock", path, (list, dict), required=required)
+    if value is None:
+        return {}, False
+    rows = _catalog(snap.report, value, path.name)
+    return rows, len(snap.report.items) == before
+
+
+def _semi_files(folder):
+    return sorted(path for path in folder.iterdir()
+                  if path.suffix.casefold() == ".json"
+                  and not path.name.startswith("_")
+                  and path.name.casefold() != "polprodukty.json")
+
+
+def _read_semis(snap, data, legacy_path):
+    """Use the current cards for identity; only warehouse files supply stock."""
+    folder = data / "polprodukty"
+    legacy, legacy_ok = _read_catalog(snap, legacy_path, required=False)
+    # Track even an absent directory so a concurrent creation invalidates the scan.
+    modern_exists = False
+    modern_failed = False
+    try:
+        snap.signatures[folder] = _signature(folder)
+        modern_exists = folder.is_dir()
+        paths = _semi_files(folder) if modern_exists else []
+        modern_ok = modern_exists
+    except OSError:
+        paths, modern_ok, modern_failed = [], False, True
+        snap.report.add("stock", "unchecked", "READ_FAILED", "polprodukty",
+                        "Nie można odczytać katalogu półproduktów Planisty.")
+    modern = {}
+    for path in paths:
+        row = snap.read("stock", path, dict)
+        if row is None:
+            modern_ok = False
+            continue
+        code = _text(row.get("kod") or row.get("symbol") or row.get("id")) or path.stem
+        if code != path.stem or code in modern:
+            snap.report.add("stock", "error", "CARD_ID", path.name,
+                            "Niespójne lub powtórzone ID półproduktu w katalogu Planisty.")
+            modern_ok = False
+            continue
+        modern[code] = row
+    if not legacy_ok and not modern_ok:
+        snap.report.add("stock", "unchecked", "SEMI_CATALOG_UNCHECKED", "polprodukty",
+                        "Nie udało się potwierdzić kartoteki półproduktów ani jej starszego pliku.")
+    legacy_exists = snap.signatures.get(legacy_path) is not None
+    # A broken source that actually exists is never silently treated as missing.
+    complete = ((modern_ok or legacy_ok) and not modern_failed
+                and (not modern_exists or modern_ok) and (not legacy_exists or legacy_ok))
+    return {**modern, **legacy}, set(modern) - set(legacy), complete
+
+
+def _unit_warning(report, area, code, saved, current, *, plan_qty=None, booked=None):
     if not conflicting_units(saved, current):
         return
     level = "warning" if legacy_eye_count(saved, current) else "error"
+    detail = ""
+    if plan_qty is not None:
+        detail += f" Zapisane zapotrzebowanie: {plan_qty:g} {unit_key(saved)}."
+    if booked is not None:
+        detail += f" Liczba zapisana jako rezerwacja: {booked:g} (bez wnioskowania o jej jednostce)."
     report.add(area, level, "UNIT_CONFLICT", code,
-               f"Niezgodne jednostki: {unit_key(saved)} i {unit_key(current)}. "
-               "Nie przeliczano ani nie zmieniano ilości.")
+               f"Niezgodne jednostki: {unit_key(saved)} i {unit_key(current)}."
+               f"{detail} Nie przeliczano ani nie zmieniano ilości.")
 
 
-def _check_stock(report, canonical, raw, semis, states):
+def _check_stock(report, canonical, raw, semis, states, semi_definitions_only):
     # WM gives priority to the canonical card; external definitions are
     # fallback cards, not additional physical stock.
     cards = {**semis, **raw, **canonical}
     for code, card in cards.items():
+        if code in semi_definitions_only and code not in canonical and code not in raw:
+            # Presence in Planista is useful for references, but a BOM is not
+            # a physical stock record and must not invent stock or reservations.
+            continue
         report.checked["stock"] += 1
         physical = _number(card.get("stan", card.get("ilosc", 0)))
         booked = _number(card.get("rezerwacje", 0))
@@ -308,7 +396,8 @@ def _check_stock(report, canonical, raw, semis, states):
                                             definition.get("dlugosc")))
             if length is None or length <= 0:
                 report.add("stock", "warning", "BAR_LENGTH", code,
-                           "Brak prawidłowej długości sztangi w kartotece.")
+                           f"{_text(definition.get('nazwa')) or code}: "
+                           "brak prawidłowej długości sztangi w kartotece.")
         state = states.get(code)
         if isinstance(state, dict):
             _unit_warning(report, "stock", code, state.get("jednostka"),
@@ -327,7 +416,7 @@ def _check_stock(report, canonical, raw, semis, states):
     return cards
 
 
-def _check_reservations(report, orders, cards, history, *, orders_complete,
+def _check_reservations(report, orders, cards, raw, history, *, orders_complete,
                         cards_complete):
     for order_id, order in orders.items():
         if order.get("archiwum") or _text(order.get("status")).casefold() in {
@@ -352,11 +441,18 @@ def _check_reservations(report, orders, cards, history, *, orders_complete,
                                f"{order_id} / {code}",
                                "Rezerwacja wskazuje nieistniejącą kartę.")
         needs = order.get("zapotrzebowanie_surowce") or {}
+        booked_raw = order.get("rezerwacje_surowce")
+        booked_raw = booked_raw if isinstance(booked_raw, dict) else {}
         if isinstance(needs, dict):
             for code, need in needs.items():
                 if isinstance(need, dict) and code in cards:
+                    planned = need.get("jednostka")
+                    catalog_unit = raw.get(code, {}).get("jednostka")
+                    stock_unit = cards[code].get("jednostka")
+                    current = catalog_unit if conflicting_units(planned, catalog_unit) else stock_unit
                     _unit_warning(report, "reservations", f"{order_id} / {code}",
-                                  need.get("jednostka"), cards[code].get("jednostka"))
+                                  planned, current, plan_qty=_number(need.get("ilosc")),
+                                  booked=_number(booked_raw.get(code)))
 
     if history is None or not orders_complete or not cards_complete:
         report.add("reservations", "unchecked", "ORPHANS_UNCHECKED", "",
@@ -437,8 +533,8 @@ def scan(data_dir, *, peer_data_dir=None, warehouse_path=None,
         report.incomplete.update({"orders", "batches"})
 
     mag = expected_warehouse.parent
-    raw_data = snap.read("stock", mag / "surowce.json", (list, dict))
-    semi_data = snap.read("stock", mag / "polprodukty.json", (list, dict))
+    raw, raw_complete = _read_catalog(snap, mag / "surowce.json")
+    semis, semi_definitions_only, semis_complete = _read_semis(snap, data, mag / "polprodukty.json")
     canonical_data = snap.read("stock", expected_warehouse, dict)
     states = snap.read("stock", mag / "stany.json", dict)
     history = snap.read("reservations", mag / "magazyn_history.json", list)
@@ -448,18 +544,16 @@ def scan(data_dir, *, peer_data_dir=None, warehouse_path=None,
             report.add("stock", "error", "CARD_SCHEMA", "magazyn.json",
                        "Brak prawidłowej kartoteki pozycji.")
             canonical_data = None
-    raw = _catalog(report, raw_data or [], "surowce.json")
-    semis = _catalog(report, semi_data or [], "polprodukty.json")
+    before_canonical = len(report.items)
     canonical = _catalog(report, canonical_data or {}, "magazyn.json")
-    cards_complete = (all(x is not None for x in
-                          (raw_data, semi_data, canonical_data))
-                      and "stock" not in report.incomplete)
+    canonical_complete = canonical_data is not None and len(report.items) == before_canonical
+    cards_complete = raw_complete and semis_complete and canonical_complete
     if cards_complete and states is not None:
         report.checked["stock"] += 1
-    cards = _check_stock(report, canonical, raw, semis, states or {})
+    cards = _check_stock(report, canonical, raw, semis, states or {}, semi_definitions_only)
     if not cards_complete or states is None:
         report.incomplete.add("stock")
-    if raw_data is not None and "stock" not in report.incomplete:
+    if raw_complete:
         report.checked["duplicates"] += len(raw) + 1
         for hint, a, _, b, _, reason in material_suggestions(raw.items()):
             if hint == "Możliwy duplikat":
@@ -468,7 +562,7 @@ def scan(data_dir, *, peer_data_dir=None, warehouse_path=None,
     else:
         report.add("duplicates", "unchecked", "CATALOG_UNCHECKED", "",
                    "Niepełna kartoteka surowców.")
-    _check_reservations(report, orders, cards, history,
+    _check_reservations(report, orders, cards, raw, history,
                         orders_complete=orders_complete,
                         cards_complete=cards_complete)
     try:

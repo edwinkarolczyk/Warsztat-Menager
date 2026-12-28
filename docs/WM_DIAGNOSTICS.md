@@ -1,4 +1,4 @@
-# WM Diagnostics 0.3.0 – pierwszy etap (tylko odczyt)
+# WM Diagnostics 0.4.0 (tylko odczyt)
 
 W panelu WM wybierz **Diagnostyka** (brygadzista lub administrator).
 Skanowanie uruchamia się po otwarciu widoku i nie blokuje GUI. Można je
@@ -28,6 +28,20 @@ zapisane na dysku, nie stan kontrolek lub pamięci podręcznej urządzenia.
 Porównanie metadanych plików pozwala odrzucić wynik, jeśli źródła zmieniły
 się podczas skanowania; nie jest to transakcyjna migawka całego systemu.
 Jeśli dane się zmieniły, należy powtórzyć skan.
+
+## Zmiany 0.4.0
+
+- Błędy są na początku listy; **Kopiuj skrót** daje zwykły tekst z ID,
+  opisem i następnym krokiem. Pełny JSON pozostaje dostępny.
+
+- Półprodukty Planisty z katalogu `data/polprodukty` są rozpoznawane bez
+  obowiązkowego starszego pliku `data/magazyn/polprodukty.json`. Karta
+  Planisty jest źródłem identyfikatora, nie fizycznej ilości.
+- Duplikaty można sprawdzić, gdy kartoteka surowców jest odczytana poprawnie,
+  niezależnie od innych niepełnych obszarów.
+- Konflikt jednostek porównuje także bieżącą definicję surowca, nawet jeśli
+  wiersz fizyczny Magazynu ma jeszcze starszą jednostkę. Raport nie proponuje
+  przeliczenia ilości. Pole `next_step` i szczegóły WM wskazują ręczny krok.
 
 ## WMM – wspólne API
 

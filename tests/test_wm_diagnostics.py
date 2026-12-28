@@ -189,6 +189,89 @@ class DiagnosticsTests(unittest.TestCase):
         assert {"STOCK_QUANTITY", "POSSIBLE_DUPLICATE"} <= codes(run(data))
 
 
+    def test_modern_catalog_replaces_missing_legacy_without_inventing_stock(self):
+        data = self.data
+        mag = data / "magazyn"
+        (mag / "polprodukty.json").unlink()
+        write(data / "polprodukty" / "POL-053.json", {
+            "kod": "POL-053", "nazwa": "Blaszka", "jednostka": "szt",
+            "surowiec": {"kod": "SUR1", "ilosc_na_szt": 1},
+        })
+        row = json.loads(order(data).read_text())
+        row["rezerwacje_polprodukty"] = {"POL-053": 2}
+        write(order(data), row)
+        before = snapshot(data)
+        report = run(data)
+        assert not {"MISSING_FILE", "MISSING_CARD", "CATALOG_UNCHECKED",
+                    "ORPHANS_UNCHECKED", "SEMI_CATALOG_UNCHECKED"} & codes(report)
+        assert report["summary"] == {"ok": 6, "errors": 0, "warnings": 0, "unchecked": 0}
+        assert snapshot(data) == before
+
+
+    def test_duplicates_are_independent_even_without_any_semi_catalog(self):
+        data = self.data
+        mag = data / "magazyn"
+        (mag / "polprodukty.json").unlink()
+        raw = json.loads((mag / "surowce.json").read_text())
+        write(mag / "surowce.json", raw + [{**raw[0], "id": "SUR2"}])
+        report = run(data)
+        assert {"SEMI_CATALOG_UNCHECKED", "POSSIBLE_DUPLICATE",
+                "ORPHANS_UNCHECKED"} <= codes(report)
+        assert "CATALOG_UNCHECKED" not in codes(report)
+
+
+    def test_unreadable_current_semi_source_is_not_silently_discarded(self):
+        data = self.data
+        path = data / "polprodukty" / "POL-053.json"
+        path.parent.mkdir()
+        path.write_text("{", encoding="utf-8")
+        row = json.loads(order(data).read_text())
+        row["rezerwacje_polprodukty"] = {"POL-053": 2}
+        write(order(data), row)
+        report = run(data)
+        assert {"INVALID_JSON", "ORPHANS_UNCHECKED"} <= codes(report)
+        assert "MISSING_CARD" not in codes(report)
+
+
+    def test_no_read_only_report_claims_1760_pieces_or_suggests_a_bar_length(self):
+        data = self.data
+        mag = data / "magazyn"
+        catalog = json.loads((mag / "surowce.json").read_text())
+        catalog[0].update(jednostka="szt", dlugosc_sztangi_mm=0)
+        catalog.append({"id": "SUR-022", "nazwa": "Bednarka",
+                        "jednostka": "mm", "dlugosc_sztangi_mm": 0})
+        write(mag / "surowce.json", catalog)
+        row = json.loads(order(data).read_text())
+        row["zapotrzebowanie_surowce"]["SUR1"]["ilosc"] = 1760
+        row["rezerwacje_surowce"] = {}
+        write(order(data), row)
+        report = run(data)
+        warnings = {i["object_id"]: i for i in report["issues"] if i["code"] == "BAR_LENGTH"}
+        assert "SUR-022" in warnings
+        assert "pomiaru" in warnings["SUR-022"]["next_step"]
+        collision = next(i for i in report["issues"] if i["area"] == "reservations"
+                         and i["code"] == "UNIT_CONFLICT")
+        assert "1760 mm" in collision["message"]
+        assert "1760 szt" not in collision["message"]
+        assert "Planista" not in collision["message"]
+        assert "przelicz plan" in collision["next_step"]
+
+
+    def test_concurrent_new_semi_card_discards_partial_snapshot(self):
+        data = self.data
+        from wm_diagnostics import Snapshot
+        folder = data / "polprodukty"
+        folder.mkdir()
+        original = Snapshot.stable
+
+        def changed(self):
+            write(folder / "POL-053.json", {"kod": "POL-053"})
+            return original(self)
+
+        with patch.object(Snapshot, "stable", changed):
+            assert codes(run(data)) == {"DATA_CHANGED"}
+
+
     def test_role(self):
         for role, allowed in (("brygadzista", True), ("administrator", True),
                               ("admin", True), ("operator", False),
@@ -241,3 +324,54 @@ class DiagnosticsTests(unittest.TestCase):
         handler.path = "/health"
         handler.do_GET()
         assert responses[-1] == "original"
+
+
+class DiagnosticDisplayTests(unittest.TestCase):
+    def test_gui_prioritises_error_and_copies_readable_summary(self):
+        import time
+        import tkinter as tk
+        from tkinter import ttk
+
+        import gui_diagnostics as gui
+        from wm_diagnostics import Report
+
+        result = Report()
+        result.add("stock", "warning", "BAR_LENGTH", "SUR-022", "Brak długości.")
+        result.add("reservations", "error", "UNIT_CONFLICT", "0055 / SUR-030", "Plan mm, karta szt.")
+        report = result.result()
+        self.assertIn("Co zrobić:", gui.report_text(report))
+        self.assertLess(gui.report_text(report).index("0055 / SUR-030"),
+                        gui.report_text(report).index("SUR-022"))
+        try:
+            root = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest(str(exc))
+        self.addCleanup(root.destroy)
+
+        def children(widget):
+            yield widget
+            for child in widget.winfo_children():
+                yield from children(child)
+
+        with patch.object(gui, "scan_runtime", lambda: report):
+            gui.open_diagnostics(root, root, login="test", rola="brygadzista")
+            until = time.monotonic() + 2
+            while time.monotonic() < until:
+                root.update()
+                trees = [w for w in children(root) if isinstance(w, ttk.Treeview)]
+                tree = next(w for w in trees if "message" in w["columns"])
+                if tree.get_children():
+                    break
+                time.sleep(0.02)
+
+            key, _ = tree.get_children()
+            self.assertEqual(tree.set(key, "object"), "0055 / SUR-030")
+            tree.selection_set(key)
+            root.update()
+            self.assertTrue(any("Co zrobić:" in str(w["text"]) for w in children(root)
+                                if isinstance(w, ttk.Label)))
+            button = next(w for w in children(root) if isinstance(w, ttk.Button)
+                          and w["text"] == "Kopiuj skrót")
+            button.invoke()
+            self.assertIn("0055 / SUR-030", root.clipboard_get())
+            self.assertFalse(root.clipboard_get().startswith("{"))
