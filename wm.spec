@@ -15,12 +15,12 @@ _def_datas = [
     ("config.defaults.json", "."),
     ("config_profiles_seed.json", "."),
     ("config_profiles_snippet.json", "."),
-    ("config.json", "."),
     ("wymagane_pliki.json", "."),
-    ("data", "data"),
+    # Do instalatora trafiają tylko statyczne zasoby, nie kartoteki robocze.
+    ("data/moduly_manifest.json", "data"),
+    ("data/narzedzia/statusy_narzedzi.json", "data/narzedzia"),
+    ("data/narzedzia/typy_narzedzi.json", "data/narzedzia"),
     ("grafiki", "grafiki"),
-    ("avatars", "avatars"),
-    (pathlib.Path("wm") / "data", "wm/data"),
 ]
 
 def _collect_datas():

@@ -2,10 +2,19 @@ name: WM EXE Build
 
 on:
   workflow_dispatch:
+  push:
+    branches: [Rozwiniecie]
+    paths: ['.github/wm-installer-request.txt']
+
+permissions:
+  contents: read
 
 jobs:
   build-windows-exe:
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      short_sha: ${{ steps.meta.outputs.short_sha }}
 
     steps:
       - uses: actions/checkout@v4
@@ -94,6 +103,10 @@ jobs:
         run: |
           $version = python -c "from __version__ import get_version; print(get_version())"
           $shortSha = $env:GITHUB_SHA.Substring(0, 7)
+          if ($env:GITHUB_EVENT_NAME -eq "push") {
+            $requested = (Get-Content ".github/wm-installer-request.txt" -Raw).Trim()
+            if ($requested -ne $version) { throw "Żądana wersja $requested nie zgadza się z $version" }
+          }
           "version=$version" >> $env:GITHUB_OUTPUT
           "short_sha=$shortSha" >> $env:GITHUB_OUTPUT
           Write-Host "WM version: $version"
@@ -184,3 +197,31 @@ jobs:
           path: dist/installer/WarsztatMenager_Setup_${{ steps.meta.outputs.version }}.exe
           if-no-files-found: error
           retention-days: 90
+
+  publish-requested-installer:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/Rozwiniecie'
+    needs: build-windows-exe
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified standalone installer
+        uses: actions/download-artifact@v4
+        with:
+          name: WarsztatMenager-Instalator-${{ needs.build-windows-exe.outputs.version }}-${{ needs.build-windows-exe.outputs.short_sha }}
+          path: release
+      - name: Publish direct Windows installer download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build-windows-exe.outputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          cd release
+          setup="WarsztatMenager_Setup_$VERSION.exe"
+          test -s "$setup"
+          sha256sum "$setup" > SHA256-Setup.txt
+          gh release create "wm-v$VERSION" "$setup" SHA256-Setup.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --prerelease --latest=false --title "Warsztat Menager $VERSION (Windows)" \
+            --notes "Instalator Windows x64 z gałęzi Rozwiniecie."
