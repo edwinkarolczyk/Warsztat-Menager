@@ -164,6 +164,24 @@ def stock_correction_notice(item_id, unit=""):
     return correction_block_message(rows, unit) if rows else ""
 
 
+def stocktake_bars_total(rows: Any) -> int:
+    """Przelicz faktyczny spis sztang na milimetry, bez zaokrąglania."""
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 100:
+        raise ValueError("Podaj od 1 do 100 grup sztang.")
+    total = 0
+    for row in rows:
+        count = row.get("count") if isinstance(row, dict) else None
+        length = row.get("length_mm") if isinstance(row, dict) else None
+        if type(count) is not int or not 0 <= count <= 1_000_000 or (count == 0 and len(rows) != 1):
+            raise ValueError("Podaj całkowitą liczbę sztang (zero tylko przy pustym magazynie).")
+        if type(length) is not int or not 1 <= length <= 1_000_000:
+            raise ValueError("Podaj poprawną długość jednej sztangi.")
+        total += count * length
+    if total > 1_000_000_000:
+        raise ValueError("Łączna długość sztang jest zbyt duża.")
+    return total
+
+
 def adjust_actual_stock(
     item_id: str,
     new_stock: Any,
@@ -175,6 +193,7 @@ def adjust_actual_stock(
     expected_stock: Any = None,
     request_id: str = "",
     existing_item=None,
+    bars: list[dict[str, int]] | None = None,
 ) -> dict[str, Any]:
     """Ustaw stan faktyczny i zachowaj pełny ślad korekty w ``stany.json``."""
 
@@ -189,6 +208,10 @@ def adjust_actual_stock(
         raise ValueError("Podaj powód korekty stanu.")
 
     requested = _number(new_stock, "Nowy stan")
+    if bars is not None:
+        if stocktake_bars_total(bars) != requested:
+            raise ValueError("Metraż nie zgadza się z liczbą i długością sztang.")
+        bars = [{"count": row["count"], "length_mm": row["length_mm"]} for row in bars]
     fallback = _number(current_stock, "Aktualny stan")
     states_path = _warehouse_dir() / "stany.json"
 
@@ -202,6 +225,8 @@ def adjust_actual_stock(
             if item is None:
                 raise ValueError("Nie znaleziono surowca w Magazynie.")
             fallback = _number(item.get("stan", item.get("ilosc", 0)), "Aktualny stan")
+        if bars is not None and str((item or {}).get("jednostka") or "").strip().casefold() != "mm":
+            raise ValueError("Spis sztang jest dostępny dla surowców liczonych w mm.")
         raw = states.get(key)
         state = dict(raw) if isinstance(raw, dict) else {}
         history = state.get("historia")
@@ -213,7 +238,8 @@ def adjust_actual_stock(
                 if (event.get("user"), event.get("stan_przed"), event.get("stan_po"), event.get("comment")) == (
                     actor, _number(expected_stock, "Stan przed korektą"), requested, comment
                 ):
-                    return event
+                    if event.get("bars") == bars:
+                        return event
                 raise StockAdjustmentConflict("Identyfikator korekty został już użyty.")
         before = _number(
             state.get("stan", state.get("ilosc", raw if raw is not None and not isinstance(raw, dict) else fallback)),
@@ -239,6 +265,8 @@ def adjust_actual_stock(
             "stan_po": requested,
             "roznica": requested - before,
         }
+        if bars is not None:
+            record["bars"] = bars
         if request_id:
             record.update(request_id=request_id, source="WMM")
         state["stan"] = requested

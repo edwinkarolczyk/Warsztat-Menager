@@ -172,7 +172,7 @@ def test_mobile_adjust_restricts_session_role_and_ignores_payload_actor(tmp_path
 
     calls = []
     replies = []
-    monkeypatch.setattr(mobile, "correct_existing_material", lambda _i, _l, key, payload, actor:
+    monkeypatch.setattr(mobile, "correct_existing_material", lambda _i, _l, key, payload, actor, **kwargs:
                         (calls.append((key, actor)) or ({"stan": 0}, {})))
     handler = SimpleNamespace(headers={"X-WMM-Session": "session"},
                               _send=lambda status, response: replies.append(status))
@@ -195,6 +195,9 @@ def test_stock_correction_via_wm_http_route(tmp_path, monkeypatch):
     from services import wmm_api_impl as impl
 
     fake, _, master, magazyn = _prepare(tmp_path)
+    rows = json.loads(master.read_text(encoding="utf-8"))
+    rows[0].update(jednostka="mm", dlugosc_sztangi_mm=6000)
+    master.write_text(json.dumps(rows), encoding="utf-8")
     monkeypatch.setattr(impl, "_data_dir", fake._data_dir)
     monkeypatch.setattr(ZL, "_data_dir", fake._data_dir)
     monkeypatch.setattr(adjustment, "get_data_root", fake._data_dir)
@@ -236,6 +239,20 @@ def test_stock_correction_via_wm_http_route(tmp_path, monkeypatch):
         code, history = request("GET", "/api/v1/warehouse")
         assert code == 200
         assert history["items"][0]["corrections"] == [result["correction"]]
+        assert history["items"][0]["can_adjust_bars"] is True
+        bar_path = path + "-bars"
+        bars = [{"count": 2, "length_mm": 6000}, {"count": 1, "length_mm": 3500}]
+        payload = {"stock": 15500, "expected_stock": 0, "reason": "Spis",
+                   "request_id": "count-http-bars-001", "bars": bars}
+        assert request("POST", bar_path, {**payload, "stock": 16})[0] == 400
+        assert LM.load_magazyn()["items"]["SR001"]["stan"] == 0
+        code, result = request("POST", bar_path, payload)
+        assert code == 200 and result["item"]["stan"] == 15500
+        assert result["correction"]["bars"] == bars
+        assert result["item"]["corrections"][0]["bars"] == bars
+        assert request("POST", bar_path, payload)[1]["correction"] == result["correction"]
+        assert request("POST", bar_path, {**payload, "bars": list(reversed(bars))})[0] == 409
+        assert LM.load_magazyn()["items"]["SR001"]["stan"] == 15500
     finally:
         client.close()
         server.shutdown()

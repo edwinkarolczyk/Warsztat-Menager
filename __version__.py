@@ -1,3 +1,4 @@
+# WM 1.16.26: korekta i zapis spisu sztang w Magazynie WM i WMM.
 # WM 1.16.25: data ostatniej fizycznej zmiany stanu surowca w Magazynie.
 # WM 1.16.24: zdjęcia półproduktów w szczegółach mobilnego zlecenia.
 # WM 1.16.23: wybór arkuszy Excel, potwierdzenie roku i status odczytu.
@@ -114,7 +115,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.16.25"
+__version__ = "1.16.26"
 
 
 def get_version() -> str:

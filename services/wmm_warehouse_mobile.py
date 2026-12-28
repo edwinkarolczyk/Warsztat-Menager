@@ -85,6 +85,7 @@ def _with_receipts(
             if isinstance(event, dict) and event.get("typ") == "KOREKTA_STANU"
         ][:50] if isinstance(corrections, list) else []
         row["can_adjust_stock"] = bool(key)
+        row["can_adjust_bars"] = bool(key) and str(row.get("jednostka") or "").strip().casefold() == "mm"
         canonical = items.get(key) if isinstance(items, dict) else None
         if isinstance(canonical, dict):
             row["reserved_stock"] = _current_stock(canonical.get("rezerwacje", 0))
@@ -257,7 +258,7 @@ def receive_existing_material(
 
 def correct_existing_material(
     impl: Any, base_loader: WarehouseLoader, item_id: str,
-    payload: dict[str, Any], author: str,
+    payload: dict[str, Any], author: str, *, bar_mode: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     request_id = str(payload.get("request_id") or "").strip()
     if not re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", request_id):
@@ -267,6 +268,9 @@ def correct_existing_material(
         raise ValueError("Podaj powód korekty (do 500 znaków).")
     if payload.get("expected_stock") is None:
         raise ValueError("Brak stanu wyświetlonego w podglądzie.")
+    bars = payload.get("bars") if bar_mode else None
+    if bar_mode and not isinstance(bars, list):
+        raise ValueError("Podaj liczbę i długość sztang.")
     stock = payload.get("stock")
     try:
         qty = float(str(stock).replace(",", "."))
@@ -287,7 +291,7 @@ def correct_existing_material(
     key = _item_id(master)
     correction = adjust_actual_stock(
         key, qty, current_stock=0, user=author, reason=reason,
-        expected_stock=payload["expected_stock"], request_id=request_id,
+        expected_stock=payload["expected_stock"], request_id=request_id, bars=bars,
         existing_item=lambda: next((row for row in base_loader() if _item_id(row) == key), None),
     )
     updated = _find_existing(_with_receipts(impl, base_loader), key)
@@ -296,7 +300,7 @@ def correct_existing_material(
     return updated, correction
 
 
-def _correct_from_session(handler: Any, impl: Any, loader: WarehouseLoader, item_id: str, payload: dict) -> None:
+def _correct_from_session(handler: Any, impl: Any, loader: WarehouseLoader, item_id: str, payload: dict, *, bar_mode: bool = False) -> None:
     session_id = str(handler.headers.get("X-WMM-Session") or "").strip()
     user = impl._touch_session(session_id)
     if not isinstance(user, dict):
@@ -307,7 +311,7 @@ def _correct_from_session(handler: Any, impl: Any, loader: WarehouseLoader, item
         return
     actor = str(user.get("login") or user.get("name") or "").strip()
     try:
-        item, correction = correct_existing_material(impl, loader, item_id, payload, actor)
+        item, correction = correct_existing_material(impl, loader, item_id, payload, actor, bar_mode=bar_mode)
         handler._send(200, {"ok": True, "item": item, "correction": correction})
     except StockCorrectionRequiresSettlement as exc:
         # WMM 0.5.45 replaces a 409 with its own stale-stock message.
@@ -346,15 +350,16 @@ def install(impl: Any) -> None:
         path = urlparse(self.path).path
         if path == "/api/v1/warehouse/catalog":
             return catalog_request(self, impl, "POST", self._read_json())
-        match = impl.re.fullmatch(r"/api/v1/warehouse/([^/]+)/(receive|adjust)", path)
+        match = impl.re.fullmatch(r"/api/v1/warehouse/([^/]+)/(receive|adjust|adjust-bars)", path)
         if not match:
             return original_do_post(self)
 
         payload = self._read_json()
         if not self._require_pairing_key():
             return None
-        if match.group(2) == "adjust":
-            return _correct_from_session(self, impl, base_loader, unquote(match.group(1)), payload)
+        if match.group(2) != "receive":
+            return _correct_from_session(self, impl, base_loader, unquote(match.group(1)), payload,
+                                         bar_mode=match.group(2) == "adjust-bars")
         try:
             item, receipt = receive_existing_material(
                 impl,

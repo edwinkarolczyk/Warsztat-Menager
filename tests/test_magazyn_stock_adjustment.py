@@ -105,3 +105,27 @@ def test_newer_pz_wins_over_old_manual_stock_adjustment(tmp_path, monkeypatch):
     }
     adjustment.overlay_actual_states({"SUR-001": item})
     assert item["stan"] == 13
+
+
+def test_desktop_stocktake_converts_bars_and_formats_large_values():
+    from types import SimpleNamespace
+    from gui_magazyn_stock_adjustment import StockAdjustmentDialog, _display
+
+    def var(value):
+        return SimpleNamespace(get=lambda: value)
+
+    dialog = StockAdjustmentDialog.__new__(StockAdjustmentDialog)
+    dialog.var_mode = var("bars")
+    dialog.var_count = var("3")
+    dialog.var_length = var("6")
+    assert dialog._stock_input() == (18000, [{"count": 3, "length_mm": 6000}])
+    assert _display(12300000, "mm") == "12300 m"
+    assert _display(6000000, "mm") == "6000 m"
+    dialog.var_count = var("0")
+    assert dialog._stock_input()[0] == 0
+    dialog.var_mode = var("m")
+    dialog.var_metres = var("2,5")
+    assert dialog._stock_input() == (2500, None)
+    dialog.var_mode = var("raw")
+    dialog.var_stock = var("6000")
+    assert dialog._stock_input() == ("6000", None)
