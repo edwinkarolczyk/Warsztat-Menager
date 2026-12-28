@@ -1514,6 +1514,10 @@ class MagazynBOM(ttk.Frame):
             row_actions, text="Zmień ilość…", command=self._edit_bom_qty, state="disabled",
         )
         self.pr_bom_edit_qty.pack(side="left", padx=(0, 6))
+        self.pr_bom_open_card = ttk.Button(
+            row_actions, text="Otwórz kartę", command=self._open_selected_bom_card, state="disabled",
+        )
+        self.pr_bom_open_card.pack(side="left", padx=(0, 6))
         ttk.Button(row_actions, text="Usuń ze składu", command=self._remove_bom_row).pack(side="left")
         picker_filter = ttk.Frame(bom_box)
         picker_filter.grid(row=1, column=0, columnspan=4, sticky="w", pady=(2, 0))
@@ -1589,7 +1593,38 @@ class MagazynBOM(ttk.Frame):
         self._refresh_semi_selector()
 
     def _update_bom_qty_button(self) -> None:
-        self.pr_bom_edit_qty.configure(state="normal" if self.pr_bom_tree.selection() else "disabled")
+        state = "normal" if self.pr_bom_tree.selection() else "disabled"
+        self.pr_bom_edit_qty.configure(state=state)
+        self.pr_bom_open_card.configure(state=state)
+
+    def _open_selected_bom_card(self):
+        tree = self.pr_bom_tree
+        selected = tree.selection()
+        if len(selected) != 1:
+            return
+        code = str(tree.item(selected[0], "values")[-1])
+        open_in_planista = getattr(self.master, "_wm_open_semiproduct", None)
+        if callable(open_in_planista):
+            open_in_planista(code)
+        elif self.open_semiproduct_card(code):
+            self.nb.select(self.tree_pp.master)
+
+    def open_semiproduct_card(self, code):
+        """Open an existing editable card by its technical ID, not display name."""
+        tree = self.tree_pp
+        iid = next((row for row in tree.get_children() if str(tree.item(row, "values")[-1]) == code), "")
+        if not iid:
+            messagebox.showwarning("Półprodukty", f"Półprodukt {code} nie jest już dostępny w kartotece.", parent=self)
+            return False
+        same_draft = self.pp_draft.pending and self.pp_draft.identity == code
+        if self.pp_draft.pending and not same_draft and not self.pp_draft.confirm_discard():
+            return False
+        tree.selection_set(iid)
+        tree.focus(iid)
+        tree.see(iid)
+        if not same_draft:
+            self._on_pp_select()
+        return True
 
     def _edit_bom_qty_cell(self, event):
         tree = self.pr_bom_tree
@@ -1597,10 +1632,15 @@ class MagazynBOM(ttk.Frame):
             return None
         column = tree.identify_column(event.x)
         iid = tree.identify_row(event.y)
-        if iid and column and tree.column(column, "id") == "ilosc":
-            tree.selection_set(iid)
-            self._edit_bom_qty()
-            return "break"
+        if iid and column:
+            column_id = tree.column(column, "id")
+            if column_id in {"ilosc", "nazwa"}:
+                tree.selection_set(iid)
+                if column_id == "ilosc":
+                    self._edit_bom_qty()
+                else:
+                    self._open_selected_bom_card()
+                return "break"
         return None
 
     def _edit_bom_qty(self) -> None:

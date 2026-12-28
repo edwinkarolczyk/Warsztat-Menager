@@ -333,6 +333,7 @@ class PlanistaPanel(ttk.Frame):
             host = ttk.Frame(self.nb)
             self.nb.add(host, text=label)
             self._catalog_hosts[label] = host
+        self._catalog_hosts["Produkty"]._wm_open_semiproduct = self._open_catalog_semiproduct
 
         self.nb.bind("<<NotebookTabChanged>>", self._on_tab_changed)
         self._build_orders(self.orders_tab)
@@ -829,8 +830,28 @@ class PlanistaPanel(ttk.Frame):
             self._order_calendar.refresh()
             return
         if label in self._CATALOG_TABS:
-            self._load_catalog(label)
+            # A link already loaded and selected the exact card before switching.
+            # Do not rebuild its list again on the resulting tab-change event.
+            if getattr(self, "_prepared_semiproduct_tab", False) and label == "Półprodukty":
+                self._prepared_semiproduct_tab = False
+            else:
+                self._load_catalog(label)
             self._apply_catalog_presentation(self._catalog_hosts[label])
+
+    def _open_catalog_semiproduct(self, code):
+        host = self._catalog_hosts["Półprodukty"]
+        editor = next((child for child in host.winfo_children()
+                       if callable(getattr(child, "open_semiproduct_card", None))), None)
+        if editor is None or not editor.pp_draft.pending:
+            self._load_catalog("Półprodukty")
+            editor = next((child for child in host.winfo_children()
+                           if callable(getattr(child, "open_semiproduct_card", None))), None)
+        if editor is None:
+            messagebox.showwarning("Półprodukty", "Nie udało się otworzyć kartoteki.", parent=self)
+            return
+        if editor.open_semiproduct_card(code) and self.nb.select() != str(host):
+            self._prepared_semiproduct_tab = True
+            self.nb.select(host)
 
     def confirm_leave_catalog(self):
         for host in self._catalog_hosts.values():
