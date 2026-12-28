@@ -38,7 +38,7 @@ from gui_magazyn_autobind import (
     ensure_magazyn_kreator_binding,
     register_magazyn_widgets,
 )
-from rc1_magazyn_fix import ensure_magazyn_toolbar_once
+from rc1_magazyn_fix import _open_selected_pz, ensure_magazyn_toolbar_once
 from gui_magazyn_kreator_bind import invoke_creator_from_magazyn
 
 try:
@@ -264,93 +264,86 @@ def _add_orders_button(toolbar: ttk.Frame, owner):
 
 @ensure_magazyn_toolbar_once
 def build_magazyn_toolbar(toolbar: ttk.Frame, owner):
-    ttk.Label(toolbar, text="Sekcja:", style="WM.TLabel").pack(side="left", padx=(0, 6))
-    owner.cbo_section = ttk.Combobox(
-        toolbar,
-        textvariable=owner._filter_section,
-        values=WAREHOUSE_SECTIONS,
-        state="readonly",
-        width=15,
-    )
-    owner.cbo_section.pack(side="left", padx=(0, 10))
+    toolbar.columnconfigure(0, weight=1)
+    filters = ttk.Frame(toolbar, style="WM.TFrame")
+    filters.grid(row=0, column=0, sticky="w")
+    actions = ttk.Frame(toolbar, style="WM.TFrame")
+    actions.grid(row=0, column=1, sticky="e")
+
+    selectors = ttk.Frame(filters, style="WM.TFrame")
+    selectors.grid(row=0, column=0, sticky="w")
+    search = ttk.Frame(filters, style="WM.TFrame")
+    search.grid(row=0, column=1, sticky="w")
+    ttk.Label(selectors, text="Sekcja:", style="WM.TLabel").pack(side="left", padx=(0, 4))
+    owner.cbo_section = ttk.Combobox(selectors, textvariable=owner._filter_section,
+        values=WAREHOUSE_SECTIONS, state="readonly", width=13)
+    owner.cbo_section.pack(side="left", padx=(0, 8))
     owner.cbo_section.bind("<<ComboboxSelected>>", lambda _e: owner._apply_filters())
 
-    ttk.Label(toolbar, text="Typ:", style="WM.TLabel").pack(side="left", padx=(0, 6))
-    owner.cbo_typ = ttk.Combobox(
-        toolbar,
-        textvariable=owner._filter_typ,
-        state="readonly",
-        width=22,
-    )
-    owner.cbo_typ.pack(side="left", padx=(0, 10))
+    ttk.Label(selectors, text="Typ:", style="WM.TLabel").pack(side="left", padx=(0, 4))
+    owner.cbo_typ = ttk.Combobox(selectors, textvariable=owner._filter_typ, state="readonly", width=14)
+    owner.cbo_typ.pack(side="left", padx=(0, 8))
     owner.cbo_typ.bind("<<ComboboxSelected>>", lambda _e: owner._apply_filters())
 
-    ttk.Label(toolbar, text="Szukaj (Nazwa/Rozmiar):", style="WM.TLabel").pack(
-        side="left", padx=(0, 6)
-    )
-    owner.ent_q = ttk.Entry(
-        toolbar, textvariable=owner._filter_query, width=28
-    )
-    owner.ent_q.pack(side="left", padx=(0, 6))
+    ttk.Label(search, text="Szukaj:", style="WM.TLabel").pack(side="left", padx=(0, 4))
+    owner.ent_q = ttk.Entry(search, textvariable=owner._filter_query, width=19)
+    owner.ent_q.pack(side="left")
     owner.ent_q.bind("<KeyRelease>", lambda _e: owner._apply_filters())
+    owner.ent_q.bind("<Escape>", lambda _e: owner._clear_filters())
+    clear = ttk.Button(search, text="×", width=3, command=owner._clear_filters)
+    clear_slot = ttk.Frame(search, width=34)
+    clear_slot.pack(side="left")
+    clear.pack(in_=clear_slot)
+    def update_clear(*_):
+        active = bool(owner._filter_query.get()) or any(
+            var.get() not in ("", "(wszystkie)") for var in (owner._filter_section, owner._filter_typ)
+        )
+        if active:
+            clear.pack(in_=clear_slot)
+        else:
+            clear.pack_forget()
+    for var in (owner._filter_section, owner._filter_typ, owner._filter_query):
+        token = var.trace_add("write", update_clear)
+        filters.bind("<Destroy>", lambda _e, v=var, t=token: v.trace_remove("write", t), add="+")
+    update_clear()
 
-    _add_orders_button(toolbar, owner)
-
-    btn_orders_prefill = ttk.Button(
-        toolbar,
-        text="Zamów brakujące",
-        command=lambda: _open_orders_for_shortages(owner),
+    ttk.Button(actions, text="↻ Odśwież", command=owner.refresh).pack(side="left", padx=3)
+    owner._wm_pz_toolbar_button = ttk.Button(
+        actions, text="Przyjmij", command=lambda: _open_selected_pz(owner)
     )
-    btn_orders_prefill.pack(side="left", padx=(6, 0))
-
-    btn_creator = ttk.Button(toolbar, text="Kreator zleceń")
-    btn_creator.configure(command=owner._quick_add_to_orders)
-    btn_creator.pack(side="left", padx=4)
-    owner.btn_creator = btn_creator
-
-    ttk.Button(
-        toolbar,
-        text="Rezerwuj",
-        command=owner._rez_do_polproduktu,
-        style="WM.Side.TButton",
-    ).pack(side="right", padx=(0, 6))
-    ttk.Button(
-        toolbar,
-        text="Edytuj",
-        command=owner._edit_selected_item,
-        style="WM.Side.TButton",
-    ).pack(side="right", padx=(0, 6))
+    owner._wm_pz_toolbar_button.pack(side="left", padx=3)
     if str(getattr(owner, "user_role", "") or "").strip().casefold() == "brygadzista":
-        ttk.Button(
-            toolbar,
-            text="Stan faktyczny",
-            command=owner._adjust_selected_stock,
-            style="WM.Side.TButton",
-        ).pack(side="right", padx=(0, 6))
-    ttk.Button(
-        toolbar,
-        text="Dodaj",
-        command=owner._add_item,
-        style="WM.Side.TButton",
-    ).pack(side="right", padx=(0, 6))
-    ttk.Button(
-        toolbar,
-        text="Zwolnij rez.",
-        command=owner._rez_release,
-        style="WM.Side.TButton",
-    ).pack(side="right", padx=(0, 6))
-    ttk.Button(
-        toolbar,
-        text="Wyczyść",
-        command=owner._clear_filters,
-        style="WM.Side.TButton",
-    ).pack(side="right")
-    ttk.Button(
-        toolbar,
-        text="Odśwież",
-        command=owner.refresh,
-        style="WM.Side.TButton",
-    ).pack(side="right", padx=(0, 6))
+        ttk.Button(actions, text="Stan faktyczny", command=owner._adjust_selected_stock).pack(side="left", padx=3)
+
+    more = ttk.Menubutton(actions, text="Więcej ⋯")
+    menu = tk.Menu(more, tearoff=0)
+    more.configure(menu=menu)
+    menu.add_command(label="Nowa pozycja", command=owner._add_item)
+    menu.add_command(label="Edytuj pozycję", command=owner._edit_selected_item)
+    menu.add_separator()
+    menu.add_command(label="Rezerwuj", command=owner._rez_do_polproduktu)
+    menu.add_command(label="Zwolnij rezerwację", command=owner._rez_release)
+    menu.add_separator()
+    menu.add_command(label="Kreator zleceń", command=owner._quick_add_to_orders)
+    menu.add_command(label="Zamów brakujące", command=lambda: _open_orders_for_shortages(owner))
+    more.pack(side="left", padx=3)
+
+    # Natural widths account for Windows scaling and the current theme.
+    def place(event=None):
+        width = event.width if event else toolbar.winfo_width()
+        controls_need = selectors.winfo_reqwidth() + search.winfo_reqwidth()
+        search_row = int(width < controls_need)
+        if search.grid_info().get("row") != search_row:
+            search.grid_configure(row=search_row, column=0 if search_row else 1,
+                                  pady=(4, 0) if search_row else 0)
+        need = controls_need + actions.winfo_reqwidth() + 8
+        target = 0 if width >= need else 1
+        if actions.grid_info().get("row") != target:
+            actions.grid_configure(row=target, column=1 if target == 0 else 0,
+                                   sticky="e" if target == 0 else "w",
+                                   pady=(4, 0) if target else 0)
+    toolbar.bind("<Configure>", place, add="+")
+    toolbar.after_idle(place)
 
 
 def _role_rank(role: str) -> int:

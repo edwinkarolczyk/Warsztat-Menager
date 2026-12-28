@@ -193,6 +193,13 @@ def _save_ops(lb: tk.Listbox) -> None:
 
 
 def _next_code(existing, prefix: str) -> str:
+    existing = set(existing)
+    if prefix == "SUR":
+        from warehouse_legacy_removal import removed_material_ids
+        try:
+            existing.update(removed_material_ids())
+        except (RuntimeError, OSError):
+            pass  # the surrounding catalog flow handles unreadable stock independently
     rx = re.compile(rf"^{re.escape(prefix)}[-_]?(\d+)$", re.IGNORECASE)
     maximum = 0
     used = {str(value).strip().casefold() for value in existing}
@@ -721,10 +728,16 @@ class MagazynBOM(ttk.Frame):
         self.s_vars["liczba_sztang"].trace_add("write", lambda *_: self._recalc_raw_total())
         self.s_vars["dlugosc_sztangi_mm"].trace_add("write", lambda *_: self._recalc_raw_total())
         self.s_vars["rodzaj"].trace_add("write", lambda *_: self._update_raw_dimension_label())
+        self._raw_stock_status = tk.StringVar()
+        ttk.Label(form, textvariable=self._raw_stock_status, wraplength=420).grid(
+            row=8, column=0, columnspan=3, sticky="w", padx=4, pady=(6, 2)
+        )
         form.columnconfigure(1, weight=1)
         self._new_surowiec()
 
     def _new_surowiec(self) -> None:
+        if hasattr(self, "_raw_stock_status"):
+            self._raw_stock_status.set("")
         for var in self.s_vars.values():
             var.set("")
         self.s_vars["kod"].set(_next_code(self.model.surowce.keys(), "SUR"))
@@ -809,6 +822,9 @@ class MagazynBOM(ttk.Frame):
             return
         code = str(self.tree_sr.item(sel[0], "values")[-1])
         rec = self.model.surowce.get(code, {})
+        if hasattr(self, "_raw_stock_status"):
+            from warehouse_legacy_removal import planner_stock_status
+            self._raw_stock_status.set(planner_stock_status(code))
         self.s_vars["kod"].set(code)
         self.s_vars["nazwa"].set(rec.get("nazwa", ""))
         self.s_vars["rodzaj"].set(self._raw_kind_catalog_key(rec.get("rodzaj", "")))

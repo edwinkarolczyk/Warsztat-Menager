@@ -1,3 +1,4 @@
+# WM 1.16.27: kompaktowy pasek i sprzątanie samodzielnych wpisów Magazynu.
 # WM 1.16.26: korekta i zapis spisu sztang w Magazynie WM i WMM.
 # WM 1.16.25: data ostatniej fizycznej zmiany stanu surowca w Magazynie.
 # WM 1.16.24: zdjęcia półproduktów w szczegółach mobilnego zlecenia.
@@ -115,7 +116,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.16.26"
+__version__ = "1.16.27"
 
 
 def get_version() -> str:

@@ -22,6 +22,7 @@ except Exception:
 
 import logika_magazyn as LM
 from ui_context_help import add_help_button
+from warehouse_legacy_removal import removal_preview, remove_standalone_material, removed_material_ids
 
 
 SECTION_TO_TYPE = {
@@ -160,8 +161,13 @@ def _next_item_id(items: dict, section: str) -> str:
     prefix = SECTION_TO_PREFIX.get(section, "MAG")
     rx = re.compile(rf"^{re.escape(prefix)}[-_]?(\d+)$", re.IGNORECASE)
     maximum = 0
-    used = {str(key).strip().casefold() for key in (items or {}).keys()}
-    for key in (items or {}).keys():
+    keys = set(items or {})
+    try:
+        keys.update(removed_material_ids())
+    except (RuntimeError, OSError):
+        pass
+    used = {str(key).strip().casefold() for key in keys}
+    for key in keys:
         match = rx.match(str(key).strip())
         if match:
             maximum = max(maximum, int(match.group(1)))
@@ -221,6 +227,11 @@ class MagazynEditDialog:
         self.data = _safe_load()
         self.items = self.data.setdefault("items", {})
         self.item = self.items.get(item_id, {}) if item_id is not None else {}
+        if not self.is_new and not self.item:
+            try:
+                self.item = LM.load_magazyn().get("items", {}).get(item_id, {})
+            except (RuntimeError, OSError):
+                pass
         self.is_raw = (not self.is_new) and _is_raw_item(self.item)
         self.is_linked_raw = self.is_raw and bool(self.item.get("powiazanie_planista"))
 
@@ -464,6 +475,37 @@ class MagazynEditDialog:
         add_help_button(btns, HELP["pz"]).pack(side="right", padx=(3, 0))
         ttk.Button(btns, text="Anuluj", command=self.win.destroy).pack(side="right", padx=(8, 0))
         add_help_button(btns, HELP["cancel"]).pack(side="right", padx=(3, 0))
+        if self._removal_role() == "brygadzista":
+            ttk.Button(frm, text="Usuń z Magazynu…", command=self._remove_legacy).grid(
+                row=15, column=0, columnspan=3, sticky="w", pady=(8, 0)
+            )
+
+    def _removal_role(self):
+        return str(getattr(self.master, "user_role", "") or "").strip().casefold()
+
+    def _remove_legacy(self):
+        try:
+            path, record = removal_preview(self.item_id)
+            ok = messagebox.askyesno(
+                "Usuń z Magazynu",
+                f"Usunąć wpis: {record.get('nazwa') or self.item_id} [{self.item_id}]?"
+                f"\n\nŹródło: Magazyn WM — {path}"
+                "\nKatalog Planisty, historia ruchów i zlecenia pozostaną bez zmian."
+                "\nNiezapisane zmiany tego formularza zostaną odrzucone.",
+                default=messagebox.NO, parent=self.win,
+            )
+            if not ok:
+                return
+            author = str(getattr(self.master, "user_login", "") or "")
+            remove_standalone_material(self.item_id, role=self._removal_role(), author=author,
+                                       expected_path=path, expected_record=record)
+        except (ValueError, RuntimeError, OSError, TimeoutError) as exc:
+            messagebox.showwarning("Usuń z Magazynu", str(exc), parent=self.win)
+            return
+        self.win.destroy()
+        if callable(self.on_saved):
+            self.on_saved(self.item_id)
+
 
     def _sync_raw_edit_mode(self):
         if not self.is_raw:
