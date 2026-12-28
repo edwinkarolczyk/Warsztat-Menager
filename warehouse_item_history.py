@@ -151,7 +151,7 @@ def _rows_from_sources(sources):
     return rows
 
 
-def read_item_history(item_id, *, warehouse_path: Path, orders_dir: Path, default_unit=""):
+def read_item_history(item_id, *, warehouse_path: Path, orders_dir: Path | None, default_unit=""):
     """Return independent stock/reservation lists plus the names of unreadable sources."""
     warehouse_path = Path(warehouse_path)
     unreadable = []
@@ -187,7 +187,7 @@ def read_item_history(item_id, *, warehouse_path: Path, orders_dir: Path, defaul
     for row in rows:
         oid = row["order_id"]
         if oid and not row["ref"]:
-            if oid not in refs and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", oid):
+            if orders_dir is not None and oid not in refs and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", oid):
                 order = read(Path(orders_dir) / f"{oid}.json", dict)
                 refs[oid] = _text(order, "zlec_wew")
             row["ref"] = refs.get(oid, "") or f"WM {oid}"
@@ -202,6 +202,29 @@ def read_item_history(item_id, *, warehouse_path: Path, orders_dir: Path, defaul
     for group in (movements, reservations):
         group.sort(key=sort_key, reverse=True)
     return movements, reservations, sorted(set(unreadable))
+
+
+def latest_stock_change(item_id, *, warehouse_path: Path, now=None):
+    """Read the latest dated physical quantity change, not reservations or edits to the card."""
+    now = datetime.now().astimezone() if now is None else now
+    changes, _, _ = read_item_history(item_id, warehouse_path=warehouse_path, orders_dir=None)
+    for row in changes:
+        date = _date(row["ts"])
+        before, after = row["before"], row["after"]
+        changed = before != after if before is not None and after is not None else row["qty"] not in (0, None)
+        if changed and date is not None and date.timestamp() <= now.timestamp():
+            return date
+    return None
+
+
+def stock_change_caption(date, *, now=None):
+    if date is None:
+        return "Ostatnia zmiana stanu: brak zapisanej daty"
+    now = datetime.now().astimezone() if now is None else now
+    date = date.astimezone(now.tzinfo) if date.tzinfo else date
+    days = max(0, (now.date() - date.date()).days)
+    age = {0: "dzisiaj", 1: "wczoraj"}.get(days, f"{days} dni temu")
+    return f"Ostatnia zmiana stanu: {age} ({date:%d.%m.%Y})"
 
 
 def history_display_values(row, *, reservation=False):

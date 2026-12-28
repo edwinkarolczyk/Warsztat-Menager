@@ -98,6 +98,7 @@ def _stock_files_revision():
     paths = (
         warehouse, Path(LM._surowce_path()), Path(LM._polprodukty_path()),
         warehouse.with_name("stany.json"), warehouse.with_name("przyjecia.json"),
+        warehouse.with_name("magazyn_history.json"),
     )
     revision = []
     for path in paths:
@@ -832,8 +833,11 @@ class MagazynFrame(ttk.Frame):
     def _poll_stock_files(self):
         self._stock_refresh_job = None
         try:
-            if self.winfo_viewable() and _stock_files_revision() != self._stock_revision:
-                self.refresh()
+            if self.winfo_viewable():
+                if _stock_files_revision() != self._stock_revision:
+                    self.refresh()
+                else:
+                    self._show_stock_change_age()
         except Exception as exc:
             wm_err("gui.magazyn", "auto-refresh failed", exc)
         finally:
@@ -896,6 +900,8 @@ class MagazynFrame(ttk.Frame):
             highlightthickness=0,
         )
         self._forecast_bar.pack(anchor="w")
+        self._stock_change_label = ttk.Label(forecast_frame)
+        self._stock_change_label.pack(anchor="w", pady=(5, 0))
         self.tree.bind("<<TreeviewSelect>>", lambda _evt: self._show_stock_forecast(), add="+")
 
         # Nagłówki
@@ -974,6 +980,7 @@ class MagazynFrame(ttk.Frame):
     def refresh(self):
         # Migawka przed odczytem: zapis równoległy zostanie wykryty w następnym cyklu.
         revision = _stock_files_revision()
+        self._stock_change_cache = {}
         yview = self.tree.yview()
         items, order = _load_data()
 
@@ -1039,9 +1046,23 @@ class MagazynFrame(ttk.Frame):
         self._show_stock_forecast()
         self._stock_revision = revision
 
+    def _show_stock_change_age(self):
+        from warehouse_item_history import latest_stock_change, stock_change_caption
+
+        code, item = _get_selected_item(self)
+        label = ""
+        if item and _warehouse_section(item) == "Surowce":
+            if code not in self._stock_change_cache:
+                self._stock_change_cache[code] = latest_stock_change(
+                    code, warehouse_path=Path(LM._warehouse_path()),
+                )
+            label = stock_change_caption(self._stock_change_cache[code])
+        self._stock_change_label.configure(text=label)
+
     def _show_stock_forecast(self):
         if not hasattr(self, "_forecast_bar"):
             return
+        self._show_stock_change_age()
         self._forecast_bar.delete("all")
         code, item = _get_selected_item(self)
         forecast = getattr(self, "_forecasts", {}).get(code)

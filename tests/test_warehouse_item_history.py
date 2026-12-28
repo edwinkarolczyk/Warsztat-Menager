@@ -137,7 +137,18 @@ def test_history_opens_from_selected_warehouse_row_with_two_tabs(history_files, 
         monkeypatch.setattr(gui, "_load_data", lambda: ({"SUR-004": {**raw, "stan": 80000}}, ["SUR-004"]))
         frame = gui.MagazynFrame(root)
         frame.pack(fill="both", expand=True)
+        assert frame._stock_change_label.cget("text") == ""
         frame.tree.selection_set(frame.tree.get_children()[0])
+        frame.tree.event_generate("<<TreeviewSelect>>")
+        assert "20.12.2026" in frame._stock_change_label.cget("text")
+        journal = warehouse.with_name("magazyn_history.json")
+        rows = json.loads(journal.read_text(encoding="utf-8"))
+        rows.append({"item_id": "SUR-004", "op": "PZ", "qty": 1, "ts": "2026-12-21T11:00:00"})
+        _write(journal, rows)
+        root.update()
+        frame._stop_stock_refresh(type("Event", (), {"widget": frame})())
+        frame._poll_stock_files()
+        assert "21.12.2026" in frame._stock_change_label.cget("text")
 
         def children(widget):
             yield widget
@@ -150,9 +161,43 @@ def test_history_opens_from_selected_warehouse_row_with_two_tabs(history_files, 
         tabs = next(w for w in children(window) if isinstance(w, ttk.Notebook))
         assert [tabs.tab(tab, "text") for tab in tabs.tabs()] == ["Ruchy magazynowe", "Rezerwacje"]
         trees = [w for w in children(tabs) if isinstance(w, ttk.Treeview)]
-        assert [len(w.get_children()) for w in trees] == [6, 2]
+        assert [len(w.get_children()) for w in trees] == [7, 2]
         assert "Stan przed" == trees[0].heading("before", "text")
         assert "before" not in trees[1]["columns"]
-        assert trees[0].item(trees[0].get_children()[0], "values")[6] == "ZW-12/26"
+        assert trees[0].item(trees[0].get_children()[1], "values")[6] == "ZW-12/26"
     finally:
         root.destroy()
+
+
+def test_latest_stock_change_ignores_reservations_other_cards_and_equal_counts(history_files):
+    from datetime import datetime
+    from warehouse_item_history import latest_stock_change, stock_change_caption
+
+    warehouse, _, _ = history_files
+    journal = warehouse.with_name("magazyn_history.json")
+    rows = json.loads(journal.read_text(encoding="utf-8"))
+    rows.extend([
+        {"item_id": "SUR-004", "op": "RESERVE", "qty": 1000, "ts": "2027-01-01T10:00:00"},
+        {"item_id": "SUR-004", "op": "ADJUST", "stan_przed": 80000, "stan_po": 80000,
+         "ts": "2027-01-01T12:00:00"},
+        {"item_id": "OTHER", "op": "PZ", "qty": 1000, "ts": "2027-01-01T14:00:00"},
+        {"item_id": "SUR-004", "op": "RW", "qty": 1000, "ts": "2027-01-05T14:00:00"},
+    ])
+    _write(journal, rows)
+    now = datetime(2027, 1, 1, 18)
+    date = latest_stock_change("SUR-004", warehouse_path=warehouse, now=now)
+    assert date == datetime(2026, 12, 20, 14)
+    assert stock_change_caption(date, now=now) == "Ostatnia zmiana stanu: 12 dni temu (20.12.2026)"
+    assert latest_stock_change("MISSING", warehouse_path=warehouse, now=now) is None
+    assert stock_change_caption(None).endswith("brak zapisanej daty")
+
+
+def test_stock_change_caption_today_and_yesterday():
+    from datetime import datetime, timedelta, timezone
+    from warehouse_item_history import stock_change_caption
+
+    now = datetime(2026, 12, 28, 12, tzinfo=timezone(timedelta(hours=1)))
+    assert "dzisiaj (28.12.2026)" in stock_change_caption(
+        datetime(2026, 12, 27, 23, 30, tzinfo=timezone.utc), now=now,
+    )
+    assert "wczoraj (27.12.2026)" in stock_change_caption(datetime(2026, 12, 27, 23), now=now)
