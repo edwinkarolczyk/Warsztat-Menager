@@ -148,7 +148,42 @@ class DiagnosticsTests(unittest.TestCase):
         issue = next(x for x in report["issues"] if x["code"] == "POSSIBLE_ORPHAN")
         assert issue["severity"] == "warning"
         assert "0099" in issue["object_id"]
-        assert "200" in issue["message"]
+        comparison = issue["reservation_comparison"]
+        assert comparison["history"] == {
+            "reserved": "500", "released": "300", "balance": "200", "events": 2,
+        }
+        assert comparison["current"] == {
+            "physical": "60000", "reserved_all": "1000", "available": "59000", "unit": "mm",
+        }
+        assert comparison["order_link_confirmed"] is False
+        assert issue["warehouse_item_id"] == "SUR1"
+        from gui_diagnostics import report_text
+        summary = report_text(report)
+        assert "Saldo: 200" in summary and "Zarezerwowane łącznie: 1000 mm" in summary
+
+    def test_orphan_comparison_does_not_invent_current_state_for_catalog_only_card(self):
+        data = self.data
+        mag = data / "magazyn"
+        write(mag / "magazyn.json", {"items": {}})
+        write(mag / "magazyn_history.json", [
+            {"item_id": "SUR1", "op": "RESERVE", "qty": 500, "comment": "zlecenie:0099"},
+        ])
+        before = snapshot(data)
+        issue = next(x for x in run(data)["issues"] if x["code"] == "POSSIBLE_ORPHAN")
+        assert issue["reservation_comparison"]["current"] is None
+        assert snapshot(data) == before
+
+    def test_orphan_comparison_skips_retained_archived_order_and_balanced_history(self):
+        data = self.data
+        archived = json.loads(order(data).read_text())
+        archived.update(id="0099", archiwum={"data": "2026-12-01"})
+        write(data / "zlecenia" / "0099.json", archived)
+        write(data / "magazyn" / "magazyn_history.json", [
+            {"item_id": "SUR1", "op": "RESERVE", "qty": 500, "comment": "zlecenie:0099"},
+            {"item_id": "SUR1", "op": "RESERVE", "qty": 500, "comment": "zlecenie:0090"},
+            {"item_id": "SUR1", "op": "UNRESERVE", "qty": 500, "comment": "usuniecie:0090"},
+        ])
+        assert "POSSIBLE_ORPHAN" not in codes(run(data))
 
 
     def test_batch_ledger_checks_sequence_and_aggregate(self):
@@ -353,6 +388,15 @@ class DiagnosticDisplayTests(unittest.TestCase):
             for child in widget.winfo_children():
                 yield from children(child)
 
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        data = make_data(Path(directory.name))
+        write(data / "magazyn" / "magazyn_history.json", [
+            {"item_id": "SUR1", "op": "RESERVE", "qty": 500, "comment": "zlecenie:000002"},
+        ])
+        report["issues"] += run(data)["issues"]
+        calls = []
+        root._wm_open_module = lambda *a, **k: calls.append((a, k)) or True
         with patch.object(gui, "scan_runtime", lambda: report):
             gui.open_diagnostics(root, root, login="test", rola="brygadzista")
             until = time.monotonic() + 2
@@ -364,7 +408,7 @@ class DiagnosticDisplayTests(unittest.TestCase):
                     break
                 time.sleep(0.02)
 
-            key, _ = tree.get_children()
+            key, _, orphan = tree.get_children()
             self.assertEqual(tree.set(key, "object"), "0055 / SUR-030")
             tree.selection_set(key)
             root.update()
@@ -375,3 +419,28 @@ class DiagnosticDisplayTests(unittest.TestCase):
             button.invoke()
             self.assertIn("0055 / SUR-030", root.clipboard_get())
             self.assertFalse(root.clipboard_get().startswith("{"))
+
+            open_card = next(w for w in children(root) if isinstance(w, ttk.Button)
+                             and w["text"] == "Otwórz kartę surowca")
+            self.assertFalse(open_card.winfo_viewable())
+            tree.selection_set(orphan)
+            root.update()
+            self.assertTrue(open_card.winfo_viewable())
+            self.assertTrue(any("Saldo: 500" in w["text"] for w in children(root)
+                                if isinstance(w, ttk.Label)))
+            self.assertTrue(any("59000 mm" in w["text"] for w in children(root)
+                                if isinstance(w, ttk.Label)))
+            open_card.invoke()
+            self.assertEqual(calls, [(("magazyn", "SUR1"), {"exact": True, "open_card": True})])
+            tree.selection_set(key)
+            root.update()
+            self.assertFalse(open_card.winfo_viewable())
+
+    def test_selected_warehouse_card_opens_same_editor_as_double_click(self):
+        import gui_magazyn as warehouse
+
+        warehouse_panel = SimpleNamespace(_selected_item_id=lambda: "SUR-001",
+                                          refresh=lambda: None)
+        with patch.object(warehouse, "open_edit_dialog") as open_editor:
+            assert warehouse.MagazynFrame.open_selected_card(warehouse_panel)
+        assert open_editor.call_args.args == (warehouse_panel, "SUR-001")

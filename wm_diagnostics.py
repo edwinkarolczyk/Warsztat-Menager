@@ -12,7 +12,7 @@ from planista_order_parts import validate_parts
 from warehouse_material_suggestions import material_suggestions
 
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 AREAS = {
     "sources": "Spójność źródeł WM/WMM",
     "orders": "Zlecenia",
@@ -34,7 +34,7 @@ NEXT_STEPS = {
     "SEMI_CATALOG_UNCHECKED": "Sprawdź katalog polprodukty oraz starszą kartotekę Magazynu w aktywnym folderze danych WM.",
     "CATALOG_UNCHECKED": "Sprawdź, czy kartoteka surowców daje się odczytać i nie ma w niej powtórzonych ID.",
     "ORPHANS_UNCHECKED": "Najpierw sprawdź brakujące lub uszkodzone źródło opisane w tym raporcie, potem powtórz skan.",
-    "POSSIBLE_ORPHAN": "Porównaj z historią surowca i zleceniami archiwalnymi; nie zwalniaj rezerwacji automatycznie.",
+    "POSSIBLE_ORPHAN": "Porównaj historię z bieżącym stanem karty i archiwum zleceń. Łączna rezerwacja karty nie potwierdza przypisania do tego zlecenia.",
     "POSSIBLE_DUPLICATE": "Otwórz Magazyn → Sugestie surowców. Porównaj jednostkę, wymiar i materiał przed decyzją.",
     "INVALID_JSON": "Sprawdź wskazany plik lub jego kopię zapasową. Skan nie naprawia ani nie zastępuje plików.",
 }
@@ -75,10 +75,10 @@ class Report:
         self.checked = Counter()
         self.incomplete = set()
 
-    def add(self, area, severity, code, object_id, message):
+    def add(self, area, severity, code, object_id, message, **details):
         self.items.append(dict(
             area=area, severity=severity, code=code,
-            object_id=str(object_id), message=message,
+            object_id=str(object_id), message=message, **details,
         ))
         step = next_step_for(area, code)
         if step:
@@ -416,7 +416,28 @@ def _check_stock(report, canonical, raw, semis, states, semi_definitions_only):
     return cards
 
 
-def _check_reservations(report, orders, cards, raw, history, *, orders_complete,
+def _reservation_comparison(order_id, code, totals, persisted_row):
+    reserved, released, count = totals
+    current = None
+    if persisted_row is not None:
+        physical = _number(persisted_row.get("stan", persisted_row.get("ilosc")))
+        booked = _number(persisted_row.get("rezerwacje"))
+        unit = unit_key(persisted_row.get("jednostka"))
+        if unit and physical is not None and physical >= 0 and booked is not None and booked >= 0:
+            current = {
+                "physical": str(physical), "reserved_all": str(booked),
+                "available": str(max(Decimal(0), physical - booked)), "unit": unit,
+            }
+    return {
+        "order_id": order_id, "material_id": code,
+        "history": {"reserved": str(reserved), "released": str(released),
+                    "balance": str(reserved - released), "events": count},
+        "current": current,
+        "order_link_confirmed": False,
+    }
+
+
+def _check_reservations(report, orders, cards, raw, history, *, canonical, orders_complete,
                         cards_complete):
     for order_id, order in orders.items():
         if order.get("archiwum") or _text(order.get("status")).casefold() in {
@@ -459,7 +480,7 @@ def _check_reservations(report, orders, cards, raw, history, *, orders_complete,
                    "Brak pełnych źródeł do kontroli osieroconych rezerwacji.")
         return
     report.checked["reservations"] += 1
-    balances = defaultdict(Decimal)
+    movements = defaultdict(lambda: [Decimal(0), Decimal(0), 0])
     for row in history:
         if not isinstance(row, dict):
             continue
@@ -469,16 +490,22 @@ def _check_reservations(report, orders, cards, raw, history, *, orders_complete,
         qty = _number(row.get("qty"))
         if (op in {"RESERVE", "UNRESERVE"} and context and code
                 and qty is not None and qty > 0):
-            balances[(context[1], code)] += qty if op == "RESERVE" else -qty
-    for (order_id, code), balance in balances.items():
+            totals = movements[(context[1], code)]
+            totals[0 if op == "RESERVE" else 1] += qty
+            totals[2] += 1
+    for (order_id, code), totals in movements.items():
+        balance = totals[0] - totals[1]
         booked = _number(cards.get(code, {}).get("rezerwacje", 0))
         if order_id not in orders and balance > EPS and booked and booked > 0:
-            # Historical events can be incomplete or trimmed: never assert
-            # that an amount is safe to release automatically.
+            # Neither a positive historical balance nor the card's aggregate
+            # identifies an active reservation for this particular order.
             report.add("reservations", "warning", "POSSIBLE_ORPHAN",
                        f"{order_id} / {code}",
-                       f"Historia wskazuje {balance:g} niezbilansowanej rezerwacji "
-                       "nieistniejącego zlecenia. Sprawdź ręcznie.")
+                       "Historia ma dodatnie saldo rezerwacji dla zlecenia "
+                       "nieodnalezionego w zapisanych danych. Sprawdź ręcznie.",
+                       reservation_comparison=_reservation_comparison(
+                           order_id, code, totals, canonical.get(code)),
+                       **({"warehouse_item_id": code} if code in canonical or code in raw else {}))
 
 
 def scan(data_dir, *, peer_data_dir=None, warehouse_path=None,
@@ -562,7 +589,7 @@ def scan(data_dir, *, peer_data_dir=None, warehouse_path=None,
     else:
         report.add("duplicates", "unchecked", "CATALOG_UNCHECKED", "",
                    "Niepełna kartoteka surowców.")
-    _check_reservations(report, orders, cards, raw, history,
+    _check_reservations(report, orders, cards, raw, history, canonical=canonical,
                         orders_complete=orders_complete,
                         cards_complete=cards_complete)
     try:

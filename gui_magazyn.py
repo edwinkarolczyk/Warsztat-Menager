@@ -1288,6 +1288,10 @@ class MagazynFrame(ttk.Frame):
         open_edit_dialog(self, None, on_saved=lambda _id=None: self.refresh())
 
     def _edit_selected_item(self):
+        self.open_selected_card()
+
+    def open_selected_card(self) -> bool:
+        """Same card as the regular double-click; opening alone saves nothing."""
         item_id = self._selected_item_id()
         if not item_id:
             messagebox.showinfo(
@@ -1295,8 +1299,9 @@ class MagazynFrame(ttk.Frame):
                 "Najpierw wybierz pozycję magazynową do edycji.",
                 parent=self,
             )
-            return
+            return False
         open_edit_dialog(self, item_id, on_saved=lambda _id=item_id: self.refresh())
+        return True
 
     def _adjust_selected_stock(self):
         if str(self.user_role or "").strip().casefold() != "brygadzista":

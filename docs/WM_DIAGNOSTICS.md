@@ -1,4 +1,4 @@
-# WM Diagnostics 0.4.0 (tylko odczyt)
+# WM Diagnostics 0.5.0 (tylko odczyt)
 
 W panelu WM wybierz **Diagnostyka** (brygadzista lub administrator).
 Skanowanie uruchamia się po otwarciu widoku i nie blokuje GUI. Można je
@@ -28,6 +28,17 @@ zapisane na dysku, nie stan kontrolek lub pamięci podręcznej urządzenia.
 Porównanie metadanych plików pozwala odrzucić wynik, jeśli źródła zmieniły
 się podczas skanowania; nie jest to transakcyjna migawka całego systemu.
 Jeśli dane się zmieniły, należy powtórzyć skan.
+
+## Zmiany 0.5.0
+
+- Ostrzeżenie o potencjalnie osieroconej rezerwacji pokazuje obok siebie
+  saldo historii zlecenia i aktualny stan, dostępność oraz sumę wszystkich
+  rezerwacji z zapisanej karty Magazynu. Brak danych nie jest zastępowany
+  zerem, a ilości z historii nie dostają domyślnej jednostki.
+- **Otwórz kartę surowca** przechodzi do Magazynu według ID i uruchamia
+  standardową kartę, o ile użytkownik ma dostęp do modułu. Skan i
+  przejście nie zwalniają rezerwacji i nie zmieniają ilości.
+- **Kopiuj skrót** oraz pełny JSON zawierają obie części porównania.
 
 ## Zmiany 0.4.0
 

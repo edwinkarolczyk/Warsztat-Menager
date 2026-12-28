@@ -18,6 +18,24 @@ def ordered_issues(report):
     return sorted(report["issues"], key=lambda issue: ranks.get(issue["severity"], 3))
 
 
+def comparison_text(comparison):
+    history = comparison["history"]
+    historical = (
+        f"Zarezerwowano: {history['reserved']}  |  Zwolniono: {history['released']}\n"
+        f"Saldo: {history['balance']} ({history['events']} wpisów; bez ustalonej jednostki)"
+    )
+    current = comparison["current"]
+    if current is None:
+        warehouse = "Brak pełnego zapisu stanu i rezerwacji na karcie Magazynu."
+    else:
+        unit = current["unit"]
+        warehouse = (
+            f"Stan: {current['physical']} {unit}  |  Dostępne: {current['available']} {unit}\n"
+            f"Zarezerwowane łącznie: {current['reserved_all']} {unit}"
+        )
+    return historical, warehouse
+
+
 def report_text(report):
     counts = report["summary"]
     lines = [
@@ -30,6 +48,11 @@ def report_text(report):
         lines.append(
             f"{STATUS[issue['severity']]} · {AREAS[issue['area']]}{name}: {issue['message']}"
         )
+        comparison = issue.get("reservation_comparison")
+        if comparison:
+            historical, warehouse = comparison_text(comparison)
+            lines.extend(("  Historia zlecenia: " + historical.replace("\n", "; "),
+                          "  Karta Magazynu w chwili skanu: " + warehouse.replace("\n", "; ")))
         if issue.get("next_step"):
             lines.append("  Co zrobić: " + issue["next_step"])
     if not report["issues"]:
@@ -92,6 +115,32 @@ def open_diagnostics(root, parent, login=None, rola=None):
     detail = ttk.Label(panel, text="", wraplength=800, justify="left")
     detail.pack(fill="x", pady=6)
 
+    comparison_panel = ttk.Frame(panel)
+    comparison_labels = []
+    for column, title in enumerate(("Historia zlecenia", "Karta Magazynu w chwili skanu")):
+        comparison_panel.columnconfigure(column, weight=1, uniform="comparison")
+        box = ttk.LabelFrame(comparison_panel, text=title, padding=6)
+        box.grid(row=0, column=column, padx=(0, 6), sticky="nsew")
+        box.columnconfigure(0, weight=1)
+        label = ttk.Label(box, text="", justify="left", wraplength=280)
+        label.grid(row=0, column=0, sticky="new")
+        box.bind("<Configure>", lambda event, target=label:
+                 target.configure(wraplength=max(80, event.width - 18)))
+        comparison_labels.append(label)
+
+    def open_material():
+        issue = selected_issue()
+        item_id = issue.get("warehouse_item_id") if issue else None
+        navigate = getattr(root, "_wm_open_module", None)
+        if item_id and callable(navigate):
+            if not navigate("magazyn", item_id, exact=True, open_card=True):
+                messagebox.showinfo("Diagnostyka", f"Nie można otworzyć karty {item_id}. "
+                                    "Sprawdź, czy karta nadal istnieje i masz dostęp do Magazynu.",
+                                    parent=root)
+
+    material_button = ttk.Button(comparison_panel, text="Otwórz kartę surowca",
+                                 command=open_material)
+    material_button.grid(row=1, column=0, columnspan=2, sticky="w", pady=4)
     state = {"report": None, "running": False}
     results = Queue()
     issue_rows = {}
@@ -100,6 +149,7 @@ def open_diagnostics(root, parent, login=None, rola=None):
         tree.delete(*tree.get_children())
         issue_rows.clear()
         detail.configure(text="")
+        comparison_panel.pack_forget()
         report = state["report"]
         if report is None:
             return
@@ -113,13 +163,27 @@ def open_diagnostics(root, parent, login=None, rola=None):
             ))
             issue_rows[row_id] = issue
 
-    def show_detail(_event=None):
+    def selected_issue():
         selected = tree.selection()
-        issue = issue_rows.get(selected[0]) if selected else None
+        return issue_rows.get(selected[0]) if selected else None
+
+    def show_detail(_event=None):
+        issue = selected_issue()
         if not issue:
+            detail.configure(text="")
+            comparison_panel.pack_forget()
             return
         step = issue.get("next_step")
         detail.configure(text=issue["message"] + (f"\nCo zrobić: {step}" if step else ""))
+        comparison = issue.get("reservation_comparison")
+        if comparison:
+            for label, value in zip(comparison_labels, comparison_text(comparison)):
+                label.configure(text=value)
+            comparison_panel.pack(fill="x")
+            active = issue.get("warehouse_item_id") and callable(getattr(root, "_wm_open_module", None))
+            material_button.configure(state="normal" if active else "disabled")
+        else:
+            comparison_panel.pack_forget()
 
     tree.bind("<<TreeviewSelect>>", show_detail)
     filter_box.bind("<<ComboboxSelected>>", render_issues)
