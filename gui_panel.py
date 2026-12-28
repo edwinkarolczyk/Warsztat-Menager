@@ -1833,6 +1833,17 @@ def uruchom_panel(root, login, rola):
 
             shown_modules.append(key)
 
+        # Diagnostics is a read-only system view for authorized roles.
+        from wm_diagnostics import permitted
+        if login and permitted(normalized_role):
+            from gui_diagnostics import open_diagnostics
+            ttk.Button(
+                side,
+                text="Diagnostyka",
+                style="WM.Side.TButton",
+                command=lambda: otworz_panel(open_diagnostics, "Diagnostyka"),
+            ).pack(padx=10, pady=6, fill="x")
+
         hidden_modules = [module for module in all_sidebar_keys if module not in shown_modules]
         log_akcja(
             f"[PANEL][ACCESS] login={login} shown={_format_modules(shown_modules)} "

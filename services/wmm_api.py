@@ -314,5 +314,14 @@ if not getattr(_impl, "_WMM_PLANISTA_MOBILE_V1", False):
         _impl.logger.exception("[WMM API] nie udało się uruchomić mobilnego postępu Planisty")
 
 
+if not getattr(_impl, "_WMM_DIAGNOSTICS_V1", False):
+    try:
+        from services.wmm_diagnostics import install as _install_wmm_diagnostics
+
+        _install_wmm_diagnostics(_impl)
+    except Exception:
+        _impl.logger.exception("[WMM API] nie udało się uruchomić diagnostyki")
+
+
 # Zachowaj dotychczasowy publiczny moduł i wszystkie jego symbole.
 sys.modules[__name__] = _impl
