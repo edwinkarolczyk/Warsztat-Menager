@@ -101,7 +101,10 @@ def test_toolbar_wraps_and_card_delete_confirms_source(store, monkeypatch):
         root = tk.Tk()
     except tk.TclError as exc:
         pytest.skip(str(exc))
-    path, _ = store
+    path, data_root = store
+    sets = data_root / "zlecenia" / "sets.json"
+    sets.parent.mkdir()
+    sets.write_text('{"id":"one"}\n{"id":"two"}\n', encoding="utf-8-sig")
     root.geometry("1200x600")
     toolbar = ttk.Frame(root)
     toolbar.pack(fill="x")
@@ -226,4 +229,44 @@ def test_explicit_configured_bom_is_not_excluded_by_filename(store, monkeypatch)
     configured = put(root / "produkty" / "smart_switch_list.json", {"material": "SUR-009"})
     monkeypatch.setattr(legacy, "get_path", lambda name: str(configured))
     with pytest.raises(ValueError, match="Wpis jest używany"):
+        legacy.removal_preview("SUR-009")
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_legacy_sets_json_checks_all_complete_records(store, linked):
+    path, root = store
+    sets = root / "zlecenia" / "archiwum" / "sets.json"
+    sets.parent.mkdir(parents=True)
+    records = [{"id": "set-a"}, {"id": "set-b", "materials": ["SUR-009"] if linked else []}]
+    sets.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8-sig")
+    before = sets.read_bytes()
+    if linked:
+        with pytest.raises(ValueError, match="Wpis jest używany w pliku sets.json"):
+            legacy.removal_preview("SUR-009")
+        assert "SUR-009" in LM.load_magazyn()["items"]
+    else:
+        remove(*legacy.removal_preview("SUR-009"))
+        assert "SUR-009" not in LM.load_magazyn()["items"]
+    assert sets.read_bytes() == before
+
+
+def test_damaged_tail_is_not_ignored_and_shows_exact_file(store):
+    path, root = store
+    tail = root / "zlecenia" / "sets.json"
+    tail.parent.mkdir()
+    tail.write_text('{"id":"one"}\n{"material":', encoding="utf-8")
+    before = path.read_bytes()
+    with pytest.raises(RuntimeError, match=r"Nie można odczytać sets.json") as error:
+        legacy.removal_preview("SUR-009")
+    assert str(tail) in str(error.value)
+    assert path.read_bytes() == before
+
+
+def test_configured_single_json_source_rejects_extra_records(store, monkeypatch):
+    _, root = store
+    configured = root / "produkty" / "sets.json"
+    configured.parent.mkdir()
+    configured.write_text('{}\n{}', encoding="utf-8")
+    monkeypatch.setattr(legacy, "get_path", lambda name: str(configured))
+    with pytest.raises(RuntimeError, match="Extra data"):
         legacy.removal_preview("SUR-009")

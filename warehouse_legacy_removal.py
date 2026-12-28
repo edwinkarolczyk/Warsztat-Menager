@@ -10,14 +10,37 @@ from machine_file_guard import warehouse_transaction_lock
 from magazyn_stock_adjustment import _write_json_atomic
 
 
-def _read_json(path, default):
-    """Allow a Windows UTF-8 signature without ignoring unreadable references."""
+def _json_records(text):
+    """Check all objects in a legacy JSON stream, never just the first one."""
+    decoder = json.JSONDecoder()
+    records = []
+    pos = 0
+    while pos < len(text):
+        while pos < len(text) and text[pos] in " \t\n\r":
+            pos += 1
+        if pos == len(text):
+            break
+        record, pos = decoder.raw_decode(text, pos)
+        if not isinstance(record, (dict, list)):
+            raise ValueError("Znaleziona dodatkowa wartość nie jest rekordem JSON.")
+        records.append(record)
+    return records
+
+
+def _read_json(path, default, *, multiple=False):
+    """Accept Windows encoding and complete legacy objects in discovered documents."""
     try:
-        return json.loads(path.read_text(encoding="utf-8-sig"))
+        text = path.read_text(encoding="utf-8-sig")
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError as exc:
+            if not multiple or exc.msg != "Extra data":
+                raise
+            return _json_records(text)
     except FileNotFoundError:
         return default
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise RuntimeError(f"Nie można odczytać {path.name}: {exc}") from exc
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"Nie można odczytać {path.name}: {exc}\nPlik: {path}") from exc
 
 
 def _key(value):
@@ -116,19 +139,22 @@ def _validate(path, item_id):
             raise ValueError("Stan faktyczny musi wynosić 0.")
     root = Path(LM._root_data_dir())
     from logika_zakupy import PENDING_ORDERS_PATH
-    paths = {Path(LM._polprodukty_path()), root / "zamowienia_oczekujace.json",
-             PENDING_ORDERS_PATH}
+    explicit_sources = {Path(LM._polprodukty_path()), root / "zamowienia_oczekujace.json",
+                        PENDING_ORDERS_PATH}
+    discovered = set()
     for dirname in ("polprodukty", "produkty", "zlecenia", "dyspozycje", "zamowienia"):
         # This auxiliary switch list is not a WM product/order/dispatch record.
         # Only skip discovery by filename; explicitly configured sources remain strict.
-        paths.update(p for p in (root / dirname).glob("**/*.json")
+        discovered.update(p for p in (root / dirname).glob("**/*.json")
                      if p.name.casefold() != "smart_switch_list.json")
-        paths.add(root / (dirname + ".json"))
+        explicit_sources.add(root / (dirname + ".json"))
     bom = get_path("bom.file")
     if bom:
-        paths.add(Path(bom))
-    for candidate in sorted(paths):
-        if _has_id(_read_json(candidate, None), key):
+        explicit_sources.add(Path(bom))
+    explicit_resolved = {p.resolve() for p in explicit_sources}
+    for candidate in sorted(explicit_sources | discovered):
+        payload_refs = _read_json(candidate, None, multiple=candidate.resolve() not in explicit_resolved)
+        if _has_id(payload_refs, key):
             raise ValueError(f"Wpis jest używany w pliku {candidate.name}.")
     return payload, record
 
