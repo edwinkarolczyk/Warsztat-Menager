@@ -26,6 +26,7 @@
 # Zasada: minimalne modyfikacje, bez naruszania istniejących API.
 
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -605,6 +606,46 @@ def _bar_length_mm(item: dict) -> float:
     return 0.0
 
 
+def _warehouse_length_mm(quantity, unit):
+    unit = str(unit or "").strip().casefold().rstrip(".")
+    if unit in {"m", "mb", "m.b", "metr", "metry", "metrów"}:
+        return quantity * 1000
+    if unit in {"mm", "milimetr", "milimetry", "milimetrów"}:
+        return quantity
+    return None
+
+
+def _stock_length_label(quantity_mm):
+    if abs(quantity_mm) < 1000:
+        return f"{_format_warehouse_number(quantity_mm)} mm"
+    # Preserve the precision of fractional millimetres when displaying metres.
+    metres = f"{quantity_mm / 1000:,.6f}".rstrip("0").rstrip(".")
+    return metres.replace(",", " ").replace(".", ",") + " m"
+
+
+def _stock_bars_label(quantity_mm, bar_length_mm):
+    if not quantity_mm:
+        return "0"
+    equivalent = quantity_mm / bar_length_mm
+    if 0 < equivalent < 0.0005:
+        return "<0,001"
+    if -0.0005 < equivalent < 0:
+        return ">−0,001"
+    return "≈" + _format_warehouse_number(equivalent)
+
+
+def _stock_quantity_label(quantity, unit, bar_length_mm):
+    length = _warehouse_length_mm(quantity, unit)
+    if length is None or not math.isfinite(length):
+        return _format_warehouse_number(quantity) if math.isfinite(quantity) else "—"
+    length_text = _stock_length_label(length)
+    if bar_length_mm <= 0 or not math.isfinite(bar_length_mm):
+        return length_text
+    bars = _stock_bars_label(length, bar_length_mm)
+    noun = "sztanga" if bars == "≈1" else "sztang"
+    return f"{bars} {noun} ({length_text})"
+
+
 def _format_row(item_id: str, item: dict):
     """Mapowanie rekordu na czytelny stan, sztangi i długość sztangi."""
     sekcja = _warehouse_section(item)
@@ -621,26 +662,25 @@ def _format_row(item_id: str, item: dict):
     jednostka = str(item.get("jednostka") or item.get("jm") or "").strip()
 
     bar_length = _bar_length_mm(item)
-    available_bars = (dostepne / bar_length) if bar_length > 0 else None
+    available_mm = _warehouse_length_mm(dostepne, jednostka)
+    valid_bar = bar_length > 0 and math.isfinite(bar_length) and available_mm is not None
     bars_text = (
-        _format_warehouse_number(available_bars)
-        if available_bars is not None
-        else "-"
+        _stock_bars_label(available_mm, bar_length)
+        if valid_bar and math.isfinite(available_mm) else "-"
     )
     bar_length_text = (
         f"{_format_warehouse_number(bar_length)} mm "
         f"({_format_warehouse_number(bar_length / 1000.0)} m)"
-        if bar_length > 0
-        else "-"
+        if valid_bar else "-"
     )
 
     return (
         item_id,
         nazwa or "-",
         rozmiar or "-",
-        _format_warehouse_number(stan),
-        _format_warehouse_number(rezerwacje),
-        _format_warehouse_number(dostepne),
+        _stock_quantity_label(stan, jednostka, bar_length),
+        _stock_quantity_label(rezerwacje, jednostka, bar_length),
+        _stock_quantity_label(dostepne, jednostka, bar_length),
         bars_text,
         bar_length_text,
         jednostka or "-",
@@ -916,9 +956,9 @@ class MagazynFrame(ttk.Frame):
         self.tree.column("id", width=75, minwidth=70, anchor="w", stretch=False)
         self.tree.column("nazwa", width=210, minwidth=140, anchor="w", stretch=True)
         self.tree.column("rozmiar", width=90, minwidth=80, anchor="w", stretch=False)
-        self.tree.column("stan", width=105, minwidth=90, anchor="center", stretch=False)
-        self.tree.column("rezerwacje", width=120, minwidth=105, anchor="center", stretch=False)
-        self.tree.column("dostepne", width=110, minwidth=95, anchor="center", stretch=False)
+        self.tree.column("stan", width=203, minwidth=90, anchor="center", stretch=False)
+        self.tree.column("rezerwacje", width=203, minwidth=105, anchor="center", stretch=False)
+        self.tree.column("dostepne", width=203, minwidth=95, anchor="center", stretch=False)
         self.tree.column("sztangi_dostepne", width=120, minwidth=105, anchor="center", stretch=False)
         self.tree.column("dl_sztangi", width=165, minwidth=145, anchor="center", stretch=False)
         self.tree.column("jednostka", width=80, minwidth=70, anchor="center", stretch=False)
@@ -928,7 +968,7 @@ class MagazynFrame(ttk.Frame):
         self.tree.heading("#0", text="Rodzaj / wymiar")
         self.tree.column("#0", width=205, minwidth=155, stretch=False)
         self._stock_hbar = ttk.Scrollbar(self, orient="horizontal", command=self.tree.xview)
-        self.tree.configure(xscrollcommand=self._stock_hbar.set)
+        self.tree.configure(xscrollcommand=self._update_stock_xscroll)
 
         # Scrollbar pionowy
         vsb = ttk.Scrollbar(self.tree, orient="vertical", command=self.tree.yview)
@@ -1110,6 +1150,16 @@ class MagazynFrame(ttk.Frame):
         self._configure_stock_view()
         self._apply_filters()
 
+    def _update_stock_xscroll(self, first, last):
+        self._stock_hbar.set(first, last)
+        clipped = float(first) > 0 or float(last) < 1
+        needed = clipped or self._stock_view.get() == "tree"
+        shown = self._stock_hbar.winfo_manager() == "pack"
+        if needed and not shown:
+            self._stock_hbar.pack(fill="x", after=self.tree)
+        elif shown and not needed:
+            self._stock_hbar.pack_forget()
+
     def _configure_stock_view(self):
         grouped = self._stock_view.get() == "tree"
         self.tree.configure(show=("tree", "headings") if grouped else ("headings",))
@@ -1118,6 +1168,7 @@ class MagazynFrame(ttk.Frame):
         else:
             self._stock_hbar.pack_forget()
             self.tree.xview_moveto(0)
+        self.tree.after_idle(lambda: self._update_stock_xscroll(*self.tree.xview()))
 
     def _apply_filters(self):
         from warehouse_material_suggestions import warehouse_search_text

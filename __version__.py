@@ -1,3 +1,4 @@
+# WM 1.16.28: ilości w Magazynie w sztangach oraz metrach lub milimetrach.
 # WM 1.16.27: kompaktowy pasek i sprzątanie samodzielnych wpisów Magazynu.
 # WM 1.16.26: korekta i zapis spisu sztang w Magazynie WM i WMM.
 # WM 1.16.25: data ostatniej fizycznej zmiany stanu surowca w Magazynie.
@@ -116,7 +117,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.16.27"
+__version__ = "1.16.28"
 
 
 def get_version() -> str:
