@@ -1,0 +1,243 @@
+"""Fixtures use the production file contracts, never real data."""
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from services import wmm_diagnostics
+from wm_diagnostics import scan, permitted
+
+
+def write(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value), encoding="utf-8")
+
+
+def make_data(tmp_path):
+    root = tmp_path / "data"
+    (root / "zlecenia").mkdir(parents=True)
+    mag = root / "magazyn"
+    card = {"id": "SUR1", "nazwa": "Profil 40x20",
+            "rodzaj": "Profil", "rozmiar": "40x20",
+            "jednostka": "mm", "dlugosc_sztangi_mm": 6000,
+            "stan": 60000, "rezerwacje": 1000}
+    write(mag / "magazyn.json", {"items": {"SUR1": card}})
+    write(mag / "surowce.json", [card])
+    write(mag / "polprodukty.json", {})
+    write(mag / "stany.json", {"SUR1": {"stan": 60000, "jednostka": "mm"}})
+    write(mag / "magazyn_history.json", [])
+    write(root / "zlecenia" / "0001.json", {
+        "id": "0001", "ilosc": 500, "wykonano": 0, "partie": [250, 250],
+        "status": "nowe", "rezerwacje_surowce": {"SUR1": 1000},
+        "zapotrzebowanie_surowce": {"SUR1": {"ilosc": 1000, "jednostka": "mm"}},
+    })
+    return root
+
+
+def run(root, **kwargs):
+    return scan(root, peer_data_dir=kwargs.get("peer", root),
+                warehouse_path=kwargs.get("warehouse",
+                                          root / "magazyn" / "magazyn.json"))
+
+
+def order(data):
+    return data / "zlecenia" / "0001.json"
+
+
+def codes(report):
+    return {entry["code"] for entry in report["issues"]}
+
+
+def snapshot(root):
+    return {p.relative_to(root): p.read_bytes()
+            for p in root.rglob("*") if p.is_file()}
+
+
+class DiagnosticsTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.data = make_data(Path(temporary.name))
+
+    def test_clean_scan_does_not_change_any_file(self):
+        data = self.data
+        before = snapshot(data)
+        report = run(data)
+        assert report["summary"] == {"ok": 6, "errors": 0,
+                                     "warnings": 0, "unchecked": 0}
+        assert snapshot(data) == before
+        assert report["mode"] == "read_only"
+
+
+    def test_invalid_part_sum_and_unit_mismatch(self):
+        data = self.data
+        row = json.loads(order(data).read_text())
+        row["partie"] = [250, 270]
+        row["zapotrzebowanie_surowce"]["SUR1"]["jednostka"] = "szt"
+        write(order(data), row)
+        report = run(data)
+        assert {"PART_SUM", "UNIT_CONFLICT"} <= codes(report)
+
+
+    def test_unit_alias_and_approved_overproduction(self):
+        data = self.data
+        row = json.loads(order(data).read_text())
+        row.update(wykonano=510, zezwol_nadprodukcja=True)
+        row["zapotrzebowanie_surowce"]["SUR1"]["jednostka"] = "milimetry"
+        write(order(data), row)
+        assert run(data)["issues"] == []
+
+
+    def test_bad_order_file_is_not_renamed_or_ignored(self):
+        data = self.data
+        order(data).write_text("{")
+        before = snapshot(data)
+        report = run(data)
+        assert "INVALID_JSON" in codes(report)
+        assert "ORPHANS_UNCHECKED" in codes(report)
+        assert report["summary"]["unchecked"] > 0
+        assert snapshot(data) == before
+
+
+    def test_missing_catalog_never_proves_missing_card(self):
+        data = self.data
+        (data / "magazyn" / "surowce.json").unlink()
+        row = json.loads(order(data).read_text())
+        row["rezerwacje_surowce"]["UNKNOWN"] = 100
+        write(order(data), row)
+        report = run(data)
+        assert "MISSING_FILE" in codes(report)
+        assert "MISSING_CARD" not in codes(report)
+        assert report["summary"]["unchecked"] > 0
+
+
+    def test_unknown_root_does_not_scan(self):
+        data = self.data
+        report = run(data, peer=data.parent)
+        assert codes(report) == {"ROOT_MISMATCH"}
+        assert report["summary"]["ok"] == 0
+
+
+    def test_missing_card_and_historical_closed_order(self):
+        data = self.data
+        row = json.loads(order(data).read_text())
+        row["rezerwacje_surowce"]["DELETED"] = 100
+        write(order(data), row)
+        assert "MISSING_CARD" in codes(run(data))
+        row["status"] = "zakończone"
+        write(order(data), row)
+        assert "MISSING_CARD" not in codes(run(data))
+
+
+    def test_orphan_warning_uses_net_history_and_not_closed_orders(self):
+        data = self.data
+        hist = data / "magazyn" / "magazyn_history.json"
+        write(hist, [
+            {"item_id": "SUR1", "op": "RESERVE", "qty": 500,
+             "comment": "zlecenie:0099"},
+            {"item_id": "SUR1", "op": "UNRESERVE", "qty": 300,
+             "comment": "usuniecie:0099"},
+            {"item_id": "SUR1", "op": "RESERVE", "qty": 1000,
+             "comment": "zlecenie:0001"},
+        ])
+        report = run(data)
+        issue = next(x for x in report["issues"] if x["code"] == "POSSIBLE_ORPHAN")
+        assert issue["severity"] == "warning"
+        assert "0099" in issue["object_id"]
+        assert "200" in issue["message"]
+
+
+    def test_batch_ledger_checks_sequence_and_aggregate(self):
+        data = self.data
+        row = json.loads(order(data).read_text())
+        row.update(
+            postep_operacji_partii={
+                "PP1": {"plan": [[250, 250], [250, 250], ["cięcie", "wiercenie"]],
+                        "checks": {"2": ["wiercenie"]}},
+            },
+            postep_operacji_polproduktow={"PP1": {"wiercenie": 0}},
+        )
+        write(order(data), row)
+        assert {"BATCH_SEQUENCE", "OPERATION_SEQUENCE", "BATCH_TOTAL"} <= codes(run(data))
+
+
+    def test_concurrent_change_discards_findings(self):
+        data = self.data
+        from wm_diagnostics import Snapshot
+        old = Snapshot.read
+
+        def change(self, area, path, shape, **kwargs):
+            result = old(self, area, path, shape, **kwargs)
+            if path == order(data):
+                path.write_text(json.dumps({"id": "0001", "ilosc": 1}))
+            return result
+
+        with patch.object(Snapshot, "read", change):
+            assert codes(run(data)) == {"DATA_CHANGED"}
+
+
+    def test_stock_quantity_and_duplicate_candidates(self):
+        data = self.data
+        path = data / "magazyn" / "surowce.json"
+        rows = json.loads(path.read_text())
+        rows.append({**rows[0], "id": "SUR2", "stan": -2})
+        write(path, rows)
+        assert {"STOCK_QUANTITY", "POSSIBLE_DUPLICATE"} <= codes(run(data))
+
+
+    def test_role(self):
+        for role, allowed in (("brygadzista", True), ("administrator", True),
+                              ("admin", True), ("operator", False),
+                              ("guest", False), ("", False)):
+            with self.subTest(role=role):
+                assert permitted(role) is allowed
+
+
+    def test_wmm_endpoint_requires_pairing_and_privileged_session(self):
+        data = self.data
+        responses = []
+
+        class Handler:
+            path = "/api/v1/diagnostics"
+            headers = {}
+            paired = True
+
+            def do_GET(self):
+                responses.append("original")
+
+            def _require_pairing_key(self):
+                if not self.paired:
+                    self._send(401, {})
+                return self.paired
+
+            def _send(self, status, payload):
+                responses.append((status, payload))
+
+        sessions = {"op": {"role": "operator"}, "admin": {"role": "brygadzista"}}
+        impl = SimpleNamespace(_WmmHandler=Handler, _touch_session=sessions.get)
+        patcher = patch.object(wmm_diagnostics, "scan_runtime", lambda: run(data))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        wmm_diagnostics.install(impl)
+        wmm_diagnostics.install(impl)
+        handler = Handler()
+        handler.paired = False
+        handler.do_GET()
+        assert responses[-1][0] == 401
+        handler.paired = True
+        handler.do_GET()
+        assert responses[-1][0] == 401
+        handler.headers = {"X-WMM-Session": "op"}
+        handler.do_GET()
+        assert responses[-1][0] == 403
+        handler.headers = {"X-WMM-Session": "admin"}
+        handler.do_GET()
+        assert responses[-1][0] == 200
+        assert responses[-1][1]["mode"] == "read_only"
+        handler.path = "/health"
+        handler.do_GET()
+        assert responses[-1] == "original"

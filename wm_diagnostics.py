@@ -1,0 +1,501 @@
+"""Read-only, shared WM/WMM diagnostics. Never call repairing data loaders."""
+
+from collections import Counter, defaultdict
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
+import json
+from pathlib import Path
+import re
+
+from planista_material_units import conflicting_units, legacy_eye_count, unit_key
+from planista_order_parts import validate_parts
+from warehouse_material_suggestions import material_suggestions
+
+
+VERSION = "0.3.0"
+AREAS = {
+    "sources": "Spójność źródeł WM/WMM",
+    "orders": "Zlecenia",
+    "batches": "Partie produkcyjne",
+    "stock": "Magazyn i jednostki",
+    "reservations": "Rezerwacje",
+    "duplicates": "Powtarzające się surowce",
+}
+EPS = Decimal("0.000001")
+ORDER_CONTEXT = re.compile(
+    r"(?:zlecenie|anulowanie|przeliczenie|usuniecie|wykonanie|"
+    r"rozliczenie-materialu|nadprodukcja(?:-wyrobu)?):([\w.-]+)"
+)
+
+
+def permitted(role):
+    return str(role or "").strip().casefold() in {
+        "brygadzista", "administrator", "admin",
+    }
+
+
+def _number(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        number = Decimal(str(value).replace(",", "."))
+        return number if number.is_finite() and abs(number) <= 10**18 else None
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+
+
+def _text(value):
+    return str(value or "").strip()
+
+
+class Report:
+    def __init__(self):
+        self.items = []
+        self.checked = Counter()
+        self.incomplete = set()
+
+    def add(self, area, severity, code, object_id, message):
+        self.items.append(dict(
+            area=area, severity=severity, code=code,
+            object_id=str(object_id), message=message,
+        ))
+        if severity == "unchecked":
+            self.incomplete.add(area)
+
+    def result(self):
+        sections = []
+        for key, name in AREAS.items():
+            items = [item for item in self.items if item["area"] == key]
+            levels = {item["severity"] for item in items}
+            status = next(
+                (level for level in ("error", "warning", "unchecked")
+                 if level in levels),
+                "ok" if self.checked[key] and key not in self.incomplete
+                else "unchecked",
+            )
+            sections.append(dict(
+                id=key, name=name, status=status,
+                checked=self.checked[key], complete=(
+                    self.checked[key] > 0 and key not in self.incomplete
+                ),
+                issues=len(items),
+            ))
+        count = Counter(item["severity"] for item in self.items)
+        return dict(
+            version=VERSION,
+            scanned_at=datetime.now().astimezone().isoformat(timespec="seconds"),
+            mode="read_only",
+            summary=dict(
+                ok=sum(section["status"] == "ok" for section in sections),
+                errors=count["error"], warnings=count["warning"],
+                unchecked=sum(not section["complete"] for section in sections),
+            ),
+            sections=sections, issues=self.items,
+        )
+
+
+def _unique_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate key")
+        result[key] = value
+    return result
+
+
+def _signature(path):
+    try:
+        stat = path.stat()
+        return stat.st_mtime_ns, stat.st_size, stat.st_ino, stat.st_ctime_ns
+    except FileNotFoundError:
+        return None
+
+
+class Snapshot:
+    """Track every source, including absent files; reject changing snapshots."""
+
+    def __init__(self, report):
+        self.report = report
+        self.signatures = {}
+        self.changed = False
+
+    def read(self, area, path, shape, *, required=True):
+        try:
+            before = self.signatures[path] = _signature(path)
+            if before is None:
+                if required:
+                    self.report.add(area, "unchecked", "MISSING_FILE", path.name,
+                                    "Brak źródła danych.")
+                return None
+            try:
+                value = json.loads(path.read_text(encoding="utf-8-sig"),
+                                   object_pairs_hook=_unique_pairs)
+            finally:
+                if _signature(path) != before:
+                    self.changed = True
+            if not isinstance(value, shape):
+                raise ValueError("format")
+            return value
+        except (json.JSONDecodeError, UnicodeError, ValueError):
+            self.report.add(area, "error", "INVALID_JSON", path.name,
+                            "Nieprawidłowy JSON lub struktura pliku.")
+            self.report.incomplete.add(area)
+        except OSError:
+            self.report.add(area, "unchecked", "READ_FAILED", path.name,
+                            "Nie udało się odczytać źródła danych.")
+        return None
+
+    def stable(self):
+        try:
+            return not self.changed and all(
+                _signature(path) == signature
+                for path, signature in self.signatures.items()
+            )
+        except OSError:
+            return False
+
+
+def _order_files(folder):
+    # zlecenia.json is the legacy list, not an individual Planista order.
+    return sorted(path for path in folder.glob("*.json")
+                  if not path.name.startswith("_")
+                  and path.name.casefold() != "zlecenia.json")
+
+
+def _check_order(report, order_id, order):
+    report.checked["orders"] += 1
+    total = _number(order.get("ilosc"))
+    done = _number(order.get("wykonano", 0))
+    if total is None or total <= 0 or done is None or done < 0:
+        report.add("orders", "error", "ORDER_QUANTITY", order_id,
+                   "Nieprawidłowa ilość zlecona lub wykonana.")
+    elif done > total and order.get("zezwol_nadprodukcja") is not True:
+        report.add("orders", "warning", "OVERPRODUCTION", order_id,
+                   "Wykonano więcej niż zlecono, bez zgody na nadprodukcję.")
+
+    report.checked["batches"] += 1
+    parts = order.get("partie", [])
+    if parts is None:  # older orders can have a null optional split
+        parts = []
+    try:
+        parts = validate_parts(order.get("ilosc"), parts)
+    except ValueError as exc:
+        report.add("batches", "error", "PART_SUM", order_id, str(exc))
+        return
+    ledger = order.get("postep_operacji_partii")
+    if ledger is None:
+        return
+    if not isinstance(ledger, dict):
+        report.add("batches", "error", "BATCH_LEDGER", order_id,
+                   "Zapis operacji partii ma nieprawidłowy format.")
+        return
+    for code, record in ledger.items():
+        try:
+            _check_batch(report, order_id, code, record, parts, order)
+        except (TypeError, ValueError, KeyError, IndexError, AttributeError):
+            report.add("batches", "error", "BATCH_LEDGER",
+                       f"{order_id} / {code}", "Nieprawidłowy zapis partii.")
+
+
+def _check_batch(report, order_id, code, record, parts, order):
+    object_id = f"{order_id} / {code}"
+    frozen, quantities, operations = record["plan"]
+    checks, progress = record["checks"], record.get("progress", {})
+    targets = [_number(qty) for qty in quantities]
+    if (not parts or frozen != parts or len(targets) != len(parts)
+            or any(qty is None or qty < 0 for qty in targets)
+            or not isinstance(operations, list)
+            or any(not isinstance(op, str) or not op for op in operations)
+            or len(set(operations)) != len(operations)
+            or not isinstance(checks, dict) or not isinstance(progress, dict)):
+        raise ValueError("plan")
+    keys = {str(n) for n in range(1, len(parts) + 1)}
+    if not set(checks) <= keys or not set(progress) <= keys:
+        raise ValueError("batch key")
+    operation_totals = defaultdict(Decimal)
+    earlier_incomplete = False
+    for n, target in enumerate(targets, 1):
+        checked, partial = checks.get(str(n), []), progress.get(str(n), {})
+        if (not isinstance(checked, list) or not isinstance(partial, dict)
+                or not set(checked) <= set(operations)
+                or not set(partial) <= set(operations)
+                or set(checked) & set(partial)
+                or len(set(checked)) != len(checked)):
+            raise ValueError("operations")
+        counts = []
+        for op in operations:
+            qty = target if op in checked else _number(partial.get(op, 0))
+            if qty is None or qty < 0 or qty > target:
+                raise ValueError("progress")
+            if op in partial and not 0 < qty < target:
+                raise ValueError("partial")
+            counts.append(qty)
+            operation_totals[op] += qty
+        if earlier_incomplete and any(qty > EPS for qty in counts):
+            report.add("batches", "warning", "BATCH_SEQUENCE", object_id,
+                       f"Partia {n}: postęp przed zakończeniem wcześniejszej.")
+        if target > EPS and any(qty < target - EPS for qty in counts):
+            earlier_incomplete = True
+        if any(b > a + EPS for a, b in zip(counts, counts[1:])):
+            report.add("batches", "error", "OPERATION_SEQUENCE", object_id,
+                       f"Partia {n}: operacja wyprzedza poprzednią.")
+    totals = (order.get("postep_operacji_polproduktow") or {}).get(code, {})
+    made = _number((order.get("wykonano_polprodukty") or {}).get(code, 0))
+    for op, expected in operation_totals.items():
+        recorded = _number(totals.get(op, 0))
+        if recorded is None or made is None:
+            raise ValueError("aggregate")
+        # Same aggregate rule as planista_batch_progress.batch_state.
+        if abs(max(made, recorded) - expected) > EPS:
+            report.add("batches", "warning", "BATCH_TOTAL", object_id,
+                       f"{op}: partie {expected:g}, zapis zbiorczy "
+                       f"{max(made, recorded):g}. Sprawdź przypisanie postępu.")
+
+
+def _catalog(report, raw, filename):
+    rows = raw.items() if isinstance(raw, dict) else enumerate(raw)
+    result = {}
+    for key, row in rows:
+        code = (_text(row.get("id") or row.get("kod"))
+                if isinstance(row, dict) else "")
+        if isinstance(raw, dict) and isinstance(row, dict):
+            if code and code != str(key):
+                report.add("stock", "error", "CARD_ID", str(key),
+                           f"ID karty nie odpowiada kluczowi w {filename}.")
+                report.incomplete.add("stock")
+            code = str(key)
+        if not code or not isinstance(row, dict):
+            report.add("stock", "error", "CARD_FORMAT", filename,
+                       "Karta bez identyfikatora lub nieprawidłowy rekord.")
+            report.incomplete.add("stock")
+            continue
+        if code in result:
+            report.add("stock", "error", "DUPLICATE_ID", code,
+                       f"Powtórzony identyfikator w {filename}.")
+            report.incomplete.add("stock")
+        result[code] = row
+    return result
+
+
+def _unit_warning(report, area, code, saved, current):
+    if not conflicting_units(saved, current):
+        return
+    level = "warning" if legacy_eye_count(saved, current) else "error"
+    report.add(area, level, "UNIT_CONFLICT", code,
+               f"Niezgodne jednostki: {unit_key(saved)} i {unit_key(current)}. "
+               "Nie przeliczano ani nie zmieniano ilości.")
+
+
+def _check_stock(report, canonical, raw, semis, states):
+    # WM gives priority to the canonical card; external definitions are
+    # fallback cards, not additional physical stock.
+    cards = {**semis, **raw, **canonical}
+    for code, card in cards.items():
+        report.checked["stock"] += 1
+        physical = _number(card.get("stan", card.get("ilosc", 0)))
+        booked = _number(card.get("rezerwacje", 0))
+        if physical is None or physical < 0 or booked is None or booked < 0:
+            report.add("stock", "error", "STOCK_QUANTITY", code,
+                       "Ujemny lub nieprawidłowy stan/rezerwacja.")
+        elif booked > physical + EPS:
+            report.add("reservations", "warning", "STOCK_SHORTAGE", code,
+                       "Rezerwacje przekraczają zapisany stan kartoteki.")
+        definition = raw.get(code, {})
+        _unit_warning(report, "stock", code, definition.get("jednostka"),
+                      card.get("jednostka"))
+        if unit_key(definition.get("jednostka")) == "mm":
+            length = _number(definition.get("dlugosc_sztangi_mm",
+                                            definition.get("dlugosc")))
+            if length is None or length <= 0:
+                report.add("stock", "warning", "BAR_LENGTH", code,
+                           "Brak prawidłowej długości sztangi w kartotece.")
+        state = states.get(code)
+        if isinstance(state, dict):
+            _unit_warning(report, "stock", code, state.get("jednostka"),
+                          card.get("jednostka"))
+            if "stan" in state or "ilosc" in state:
+                quantity = _number(state.get("stan", state.get("ilosc")))
+                if quantity is None or quantity < 0:
+                    report.add("stock", "error", "STATE_QUANTITY", code,
+                               "Nieprawidłowy stan faktyczny w stany.json.")
+        elif state is not None:
+            quantity = _number(state)
+            if quantity is None or quantity < 0:
+                report.add("stock", "error", "STATE_QUANTITY", code,
+                           "Nieprawidłowy stan faktyczny w stany.json.")
+    # A missing snapshot row alone is allowed on older installations.
+    return cards
+
+
+def _check_reservations(report, orders, cards, history, *, orders_complete,
+                        cards_complete):
+    for order_id, order in orders.items():
+        if order.get("archiwum") or _text(order.get("status")).casefold() in {
+            "anulowane", "zakończone", "zakonczone", "do akceptacji",
+        }:
+            # Closed orders retain their historical reservation quantities.
+            continue
+        report.checked["reservations"] += 1
+        for field in ("rezerwacje_surowce", "rezerwacje_polprodukty"):
+            mapping = order.get(field) or {}
+            if not isinstance(mapping, dict):
+                report.add("reservations", "error", "RESERVATION_FORMAT",
+                           order_id, f"Nieprawidłowa struktura {field}.")
+                continue
+            for code, quantity in mapping.items():
+                qty = _number(quantity)
+                if qty is None or qty < 0:
+                    report.add("reservations", "error", "RESERVATION_QUANTITY",
+                               f"{order_id} / {code}", "Błędna ilość rezerwacji.")
+                elif qty > 0 and cards_complete and code not in cards:
+                    report.add("reservations", "error", "MISSING_CARD",
+                               f"{order_id} / {code}",
+                               "Rezerwacja wskazuje nieistniejącą kartę.")
+        needs = order.get("zapotrzebowanie_surowce") or {}
+        if isinstance(needs, dict):
+            for code, need in needs.items():
+                if isinstance(need, dict) and code in cards:
+                    _unit_warning(report, "reservations", f"{order_id} / {code}",
+                                  need.get("jednostka"), cards[code].get("jednostka"))
+
+    if history is None or not orders_complete or not cards_complete:
+        report.add("reservations", "unchecked", "ORPHANS_UNCHECKED", "",
+                   "Brak pełnych źródeł do kontroli osieroconych rezerwacji.")
+        return
+    report.checked["reservations"] += 1
+    balances = defaultdict(Decimal)
+    for row in history:
+        if not isinstance(row, dict):
+            continue
+        op = _text(row.get("op")).upper()
+        context = ORDER_CONTEXT.fullmatch(_text(row.get("comment")))
+        code = _text(row.get("item_id"))
+        qty = _number(row.get("qty"))
+        if (op in {"RESERVE", "UNRESERVE"} and context and code
+                and qty is not None and qty > 0):
+            balances[(context[1], code)] += qty if op == "RESERVE" else -qty
+    for (order_id, code), balance in balances.items():
+        booked = _number(cards.get(code, {}).get("rezerwacje", 0))
+        if order_id not in orders and balance > EPS and booked and booked > 0:
+            # Historical events can be incomplete or trimmed: never assert
+            # that an amount is safe to release automatically.
+            report.add("reservations", "warning", "POSSIBLE_ORPHAN",
+                       f"{order_id} / {code}",
+                       f"Historia wskazuje {balance:g} niezbilansowanej rezerwacji "
+                       "nieistniejącego zlecenia. Sprawdź ręcznie.")
+
+
+def scan(data_dir, *, peer_data_dir=None, warehouse_path=None,
+         raw_path=None, semi_path=None):
+    """Scan saved production data only; no files are created or renamed."""
+    report = Report()
+    data = Path(data_dir).resolve()
+    expected_warehouse = data / "magazyn" / "magazyn.json"
+    if (not data.is_dir() or peer_data_dir is None or warehouse_path is None):
+        report.add("sources", "unchecked", "ROOT_UNKNOWN", "",
+                   "Nie można potwierdzić wspólnego katalogu danych WM/WMM.")
+        return report.result()
+    report.checked["sources"] += 1
+    if (Path(peer_data_dir).resolve() != data
+            or Path(warehouse_path).resolve() != expected_warehouse.resolve()
+            or (raw_path is not None and Path(raw_path).resolve() !=
+                (expected_warehouse.parent / "surowce.json").resolve())
+            or (semi_path is not None and Path(semi_path).resolve() !=
+                (expected_warehouse.parent / "polprodukty.json").resolve())):
+        report.add("sources", "error", "ROOT_MISMATCH", "",
+                   "WM, WMM lub Magazyn wskazują różne źródła danych. "
+                   "Pozostałe kontrole pominięto.")
+        return report.result()
+
+    snap = Snapshot(report)
+    orders = {}
+    folder = data / "zlecenia"
+    orders_complete = folder.is_dir()
+    try:
+        paths = _order_files(folder)
+    except OSError:
+        paths, orders_complete = [], False
+    if not orders_complete:
+        report.add("orders", "unchecked", "ORDERS_MISSING", "",
+                   "Brak dostępu do katalogu zleceń.")
+    else:
+        report.checked["orders"] += 1
+        report.checked["batches"] += 1
+    for path in paths:
+        order = snap.read("orders", path, dict)
+        if order is None:
+            orders_complete = False
+            continue
+        order_id = _text(order.get("id")) or path.stem
+        if order_id != path.stem or order_id in orders:
+            report.add("orders", "error", "ORDER_ID", path.name,
+                       "ID zlecenia nie odpowiada plikowi lub jest powtórzone.")
+            orders_complete = False
+        orders[order_id] = order
+        _check_order(report, order_id, order)
+    if not orders_complete:
+        report.incomplete.update({"orders", "batches"})
+
+    mag = expected_warehouse.parent
+    raw_data = snap.read("stock", mag / "surowce.json", (list, dict))
+    semi_data = snap.read("stock", mag / "polprodukty.json", (list, dict))
+    canonical_data = snap.read("stock", expected_warehouse, dict)
+    states = snap.read("stock", mag / "stany.json", dict)
+    history = snap.read("reservations", mag / "magazyn_history.json", list)
+    if canonical_data is not None:
+        canonical_data = canonical_data.get("pozycje", canonical_data.get("items"))
+        if not isinstance(canonical_data, dict):
+            report.add("stock", "error", "CARD_SCHEMA", "magazyn.json",
+                       "Brak prawidłowej kartoteki pozycji.")
+            canonical_data = None
+    raw = _catalog(report, raw_data or [], "surowce.json")
+    semis = _catalog(report, semi_data or [], "polprodukty.json")
+    canonical = _catalog(report, canonical_data or {}, "magazyn.json")
+    cards_complete = (all(x is not None for x in
+                          (raw_data, semi_data, canonical_data))
+                      and "stock" not in report.incomplete)
+    if cards_complete and states is not None:
+        report.checked["stock"] += 1
+    cards = _check_stock(report, canonical, raw, semis, states or {})
+    if not cards_complete or states is None:
+        report.incomplete.add("stock")
+    if raw_data is not None and "stock" not in report.incomplete:
+        report.checked["duplicates"] += len(raw) + 1
+        for hint, a, _, b, _, reason in material_suggestions(raw.items()):
+            if hint == "Możliwy duplikat":
+                report.add("duplicates", "warning", "POSSIBLE_DUPLICATE",
+                           f"{a} / {b}", reason)
+    else:
+        report.add("duplicates", "unchecked", "CATALOG_UNCHECKED", "",
+                   "Niepełna kartoteka surowców.")
+    _check_reservations(report, orders, cards, history,
+                        orders_complete=orders_complete,
+                        cards_complete=cards_complete)
+    try:
+        stable = snap.stable() and paths == _order_files(folder)
+    except OSError:
+        stable = False
+    if not stable:
+        # Never publish apparent corruption from a concurrent write.
+        report = Report()
+        report.add("sources", "unchecked", "DATA_CHANGED", "",
+                   "Dane zmieniły się podczas skanowania. Uruchom je ponownie.")
+    return report.result()
+
+
+def scan_runtime():
+    """Use the same runtime roots as the real WM and WMM modules."""
+    import logika_magazyn as warehouse
+    import zlecenia_logika as orders
+    from services import wmm_api
+
+    try:
+        return scan(orders._data_dir(), peer_data_dir=wmm_api._data_dir(),
+                    warehouse_path=warehouse._warehouse_path(),
+                    raw_path=warehouse._surowce_path(),
+                    semi_path=warehouse._polprodukty_path())
+    except (OSError, RuntimeError, ValueError):
+        report = Report()
+        report.add("sources", "unchecked", "ROOT_UNKNOWN", "",
+                   "Nie można potwierdzić źródeł danych WM/WMM.")
+        return report.result()
