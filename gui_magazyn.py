@@ -778,6 +778,11 @@ class MagazynFrame(ttk.Frame):
         self._filter_section = tk.StringVar(value="(wszystkie)")
         self._filter_typ = tk.StringVar(value="(wszystkie)")
         self._filter_query = tk.StringVar(value="")
+        self._stock_view = tk.StringVar(value="list")
+        self._stock_group_nodes = {}
+        self._stock_open_groups = set()
+        self._stock_search_open = False
+        self._stock_leaf_nodes = {}
 
         self._build_ui()
         _setup_magazyn_autobind(self)
@@ -847,6 +852,11 @@ class MagazynFrame(ttk.Frame):
             style="WM.Side.TButton",
         )
         self._suggestions_button.pack(side="right", padx=(8, 0))
+        view_controls = ttk.Frame(forecast_frame)
+        view_controls.pack(side="right", padx=(8, 0))
+        for button_text, mode in (("Lista", "list"), ("Drzewko", "tree")):
+            ttk.Radiobutton(view_controls, text=button_text, value=mode,
+                            variable=self._stock_view, command=self._switch_stock_view).pack(side="left", padx=3)
         self._forecast_label.pack(anchor="w", pady=(0, 5))
         self._forecast_bar = tk.Canvas(
             forecast_frame, height=_FORECAST_BAR_HEIGHT, width=_FORECAST_BAR_WIDTH,
@@ -882,6 +892,11 @@ class MagazynFrame(ttk.Frame):
         self.tree.column("jednostka", width=80, minwidth=70, anchor="center", stretch=False)
         self.tree.column("typ", width=105, minwidth=90, anchor="w", stretch=False)
         self.tree.column("sekcja", width=110, minwidth=95, anchor="w", stretch=False)
+
+        self.tree.heading("#0", text="Rodzaj / wymiar")
+        self.tree.column("#0", width=205, minwidth=155, stretch=False)
+        self._stock_hbar = ttk.Scrollbar(self, orient="horizontal", command=self.tree.xview)
+        self.tree.configure(xscrollcommand=self._stock_hbar.set)
 
         # Scrollbar pionowy
         vsb = ttk.Scrollbar(self.tree, orient="vertical", command=self.tree.yview)
@@ -926,7 +941,6 @@ class MagazynFrame(ttk.Frame):
     def refresh(self):
         # Migawka przed odczytem: zapis równoległy zostanie wykryty w następnym cyklu.
         revision = _stock_files_revision()
-        selected = self._selected_item_id()
         yview = self.tree.yview()
         items, order = _load_data()
 
@@ -986,15 +1000,8 @@ class MagazynFrame(ttk.Frame):
             self._forecasts, self._forecast_pending = project_stock(self._items_map, list_zlecenia())
         except Exception:
             self._forecasts, self._forecast_pending = {}, False
-        # wypełnij widok z filtrami
         self._apply_filters()
-        if selected:
-            for node in self.tree.get_children(""):
-                if self.tree.set(node, "id") == selected:
-                    self.tree.selection_set(node)
-                    self.tree.focus(node)
-                    break
-        if yview:
+        if yview and self._stock_view.get() != "tree":
             self.tree.yview_moveto(yview[0])
         self._show_stock_forecast()
         self._stock_revision = revision
@@ -1033,28 +1040,48 @@ class MagazynFrame(ttk.Frame):
         self._clear_filters()
 
         wanted_cf = wanted.casefold()
-        for iid in self.tree.get_children(""):
-            try:
-                values = self.tree.item(iid, "values") or ()
-            except Exception:
-                continue
-            candidate = str(values[0] if values else "").strip()
-            if candidate.casefold() != wanted_cf:
-                continue
-            try:
-                self.tree.selection_set(iid)
-                self.tree.focus(iid)
-                self.tree.see(iid)
+        for code in self._stock_leaf_nodes:
+            if str(code).strip().casefold() == wanted_cf:
+                self._restore_stock_selection(code)
                 self.tree.focus_set()
                 return True
-            except Exception:
-                return False
         return False
 
+    def _restore_stock_selection(self, item_id):
+        node = self._stock_leaf_nodes.get(item_id)
+        if not node:
+            return
+        self.tree.selection_set(node)
+        self.tree.focus(node)
+        self.tree.see(node)
+
+    def _switch_stock_view(self):
+        grouped = self._stock_view.get() == "tree"
+        self.tree.configure(show=("tree", "headings") if grouped else ("headings",))
+        if grouped:
+            self._stock_hbar.pack(fill="x", after=self.tree)
+        else:
+            self._stock_hbar.pack_forget()
+            self.tree.xview_moveto(0)
+        self._apply_filters()
+
     def _apply_filters(self):
-        # wyczyść widok
-        for iid in self.tree.get_children():
-            self.tree.delete(iid)
+        from warehouse_material_suggestions import warehouse_search_text
+
+        selected = self._selected_item_id()
+        if not self._stock_search_open:
+            # Nie zapamiętuj automatycznego rozwinięcia gałęzi podczas wyszukiwania.
+            for key, node in self._stock_group_nodes.items():
+                if self.tree.exists(node):
+                    if self.tree.item(node, "open"):
+                        self._stock_open_groups.add(key)
+                    else:
+                        self._stock_open_groups.discard(key)
+        self.tree.delete(*self.tree.get_children())
+        self._stock_group_nodes = {}
+        self._stock_leaf_nodes = {}
+        grouped = self._stock_view.get() == "tree"
+        grouped_raws = []
 
         q = self._filter_query.get().strip().lower()
         cbo = getattr(self, "cbo_typ", None)
@@ -1070,13 +1097,8 @@ class MagazynFrame(ttk.Frame):
         except Exception:
             section = self._filter_section.get()
 
-        # przygotuj regex „q” bezpiecznie (opcjonalne)
-        rx = None
-        if q:
-            try:
-                rx = re.compile(re.escape(q))
-            except Exception:
-                rx = None
+        query = warehouse_search_text(q)
+        self._stock_search_open = bool(query)
 
         for item_id, item in getattr(self, "_all_rows", []):
             # filtr po sekcji roboczej
@@ -1089,17 +1111,10 @@ class MagazynFrame(ttk.Frame):
             if t != "(wszystkie)" and typ_val.lower() != t.lower():
                 continue
 
-            # filtr po szukajce (Nazwa/Rozmiar)
-            nazwa = str(item.get("nazwa", "")).lower()
-            rozmiar = str(item.get("rozmiar", "")).lower()
-            hay = f"{nazwa} {rozmiar}"
-            if q:
-                if rx:
-                    if rx.search(hay) is None:
-                        continue
-                else:
-                    if q not in hay:
-                        continue
+            # Wymiar może być wpisany jako 30×30 albo 30x30.
+            hay = warehouse_search_text(f"{item.get('nazwa', '')} {item.get('rozmiar', '')}")
+            if query and query not in hay:
+                continue
 
             # dodaj wiersz
             forecast = getattr(self, "_forecasts", {}).get(item_id)
@@ -1110,13 +1125,44 @@ class MagazynFrame(ttk.Frame):
             else:
                 level = min(8, round(8 * forecast["fraction"]))
                 summary = f"{'■' * level}{'□' * (8 - level)} {forecast['fraction']:.0%}"
-            node = self.tree.insert("", "end", values=(*_format_row(item_id, item), summary))
-            _tag_low_stock(self, node, item)
+            values = (*_format_row(item_id, item), summary)
+            if grouped and section_val == "Surowce":
+                grouped_raws.append((item_id, item, values))
+            else:
+                self._insert_stock_leaf("", item_id, item, values, grouped)
+        if grouped:
+            self._insert_stock_groups(grouped_raws, bool(query))
+        self._restore_stock_selection(selected)
+        self._show_stock_forecast()
+
+    def _insert_stock_leaf(self, parent, item_id, item, values, grouped):
+        node = self.tree.insert(parent, "end", text=values[1] if grouped else "", values=values)
+        self._stock_leaf_nodes[item_id] = node
+        _tag_low_stock(self, node, item)
+
+    def _insert_stock_groups(self, rows, expand):
+        from gui_magazyn_tree import group_material_rows
+
+        for kind, family, variants in group_material_rows(rows):
+            key = (kind,)
+            family_node = self.tree.insert("", "end", text=family,
+                                           open=expand or key in self._stock_open_groups)
+            self._stock_group_nodes[key] = family_node
+            for dimension, label, cards in variants:
+                key = (kind, dimension)
+                warning = f"  ⚠ kart: {len(cards)}" if dimension and len(cards) > 1 else ""
+                variant_node = self.tree.insert(family_node, "end", text=label + warning,
+                                                open=expand or key in self._stock_open_groups)
+                self._stock_group_nodes[key] = variant_node
+                for item_id, _size, values in cards:
+                    self._insert_stock_leaf(variant_node, item_id, self._items_map[item_id], values, True)
 
     def _on_double_click(self, event):
         row = self.tree.identify_row(event.y)
         if not row:
             return
+        if not self.tree.item(row, "values"):
+            return  # Tk rozwija gałąź domyślną obsługą dwukliku.
         self.tree.selection_set(row)
         self.tree.focus(row)
         self._edit_selected_item()
@@ -1193,7 +1239,8 @@ class MagazynFrame(ttk.Frame):
         sel = self.tree.selection()
         if not sel:
             return None
-        return self.tree.item(sel[0], "values")[0]
+        values = self.tree.item(sel[0], "values")
+        return values[0] if values else None
 
     def _rez_do_polproduktu(self):
         item_id = self._selected_item_id()
@@ -1211,7 +1258,7 @@ class MagazynFrame(ttk.Frame):
 
     def _on_right_click(self, event, menu):
         iid = self.tree.identify_row(event.y)
-        if iid:
+        if iid and self.tree.item(iid, "values"):
             self.tree.selection_set(iid)
             try:
                 menu.tk_popup(event.x_root, event.y_root)

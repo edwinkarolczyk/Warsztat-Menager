@@ -1,3 +1,4 @@
+# WM 1.16.21: drzewko rodzaju i wymiaru surowca w Magazynie.
 # WM 1.16.20: automatyczne porównanie kart i licznik sugestii w Magazynie.
 # WM 1.16.19: podgląd sugestii duplikatów surowców bez zmian w danych.
 # WM 1.16.18: historia ruchów i rezerwacji surowca w Magazynie.
@@ -109,7 +110,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.16.20"
+__version__ = "1.16.21"
 
 
 def get_version() -> str:

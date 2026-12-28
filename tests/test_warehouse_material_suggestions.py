@@ -32,14 +32,14 @@ def test_same_spec_other_name_suggests_comparison_not_merge():
     assert "ujednolicenie nazw" in matches[0][-1]
 
 
-def test_same_name_with_distinct_lengths_units_grades_or_sizes_warns():
+def test_same_name_and_size_with_distinct_lengths_units_or_grades_warns():
     rows = material_suggestions([
         ("1", card("Profil", gatunek="S235")),
-        ("2", card("Profil", size="40x20x3", unit="szt", length=3000, gatunek="S355")),
+        ("2", card("Profil", unit="szt", length=3000, gatunek="S355")),
     ])
     assert len(rows) == 1
     assert rows[0][0] == "Sprawdź różnice"
-    assert "wymiar, jednostka, długość sztangi, gatunek" in rows[0][-1]
+    assert "jednostka, długość sztangi, gatunek" in rows[0][-1]
 
 
 def test_missing_specs_and_generated_names_do_not_count_as_duplicate():
@@ -103,5 +103,86 @@ def test_button_uses_all_raw_cards_but_no_finished_products_or_write(monkeypatch
         root.update()
         assert any(isinstance(w, ttk.Label) and "sztanga [mm]: 6000" in str(w.cget("text"))
                    for w in descendants(window))
+    finally:
+        root.destroy()
+
+
+def test_legacy_drut_name_and_diameter_are_a_pair_but_other_sizes_are_variants():
+    items = [
+        ("drut f8", card("drut", kind="", size="8", unit="mb", length=0)),
+        ("SUR-001", card("Drut – Ø8", kind="Drut", size="Ø8", length=3000)),
+        ("SUR-006", card("Drut", kind="Drut", size="6")),
+        ("SUR-013", card("Drut INOX", kind="Drut", size="8")),
+        ("SUR-017", card("Profil", size="25x25x2")),
+        ("SUR-019", card("Profil", size="30x30x1,5")),
+    ]
+    rows = material_suggestions(items)
+    actual = next(row for row in rows if {row[1], row[3]} == {"drut f8", "SUR-001"})
+    assert actual[0] == "Sprawdź różnice"
+    assert "jednostka" in actual[-1]
+    assert not any("SUR-006" in {r[1], r[3]} or "SUR-017" in {r[1], r[3]} for r in rows)
+
+
+def test_stock_tree_switch_search_and_group_safety(monkeypatch):
+    import tkinter as tk
+    from tkinter import ttk
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        if os.getenv("WM_REQUIRE_TK_TESTS"):
+            pytest.fail(str(exc))
+        pytest.skip(str(exc))
+    try:
+        import gui_magazyn as gui
+        import zlecenia_logika as orders
+
+        cards = {
+            "SUR-017": card("Profil", size="25x25x2"),
+            "SUR-019": card("Profil", size="30x30x1,5"),
+            "drut f8": card("drut", kind="", size="8", unit="mb", length=0, stan=60),
+            "SUR-001": card("Drut – Ø8", kind="Drut", size="Ø8", stan=183000, rezerwacje=183000),
+            "POL-003": {**card("Rurka"), "typ": "półprodukt"},
+        }
+        monkeypatch.setattr(gui, "_stock_files_revision", lambda: ())
+        monkeypatch.setattr(gui, "_load_data", lambda: (deepcopy(cards), list(cards)))
+        monkeypatch.setattr(orders, "list_zlecenia", lambda: [])
+        frame = gui.MagazynFrame(root)
+        frame.pack(fill="both", expand=True)
+        edit_calls = []
+        monkeypatch.setattr(gui, "open_edit_dialog",
+                            lambda _parent, item_id, **_kw: edit_calls.append(item_id))
+        assert len(frame.tree.get_children()) == 5
+        assert frame.focus_object("SUR-019")
+
+        def descendants(widget):
+            yield widget
+            for child in widget.winfo_children():
+                yield from descendants(child)
+
+        buttons = {w.cget("text"): w for w in descendants(frame) if isinstance(w, ttk.Radiobutton)}
+        buttons["Drzewko"].invoke()
+        root.update()
+        assert frame._selected_item_id() == "SUR-019"
+        assert set(frame._stock_group_nodes) >= {("profil",), ("profil", "25x25x2"), ("profil", "30x30x1.5")}
+        pair = frame._stock_group_nodes["drut", "8"]
+        assert "⚠" in frame.tree.item(pair, "text")
+        assert not frame.tree.item(pair, "values")
+        units = {frame.tree.set(child, "jednostka") for child in frame.tree.get_children(pair)}
+        assert units == {"mb", "mm"}
+        frame.tree.selection_set(pair)
+        assert frame._selected_item_id() is None
+        root.update()
+        assert edit_calls == []
+
+        frame._filter_query.set("30×30")
+        frame._apply_filters()
+        assert set(frame._stock_leaf_nodes) == {"SUR-019"}
+        assert all(frame.tree.item(node, "open") for node in frame._stock_group_nodes.values())
+        assert frame.focus_object("SUR-019")
+        frame._edit_selected_item()
+        assert edit_calls == ["SUR-019"]
+        buttons["Lista"].invoke()
+        assert len(frame.tree.get_children()) == 5
+        assert frame._selected_item_id() == "SUR-019"
     finally:
         root.destroy()
