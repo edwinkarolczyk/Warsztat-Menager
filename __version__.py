@@ -1,3 +1,4 @@
+# WM 1.16.32: pomiń obcy plik listy przełączników przy kontroli powiązań surowca.
 # WM 1.16.31: skrót z karty produktu do edycji przypisanego półproduktu.
 # WM 1.16.30: lista sprawdzeń stanu i potwierdzanie spisu z WMM.
 # WM 1.16.29: odczyt JSON z sygnaturą UTF-8 przy usuwaniu starego wpisu.
@@ -120,7 +121,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.16.31"
+__version__ = "1.16.32"
 
 
 def get_version() -> str:

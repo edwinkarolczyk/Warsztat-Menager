@@ -198,3 +198,32 @@ def test_utf8_bom_does_not_make_invalid_json_pass_the_guard(store):
     with pytest.raises(RuntimeError, match="Nie można odczytać manifest.json"):
         legacy.removal_preview("SUR-009")
     assert path.read_bytes() == before
+
+
+def test_unrelated_switch_list_never_blocks_removal_and_is_not_edited(store):
+    path, root = store
+    switch_file = root / "zlecenia" / "import" / "smart_switch_list.json"
+    switch_file.parent.mkdir(parents=True)
+    switch_file.write_bytes(b'["unrelated", ]')
+    remove(*legacy.removal_preview("SUR-009"))
+    assert "SUR-009" not in LM.load_magazyn()["items"]
+    assert switch_file.read_bytes() == b'["unrelated", ]'
+
+
+def test_unreadable_real_order_still_blocks_removal(store):
+    path, root = store
+    order = root / "zlecenia" / "0001.json"
+    order.parent.mkdir(parents=True)
+    order.write_text('{"zapotrzebowanie_surowce":', encoding="utf-8")
+    before = path.read_bytes()
+    with pytest.raises(RuntimeError, match="0001.json"):
+        legacy.removal_preview("SUR-009")
+    assert path.read_bytes() == before
+
+
+def test_explicit_configured_bom_is_not_excluded_by_filename(store, monkeypatch):
+    path, root = store
+    configured = put(root / "produkty" / "smart_switch_list.json", {"material": "SUR-009"})
+    monkeypatch.setattr(legacy, "get_path", lambda name: str(configured))
+    with pytest.raises(ValueError, match="Wpis jest używany"):
+        legacy.removal_preview("SUR-009")

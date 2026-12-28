@@ -119,7 +119,10 @@ def _validate(path, item_id):
     paths = {Path(LM._polprodukty_path()), root / "zamowienia_oczekujace.json",
              PENDING_ORDERS_PATH}
     for dirname in ("polprodukty", "produkty", "zlecenia", "dyspozycje", "zamowienia"):
-        paths.update((root / dirname).glob("**/*.json"))
+        # This auxiliary switch list is not a WM product/order/dispatch record.
+        # Only skip discovery by filename; explicitly configured sources remain strict.
+        paths.update(p for p in (root / dirname).glob("**/*.json")
+                     if p.name.casefold() != "smart_switch_list.json")
         paths.add(root / (dirname + ".json"))
     bom = get_path("bom.file")
     if bom:
