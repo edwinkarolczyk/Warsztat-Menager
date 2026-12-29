@@ -175,13 +175,14 @@ def open_equipment_picker(parent, *, typ, choices, query, selected_id, callback)
     return win
 
 
-def embed_equipment_picker(parent, *, typ, choices, query, selected_id, callback):
+def embed_equipment_picker(parent, *, typ, choices, query, selected_id, callback, selection_callback=None):
     """To samo drzewko i kolory, bez dodatkowego okna oraz potwierdzania wyboru w nim."""
     return _build_equipment_picker(parent, typ=typ, choices=choices, query=query,
-                                   selected_id=selected_id, callback=callback)
+                                   selected_id=selected_id, callback=callback, selection_callback=selection_callback)
 
 
-def _build_equipment_picker(win, *, typ, choices, query, selected_id, callback, close=None):
+def _build_equipment_picker(win, *, typ, choices, query, selected_id, callback, close=None, selection_callback=None):
+    multi = selection_callback is not None
     choices, limited = build_equipment_choices(typ, choices)
     win.columnconfigure(0, weight=1)
     win.rowconfigure(2, weight=1)
@@ -194,7 +195,8 @@ def _build_equipment_picker(win, *, typ, choices, query, selected_id, callback, 
     panel.grid(row=2, column=0, padx=12, sticky="nsew")
     panel.columnconfigure(0, weight=1)
     panel.rowconfigure(0, weight=1)
-    tree = ttk.Treeview(panel, columns=("data", "stan"), style="WM.Treeview", selectmode="browse")
+    tree = ttk.Treeview(panel, columns=("data", "stan"), style="WM.Treeview",
+                        selectmode="extended" if multi else "browse")
     tree.grid(row=0, column=0, sticky="nsew")
     for col, label, width, minimum, stretch in (
         ("#0", "Sprzęt / konkretny wpis", 480, 240, True),
@@ -224,9 +226,18 @@ def _build_equipment_picker(win, *, typ, choices, query, selected_id, callback, 
     actions.grid(row=5, column=0, padx=12, pady=(0, 10), sticky="ew")
     keys = {}
 
+    def targets():
+        chosen = set(tree.selection())
+        return tuple(target for iid, target in keys.items() if iid in chosen)
+
     def selected():
-        selection = tree.selection()
-        return keys.get(selection[0]) if selection else None
+        chosen = tree.selection()
+        focus = tree.focus()
+        return keys.get(focus if focus in chosen else chosen[0]) if chosen else None
+
+    def identity(target):
+        object_id, entry = target
+        return object_id, (entry.kind, entry.id) if entry else None
 
     def advance(_event=None):
         target = selected()
@@ -242,6 +253,8 @@ def _build_equipment_picker(win, *, typ, choices, query, selected_id, callback, 
             button.configure(state="normal" if target else "disabled")
         if not target:
             caption = "Wybierz sprzęt lub jeden z jego aktywnych wpisów."
+        elif multi and len(targets()) > 1:
+            caption = f"Zaznaczono: {len(targets())}. Każda pozycja to osobna dyspozycja."
         elif target[1] is None:
             caption = "Zakres: cały sprzęt, bez powiązania z wpisem."
         else:
@@ -257,12 +270,21 @@ def _build_equipment_picker(win, *, typ, choices, query, selected_id, callback, 
     if isinstance(selected_id, tuple) and len(selected_id) == 2:
         current = selected_id
 
+    applied = [current]
+    first_draw = True
+
     def redraw(*_args):
+        nonlocal first_draw
+        old_targets = targets()
         previous = selected()
-        wanted = ((previous[0], (previous[1].kind, previous[1].id) if previous[1] else None)
-                  if previous else current)
+        preferred = identity(previous) if previous else current if first_draw or not multi else None
+        wanted = {identity(target) for target in old_targets}
+        if (first_draw or (not multi and not old_targets)) and current[0]:
+            wanted.add(current)
+        first_draw = False
         tree.delete(*tree.get_children())
         keys.clear()
+        hits = []
         hit = None
         for choice, entries in filter_equipment_choices(choices, value.get()):
             count = len(choice.entries)
@@ -276,7 +298,9 @@ def _build_equipment_picker(win, *, typ, choices, query, selected_id, callback, 
                                values=("", f"Aktywne: {count}" if count else ""),
                                tags=("active", lead) if lead else ("active",) if count else ())
             keys[node] = (choice.id, None)
-            if wanted == (choice.id, None):
+            if (choice.id, None) in wanted:
+                hits.append(node)
+            if preferred == (choice.id, None):
                 hit = node
             for label, entry in entry_choices(entries).items():
                 distinction = label[len(entry.label):] if label.startswith(entry.label) else ""
@@ -284,30 +308,42 @@ def _build_equipment_picker(win, *, typ, choices, query, selected_id, callback, 
                                    values=(_entry_date(entry.when), entry.status),
                                    tags=("active", lead if choice.source_text_color else entry.kind))
                 keys[leaf] = (choice.id, entry)
-                if wanted == (choice.id, (entry.kind, entry.id)):
+                if (choice.id, (entry.kind, entry.id)) in wanted:
+                    hits.append(leaf)
+                if preferred == (choice.id, (entry.kind, entry.id)):
                     hit = leaf
-        if hit:
-            tree.selection_set(hit)
+        if hits:
+            tree.selection_set(hits)
+            hit = hit or hits[0]
             tree.focus(hit)
             tree.see(hit)
-        toggle()
+        if multi:
+            selection_changed()
+        else:
+            toggle()
         if not keys:
             banner.set("Brak wyników. Spróbuj podać fragment nazwy lub numeru.")
 
-    applied = [current]
-
     def selection_changed(_event=None):
         toggle()
+        if multi:
+            selection_callback(targets())
         if close is None:
             target = selected()
-            if target:
-                ref = (target[0], (target[1].kind, target[1].id) if target[1] else None)
-                if ref != applied[0]:
-                    applied[0] = ref
+            ref = identity(target) if target else None
+            if ref != applied[0]:
+                applied[0] = ref
+                if target:
                     callback(*target)
+                elif multi:
+                    callback("", None)
 
     value.trace_add("write", redraw)
     tree.bind("<<TreeviewSelect>>", selection_changed)
+    if multi:
+        # Zmiana fokusu wśród zaznaczonych wierszy powinna przełączać podgląd zdjęcia.
+        tree.bind("<ButtonRelease-1>", selection_changed, add="+")
+        tree.bind("<KeyRelease>", selection_changed, add="+")
     if close is not None:
         tree.bind("<Return>", advance)
         win.bind("<Escape>", lambda _event: close())

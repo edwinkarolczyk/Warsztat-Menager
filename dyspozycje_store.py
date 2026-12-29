@@ -352,6 +352,10 @@ def _save_dyspozycje_unlocked(
     payload["items"] = [
         normalize_dyspozycja(item) for item in items if isinstance(item, dict)
     ]
+    return _replace_payload(path, payload)
+
+
+def _replace_payload(path: Path, payload: dict[str, Any]) -> Path:
     temp_path = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
         with temp_path.open("w", encoding="utf-8") as handle:
@@ -386,6 +390,48 @@ def add_dyspozycja(item: dict[str, Any]) -> dict[str, Any]:
         items.append(record)
         _save_dyspozycje_unlocked(path, items)
     return deepcopy(record)
+
+
+class DispatchBatchConflict(ValueError):
+    """Przynajmniej jedno powiązanie ma już dyspozycję."""
+
+
+def add_dyspozycje_batch(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Zapisz wszystkie nowe dyspozycje na raz albo żadnej."""
+    from dyspozycje_exact_source import source_key
+
+    if not records:
+        return []
+    path = get_dyspozycje_path()
+    pending = [normalize_dyspozycja(record) for record in records]
+    with file_write_lock(path, label="Dyspozycji"):
+        try:
+            with path.open("r", encoding="utf-8") as handle:
+                raw = json.load(handle)
+        except FileNotFoundError:
+            raw = []
+        items_raw = raw.get("items") if isinstance(raw, dict) else raw
+        if not isinstance(items_raw, list) or not all(isinstance(row, dict) for row in items_raw):
+            raise ValueError("Nie udało się odczytać istniejącej listy dyspozycji.")
+        # Sprawdź normalizację wszystkich wierszy przed próbą zapisu.
+        items = [normalize_dyspozycja(row) for row in items_raw]
+        by_source = {key: row for row in items if (key := source_key(row)) is not None}
+        ids = {row["id"] for row in items}
+        for record in pending:
+            key = source_key(record)
+            if key is not None and key in by_source:
+                raise DispatchBatchConflict(
+                    f'{record["tytul"]}: wpis ma już dyspozycję {by_source[key]["id"]}.'
+                )
+            if record["id"] in ids:
+                raise ValueError("Identyfikatory nowych dyspozycji nie są unikalne.")
+            ids.add(record["id"])
+            if key is not None:
+                by_source[key] = record
+        payload = dict(raw) if isinstance(raw, dict) else _default_payload()
+        payload["items"] = [*items_raw, *pending]
+        _replace_payload(path, payload)
+    return deepcopy(pending)
 
 
 def get_dyspozycja(dyspozycja_id: str) -> dict[str, Any] | None:

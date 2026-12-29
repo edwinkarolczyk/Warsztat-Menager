@@ -34,6 +34,7 @@ def form(monkeypatch):
     monkeypatch.setattr(creator, "add_dyspozycja", lambda payload: saved.append(payload))
     root = tk.Tk()
     root.geometry("1000x760")
+    root.active_role = "admin"
     try:
         win = creator.open_dyspozycje_creator(root, autor="Edwin", context={
             "kreator_krokowy": True, "typ_dyspozycji": "zlecenie_ogolne",
@@ -230,3 +231,125 @@ def test_navigation_is_centered_in_order_and_cancel_never_saves(form):
     assert not past.instate(["disabled"])
     cancel.invoke()
     assert not win.winfo_exists() and not saved and not warnings
+
+
+def setup_equipment_batch(form, monkeypatch):
+    from dyspozycje_equipment_picker import EquipmentChoice
+    import dyspozycje_equipment_picker as equipment
+    from dyspozycje_store import make_dyspozycja
+
+    root, win, warnings, saved = form
+    entries = [
+        SourceEntry("tool_task", "task-1", "Ostrzenie"),
+        SourceEntry("tool_task", "task-2", "Pomiar"),
+        SourceEntry("tool_task", "task-3", "Czyszczenie"),
+    ]
+    catalogue = [("08", "08 - Narzędzie A"), ("09", "09 - Narzędzie B")]
+    monkeypatch.setattr(creator, "load_tool_choices", lambda: catalogue)
+    monkeypatch.setattr(creator, "load_exact_entries", lambda _kind, oid: entries if oid == "08" else [])
+    monkeypatch.setattr(equipment, "build_equipment_choices", lambda _kind, choices: (
+        [EquipmentChoice(oid, label, tuple(entries) if oid == "08" else ()) for oid, label in choices], False))
+    monkeypatch.setattr(creator, "make_dyspozycja", make_dyspozycja)
+    monkeypatch.setattr(creator, "add_dyspozycje_batch", lambda items: saved.extend(items) or items)
+    find(win, ttk.Button, "Narzędzie").invoke()
+    root.update()
+    tree = next(w for w in walk(win) if isinstance(w, ttk.Treeview) and w.winfo_ismapped())
+    a, b = tree.get_children()
+    return tree, a, b, entries
+
+
+def click_row(root, tree, iid, modifier=""):
+    x, y, width, height = tree.bbox(iid, "#0")
+    prefix = f"{modifier}-" if modifier else ""
+    tree.event_generate(f"<{prefix}ButtonPress-1>", x=x+max(40, width//2), y=y+height//2)
+    tree.event_generate(f"<{prefix}ButtonRelease-1>", x=x+max(40, width//2), y=y+height//2)
+    root.update()
+
+
+def test_equipment_shift_and_control_save_exact_records(form, monkeypatch):
+    root, win, warnings, saved = form
+    tree, parent, _other, entries = setup_equipment_batch(form, monkeypatch)
+    first, middle, last = tree.get_children(parent)
+    click_row(root, tree, first)
+    click_row(root, tree, last, "Shift")
+    assert set(tree.selection()) == {first, middle, last}
+    click_row(root, tree, middle, "Control")
+    assert set(tree.selection()) == {first, last}
+    assert not saved
+    find(win, ttk.Button, "Dalej »").invoke()
+    root.update()
+    review = next(w for w in walk(win) if isinstance(w, ttk.Treeview) and w.winfo_ismapped())
+    assert [review.item(iid, "values")[1] for iid in review.get_children()] == ["Ostrzenie", "Czyszczenie"]
+    find(win, ttk.Button, "« Cofnij").invoke()
+    root.update()
+    assert set(tree.selection()) == {first, last}
+    find(win, ttk.Button, "Dalej »").invoke()
+    find(win, ttk.Button, "Zapisz").invoke()
+    assert not warnings
+    assert [(row["obiekt_id"], row["meta"]["source_entry"]["id"]) for row in saved] == [
+        ("08", entries[0].id), ("08", entries[2].id),
+    ]
+    assert len({row["id"] for row in saved}) == 2
+
+
+def test_equipment_batch_checks_overlap_description_and_inactive_entry(form, monkeypatch):
+    root, win, warnings, saved = form
+    tree, parent, other, entries = setup_equipment_batch(form, monkeypatch)
+    first = tree.get_children(parent)[0]
+    tree.selection_set(parent, first)
+    root.update()
+    find(win, ttk.Button, "Dalej »").invoke()
+    assert "nie oba jednocześnie" in warnings[-1]
+    tree.selection_set(first, other)
+    root.update()
+    find(win, ttk.Button, "Dalej »").invoke()
+    find(win, ttk.Button, "Zapisz").invoke()
+    assert "Opis" in warnings[-1]
+    description = next(w for w in walk(win) if isinstance(w, tk.Text))
+    description.insert("1.0", "Sprawdź po zmianie.")
+    entries.pop(0)
+    find(win, ttk.Button, "Zapisz").invoke()
+    assert "nie jest już aktywny" in warnings[-1] and not saved
+
+
+def test_equipment_filter_never_saves_hidden_selection(form, monkeypatch):
+    root, win, warnings, saved = form
+    tree, parent, other, _entries = setup_equipment_batch(form, monkeypatch)
+    tree.selection_set(parent, other)
+    root.update()
+    search = next(w for w in walk(win) if type(w) is ttk.Entry and w.winfo_ismapped())
+    search.insert(0, "08")
+    root.update()
+    assert len(tree.selection()) == 1
+    assert tree.item(tree.selection()[0], "text") == "08 - Narzędzie A"
+    search.delete(0, "end")
+    root.update()
+    assert len(tree.selection()) == 1
+
+
+def test_machine_batch_keeps_cycle_and_failure_separate(form, monkeypatch):
+    from dyspozycje_equipment_picker import EquipmentChoice
+    import dyspozycje_equipment_picker as equipment
+    from dyspozycje_store import make_dyspozycja
+
+    root, win, warnings, saved = form
+    review = SourceEntry("machine_cycle", "2027-01", "Przegląd", cycle_meta={"cycle_id": "id-1"})
+    failure = SourceEntry("machine_failure", "aw-6", "Awaria")
+    monkeypatch.setattr(creator, "load_exact_entries", lambda _kind, _oid: [review, failure])
+    monkeypatch.setattr(equipment, "build_equipment_choices", lambda _kind, choices: (
+        [EquipmentChoice(oid, label, (review, failure)) for oid, label in choices], False))
+    monkeypatch.setattr(creator, "make_dyspozycja", make_dyspozycja)
+    monkeypatch.setattr(creator, "add_dyspozycje_batch", lambda items: saved.extend(items) or items)
+    find(win, ttk.Button, "Maszyna").invoke()
+    root.update()
+    tree = next(w for w in walk(win) if isinstance(w, ttk.Treeview) and w.winfo_ismapped())
+    parent, = tree.get_children()
+    tree.selection_set(tree.get_children(parent))
+    root.update()
+    find(win, ttk.Button, "Dalej »").invoke()
+    find(win, ttk.Button, "Zapisz").invoke()
+    assert not warnings
+    records = {record["meta"]["source_entry"]["id"]: record for record in saved}
+    assert [row["obiekt_id"] for row in saved] == ["42", "42"]
+    assert records["2027-01"]["meta"]["cycle_id"] == "id-1"
+    assert "cycle_id" not in records["aw-6"]["meta"]

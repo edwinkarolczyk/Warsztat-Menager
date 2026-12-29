@@ -1,3 +1,4 @@
+# WM 1.16.44: wielokrotny wybór sprzętu i wpisów w kreatorze Dyspozycji.
 # WM 1.16.43: krótkie powiązania, kolory źródłowe i zdjęcia w nowym kreatorze.
 # WM 1.16.42: czytelniejszy kreator, automatyczny wybór kroku i odbiorca „Dla wszystkich”.
 # WM 1.16.41: osobny, trzyetapowy kreator dodawania dyspozycji.
@@ -132,7 +133,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.16.43"
+__version__ = "1.16.44"
 
 
 def get_version() -> str:

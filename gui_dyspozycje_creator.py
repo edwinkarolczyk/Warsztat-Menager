@@ -37,6 +37,8 @@ from dyspozycje_sources import (
 )
 from dyspozycje_store import (
     add_dyspozycja,
+    add_dyspozycje_batch,
+    DispatchBatchConflict,
     close_dyspozycja,
     load_dyspozycje,
     make_dyspozycja,
@@ -1390,10 +1392,25 @@ def open_dyspozycje_creator(
 
     equipment_box = ttk.Frame(for_target) if wizard_mode else None
     equipment_search = None
+    equipment_targets = ()
+
+    def _equipment_changed(targets):
+        nonlocal equipment_targets
+        equipment_targets = targets
+
+    def _equipment_overlap():
+        whole = {oid for oid, entry in equipment_targets if entry is None}
+        return any(oid in whole and entry is not None for oid, entry in equipment_targets)
+
+    def _equipment_label(object_id):
+        return next((name for name, val in options_map.items() if val == object_id), "")
 
     def _apply_equipment_choice(object_id, entry):
-        label = next((name for name, val in options_map.items() if val == object_id), "")
+        label = _equipment_label(object_id)
         if not label:
+            var_object_display.set("")
+            _refresh_specific_entries()
+            _refresh_object_panel()
             return
         var_object_display.set(label)
         _refresh_specific_entries()
@@ -1410,7 +1427,8 @@ def open_dyspozycje_creator(
         _refresh_object_panel()
 
     def _mount_equipment():
-        nonlocal equipment_search
+        nonlocal equipment_search, equipment_targets
+        equipment_targets = ()
         if equipment_box is None:
             return
         typ = var_type.get()
@@ -1442,6 +1460,7 @@ def open_dyspozycje_creator(
         equipment_search = embed_equipment_picker(
             equipment_box, typ=typ, choices=[(oid, label) for label, oid in options_map.items()],
             query=var_object_search.get(), selected_id=selected_id, callback=_apply_equipment_choice,
+            selection_callback=_equipment_changed,
         )
 
     def _refresh_object_choices(*_args) -> None:
@@ -1686,12 +1705,69 @@ def open_dyspozycje_creator(
         messagebox.showinfo("Dyspozycje", "Dyspozycja została zamknięta.", parent=win)
         win.destroy()
 
+    def _save_equipment_batch(deadline, assigned, for_all, description):
+        typ = var_type.get()
+        module = "maszyny" if typ == "maszyna" else "narzedzia"
+        allows = getattr(root, "_wm_dysp_source_allowed", None)
+        if callable(allows) and not allows(module):
+            messagebox.showwarning("Dyspozycje", "Nie masz już dostępu do modułu źródłowego.", parent=win)
+            return
+        if _equipment_overlap():
+            messagebox.showwarning("Dyspozycje", "Zaznacz cały sprzęt albo jego wpisy, nie oba jednocześnie.", parent=win)
+            return
+        live_objects = dict(load_machine_choices() if typ == "maszyna" else load_tool_choices())
+        entries_by_object = {}
+        records = []
+        try:
+            for object_id, requested in equipment_targets:
+                label = _equipment_label(object_id)
+                if not label or object_id not in live_objects:
+                    raise ValueError(f"{label or object_id}: nie ma już tego sprzętu w kartotece.")
+                entry = None
+                if requested is not None:
+                    if object_id not in entries_by_object:
+                        entries_by_object[object_id] = {
+                            (entry.kind, entry.id): entry for entry in load_exact_entries(typ, object_id)
+                        }
+                    entry = entries_by_object[object_id].get((requested.kind, requested.id))
+                    if entry is None:
+                        raise ValueError(f"{label} · {requested.title}: wpis nie jest już aktywny.")
+                meta = {}
+                if entry is not None:
+                    meta.update(entry.cycle_meta or {})
+                    meta["source_entry"] = entry.metadata()
+                meta["object_label"] = label
+                records.append(make_dyspozycja(
+                    typ_dyspozycji=typ, tytul=entry.title if entry else label,
+                    opis=description or (entry.details if entry else ""), autor=_actor_login(),
+                    przypisane_do=assigned, dla_wszystkich=for_all, termin=deadline,
+                    priorytet=var_priority.get().strip(), modul_zrodlowy=module,
+                    obiekt_id=object_id, meta=meta,
+                ))
+        except (OSError, RuntimeError, ValueError) as exc:
+            messagebox.showwarning("Dyspozycje", f"Nic nie zapisano. {exc}", parent=win)
+            show_step(1)
+            return
+        try:
+            stored = add_dyspozycje_batch(records)
+        except DispatchBatchConflict as exc:
+            messagebox.showwarning("Dyspozycje", f"Nic nie zapisano. {exc} Odznacz ten wpis i spróbuj ponownie.", parent=win)
+            show_step(1)
+            return
+        except (OSError, RuntimeError, ValueError, TypeError):
+            messagebox.showerror("Dyspozycje", "Nie zapisano żadnej dyspozycji. Sprawdź plik danych i spróbuj ponownie.", parent=win)
+            return
+        _event_updated()
+        messagebox.showinfo("Dyspozycje", f"Zapisano dyspozycje: {len(stored)}.", parent=win)
+        win.destroy()
+
     def _save() -> None:
         selected_label = var_object_display.get().strip()
         object_id = options_map.get(selected_label, "").strip()
         if wizard_mode and var_type.get() == "zlecenie_ogolne" and var_general_scope.get() == GENERAL_SCOPES[4]:
             object_id = "ogolne:inne"
-        if not object_id:
+        batch = wizard_mode and var_type.get() in {"maszyna", "narzedzie"} and len(equipment_targets) > 1
+        if not object_id and not batch:
             messagebox.showwarning(
                 "Dyspozycje",
                 "Wybierz obiekt z listy.",
@@ -1717,8 +1793,10 @@ def open_dyspozycje_creator(
         if (general or wizard_mode) and not var_all.get() and assigned.casefold() not in {login.casefold() for login in _load_user_logins()}:
             messagebox.showwarning("Dyspozycje", "Wybierz istniejącego użytkownika WM albo zaznacz dla wszystkich.", parent=win)
             return
-        needs_description = general or (wizard_mode and var_link.get() not in link_options)
-        if needs_description and not txt_desc.get("1.0", "end").strip():
+        needs_description = (any(entry is None for _oid, entry in equipment_targets) if batch
+                             else general or (wizard_mode and var_link.get() not in link_options))
+        description = txt_desc.get("1.0", "end").strip()
+        if needs_description and not description:
             messagebox.showwarning("Dyspozycje", ("Bez konkretnego wpisu podaj, co trzeba zrobić w polu Opis."
                                                    if wizard_mode else "Wpisz polecenie pracy w polu Opis."), parent=win)
             txt_desc.focus_set()
@@ -1728,6 +1806,10 @@ def open_dyspozycje_creator(
             assigned = ""
             if not var_all.get():
                 var_all.set(True)
+
+        if batch:
+            _save_equipment_batch(deadline_iso, assigned, for_all, description)
+            return
 
         meta_payload = dict(ctx.get("meta") or {}) if isinstance(ctx.get("meta"), dict) else {}
         meta_payload["object_label"] = selected_label
@@ -1898,6 +1980,16 @@ def open_dyspozycje_creator(
         review_box = ttk.LabelFrame(for_details, text="Podgląd przed zapisem", padding=12)
         review_box.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 12))
         ttk.Label(review_box, textvariable=summary, justify="left", wraplength=760).pack(anchor="w")
+        review_list = ttk.Frame(review_box)
+        review_targets = ttk.Treeview(review_list, columns=("obiekt", "zakres"), show="headings",
+                                      height=4, selectmode="none", style="WM.Treeview")
+        for key, title in (("obiekt", "Sprzęt"), ("zakres", "Wpis lub zakres")):
+            review_targets.heading(key, text=title)
+            review_targets.column(key, width=320)
+        review_targets.pack(side="left", fill="both", expand=True)
+        review_scroll = ttk.Scrollbar(review_list, orient="vertical", command=review_targets.yview)
+        review_scroll.pack(side="right", fill="y")
+        review_targets.configure(yscrollcommand=review_scroll.set)
         step_hint = ttk.Label(for_target, wraplength=820, justify="left",
                               text="Przy zleceniu wybierz zakres w polu „Dotyczy”. Wyszukuj także po nazwie lub symbolu.")
         step_hint.grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
@@ -1911,7 +2003,12 @@ def open_dyspozycje_creator(
         next_button.grid(row=0, column=2, padx=4)
 
         def update_summary(*_args):
-            desc = ("Opis (opcjonalny):" if var_link.get() in link_options else "Opis (wymagany):")
+            batch = var_type.get() in {"maszyna", "narzedzie"} and len(equipment_targets) > 1
+            if batch:
+                desc = ("Wspólny opis (wymagany):" if any(entry is None for _oid, entry in equipment_targets)
+                        else "Wspólny opis (opcjonalny):")
+            else:
+                desc = ("Opis (opcjonalny):" if var_link.get() in link_options else "Opis (wymagany):")
             description_label.configure(text=desc)
             item = var_object_display.get().strip() or "Nie wybrano powiązania"
             if picked_type.get() == "inne":
@@ -1930,7 +2027,17 @@ def open_dyspozycje_creator(
             if link:
                 lines.append(f"Wpis: {link.title}" + (f" · {_deadline_to_display(link.when[:10])}" if link.when else ""))
             lines.append(f"Dla: {person}   ·   Termin: {var_deadline.get()}   ·   Priorytet: {var_priority.get()}")
+            if batch:
+                lines = [f"Powstaną osobne dyspozycje: {len(equipment_targets)}", lines[-1]]
             summary.set(chr(10).join(lines))
+            if batch:
+                review_targets.delete(*review_targets.get_children())
+                for oid, entry in equipment_targets:
+                    review_targets.insert("", "end", values=(
+                        _equipment_label(oid) or oid, entry.label if entry else "Cały sprzęt"))
+                review_list.pack(fill="x", pady=(6, 0))
+            else:
+                review_list.pack_forget()
 
         def show_step(index):
             nonlocal step
@@ -1943,7 +2050,7 @@ def open_dyspozycje_creator(
             next_button.configure(text="Zapisz" if step == 2 else "Dalej »", state="disabled" if step == 0 else "normal")
             if step == 1:
                 equipment = var_type.get() in {"maszyna", "narzedzie"}
-                step_hint.configure(text=("Kliknij konkretny wpis albo cały obiekt, jeśli chcesz dodać własne polecenie."
+                step_hint.configure(text=("Wybierz cały sprzęt lub konkretny wpis. Shift zaznacza zakres, Ctrl pojedyncze pozycje. Zmiana filtra usuwa zaznaczenia spoza wyników."
                                           if equipment else
                                           "Wybierz zakres i wyszukaj produkt, symbol lub numer zlecenia."))
                 if equipment and equipment_search is not None:
@@ -1978,7 +2085,11 @@ def open_dyspozycje_creator(
                 show_step(2 if selected == "inne" else 1)
                 return
             selected = options_map.get(var_object_display.get().strip(), "")
-            if not selected:
+            equipment = var_type.get() in {"maszyna", "narzedzie"}
+            if equipment and _equipment_overlap():
+                messagebox.showwarning("Dyspozycje", "Zaznacz cały sprzęt albo jego wpisy, nie oba jednocześnie.", parent=win)
+                return
+            if (equipment and not equipment_targets) or (not selected and len(equipment_targets) < 2):
                 messagebox.showwarning("Dyspozycje", "Wybierz powiązanie przed przejściem dalej.", parent=win)
                 return
             show_step(2)
