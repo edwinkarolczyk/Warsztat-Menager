@@ -22,6 +22,19 @@ class EquipmentChoice:
     id: str
     label: str
     entries: tuple[SourceEntry, ...] = ()
+    source_text_color: str = ""
+
+
+@dataclass(frozen=True)
+class _ToolEntries:
+    entries: tuple[SourceEntry, ...]
+    color: str
+
+
+def _tool_dashboard_color(doc):
+    from narzedzia_ui.list_panel import TOOL_PROGRESS_ROW_COLORS, _progress_tag, _tool_progress_pct
+
+    return TOOL_PROGRESS_ROW_COLORS[_progress_tag(_tool_progress_pct(doc))]
 
 
 def _entry_date(value):
@@ -63,7 +76,7 @@ def _catalog(typ):
             doc = _as_tool_dict(raw)
         if isinstance(doc.get("zadania"), str):
             doc = {**doc, "zadania": _norm_tasks(doc["zadania"])}
-        return tool_entries(doc)
+        return _ToolEntries(tuple(tool_entries(doc)), _tool_dashboard_color(doc))
 
     return _external_load_tools_rows(), _external_get_tool_id, read_tool
 
@@ -92,15 +105,19 @@ def build_equipment_choices(typ, choices):
     for object_id, label in wanted.items():
         matches = index.get(_object_key(object_id), ())
         entries = ()
+        source_text_color = ""
         if len(matches) == 1 and read is not None:
             try:
-                entries = tuple(entry for entry in read(matches[0]) if entry.active)
+                source = read(matches[0])
+                if isinstance(source, _ToolEntries):
+                    source_text_color, source = source.color, source.entries
+                entries = tuple(entry for entry in source if entry.active)
             except Exception:
                 _LOG.exception("Nie można wczytać wpisów sprzętu %s", object_id)
                 limited = True
         else:
             limited = True
-        result.append(EquipmentChoice(object_id, label, entries))
+        result.append(EquipmentChoice(object_id, label, entries, source_text_color))
     result.sort(key=lambda choice: not choice.entries)
     return result, limited
 
@@ -252,6 +269,9 @@ def _build_equipment_picker(win, *, typ, choices, query, selected_id, callback, 
             kinds = {entry.kind for entry in choice.entries}
             lead = next((kind for kind in ("machine_failure", "machine_review", "machine_cycle", "tool_task")
                          if kind in kinds), None)
+            if choice.source_text_color:
+                lead = "source_" + choice.source_text_color
+                tree.tag_configure(lead, foreground=choice.source_text_color)
             node = tree.insert("", "end", text=choice.label, open=bool(entries),
                                values=("", f"Aktywne: {count}" if count else ""),
                                tags=("active", lead) if lead else ("active",) if count else ())
@@ -262,7 +282,7 @@ def _build_equipment_picker(win, *, typ, choices, query, selected_id, callback, 
                 distinction = label[len(entry.label):] if label.startswith(entry.label) else ""
                 leaf = tree.insert(node, "end", text=entry.title + distinction,
                                    values=(_entry_date(entry.when), entry.status),
-                                   tags=("active", entry.kind))
+                                   tags=("active", lead if choice.source_text_color else entry.kind))
                 keys[leaf] = (choice.id, entry)
                 if wanted == (choice.id, (entry.kind, entry.id)):
                     hit = leaf

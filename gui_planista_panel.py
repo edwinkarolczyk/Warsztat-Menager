@@ -271,6 +271,41 @@ def _order_ready_to_close(order: dict) -> bool:
 
 
 
+def order_row_presentation(order, qty, done):
+    """Wspólna etykieta i kolor wiersza zlecenia."""
+    status_text = production_status(order).casefold()
+    archived = bool(order.get("archiwum"))
+    finished = status_text in {"zakończone", "zakonczone"} or (qty > 0 and done >= qty)
+    # Starsze zlecenia mogły mieć pełną ilość wykonaną, ale status nadal „nowe”.
+    # W takim przypadku wyświetlamy stan wynikający z rzeczywistego postępu.
+    if finished:
+        order_status_display = "Zakończone"
+    elif _order_ready_to_close(order):
+        order_status_display = "Możliwe do zamknięcia"
+    elif status_text in {"w trakcie", "w_trakcie"}:
+        order_status_display = "W trakcie"
+    else:
+        order_status_display = production_status(order)
+    try:
+        deadline = date.fromisoformat(str(order.get("termin") or "")[:10])
+        overdue = deadline < date.today()
+    except (TypeError, ValueError):
+        overdue = False
+    if archived:
+        row_tag = "archived"
+    elif finished:
+        row_tag = "done"
+    elif order_status_display == "Możliwe do zamknięcia":
+        row_tag = "ready"
+    elif overdue:
+        row_tag = "overdue"
+    elif status_text == "do akceptacji":
+        row_tag = "approval"
+    else:
+        row_tag = "active"
+    return order_status_display, row_tag
+
+
 class PlanistaPanel(ttk.Frame):
     """Planista wraz z kartotekami produkcyjnymi w jednym panelu WM."""
 
@@ -1045,36 +1080,7 @@ class PlanistaPanel(ttk.Frame):
                     continue
             elif print_mode != "Wszystkie" and state != print_mode:
                 continue
-            status_text = production_status(order).casefold()
-            archived = bool(order.get("archiwum"))
-            finished = status_text in {"zakończone", "zakonczone"} or (qty > 0 and done >= qty)
-            # Starsze zlecenia mogły mieć pełną ilość wykonaną, ale status nadal „nowe”.
-            # W takim przypadku wyświetlamy stan wynikający z rzeczywistego postępu.
-            if finished:
-                order_status_display = "Zakończone"
-            elif _order_ready_to_close(order):
-                order_status_display = "Możliwe do zamknięcia"
-            elif status_text in {"w trakcie", "w_trakcie"}:
-                order_status_display = "W trakcie"
-            else:
-                order_status_display = production_status(order)
-            try:
-                deadline = date.fromisoformat(str(order.get("termin") or "")[:10])
-                overdue = deadline < date.today()
-            except (TypeError, ValueError):
-                overdue = False
-            if archived:
-                row_tag = "archived"
-            elif finished:
-                row_tag = "done"
-            elif order_status_display == "Możliwe do zamknięcia":
-                row_tag = "ready"
-            elif overdue:
-                row_tag = "overdue"
-            elif status_text == "do akceptacji":
-                row_tag = "approval"
-            else:
-                row_tag = "active"
+            order_status_display, row_tag = order_row_presentation(order, qty, done)
             self.tree.insert(
                 "",
                 "end",

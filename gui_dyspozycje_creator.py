@@ -612,7 +612,7 @@ def _try_open_machine_usage(
         )
 
 
-def _style_position_popup(combo, enabled=True):
+def _style_position_popup(combo, enabled=True, colors=None):
     """Tk rysuje rozwijaną listę osobno; weź wygląd z istniejącej tabeli WM."""
     style = ttk.Style(combo)
     try:
@@ -637,6 +637,18 @@ def _style_position_popup(combo, enabled=True):
             ]
         args = [arg for key, value in options.items() if value for arg in (f"-{key}", value)]
         combo.tk.call(listing, "configure", *args)
+        if colors is not None:
+            def style_rows():
+                try:
+                    if not combo.winfo_exists():
+                        return
+                    for index, value in enumerate(combo.cget("values")):
+                        if combo.tk.call(listing, "get", index) == value:
+                            combo.tk.call(listing, "itemconfigure", index, "-foreground", colors.get(value, ""))
+                except tk.TclError:
+                    pass
+            combo.after_idle(style_rows)
+
     except tk.TclError:
         # Gdy dana wersja Tk używa innego menu, wybór nadal ma się otworzyć.
         return
@@ -878,7 +890,7 @@ def open_dyspozycje_creator(
     lbl_object_panel_info = ttk.Label(
         object_panel,
         textvariable=var_object_panel_info,
-        wraplength=900,
+        wraplength=640 if wizard_mode else 900,
         justify="left",
     )
     lbl_object_panel_info.grid(row=0, column=0, sticky="ew", padx=10, pady=(10, 6))
@@ -889,6 +901,58 @@ def open_dyspozycje_creator(
 
     object_panel_buttons = ttk.Frame(object_panel)
     object_panel_buttons.grid(row=2, column=0, sticky="w", padx=10, pady=(0, 10))
+
+    equipment_photo = ttk.Label(object_panel, anchor="center") if wizard_mode else None
+
+    def _show_equipment_photo(typ, object_id):
+        if equipment_photo is None:
+            return
+        from dysp_creator_window_runtime import Image, ImageOps, ImageTk, _resolve_image_path, _row_for_object
+
+        path = _resolve_image_path(typ, _row_for_object(typ, object_id)) if object_id else None
+        equipment_photo.unbind("<Button-1>")
+        equipment_photo.photo = None
+        equipment_photo.configure(image="", text="Brak zdjęcia", cursor="arrow")
+        equipment_photo.grid(row=0, column=1, rowspan=2, padx=10, pady=6, sticky="ne")
+        if path is None or Image is None or ImageTk is None:
+            return
+
+        def load_photo(max_size):
+            with Image.open(path) as original:
+                image = ImageOps.exif_transpose(original) if ImageOps else original.copy()
+                image.thumbnail(max_size)
+                return ImageTk.PhotoImage(image, master=win)
+
+        try:
+            equipment_photo.photo = load_photo((192, 120))
+        except (OSError, ValueError, tk.TclError):
+            return
+        equipment_photo.configure(image=equipment_photo.photo, text="", cursor="hand2")
+
+        def enlarge(_event):
+            try:
+                large = load_photo((min(850, win.winfo_screenwidth()-70),
+                                    min(630, win.winfo_screenheight()-100)))
+            except (OSError, ValueError, tk.TclError):
+                return
+            zoom = tk.Toplevel(win)
+            zoom.title("Zdjęcie obiektu")
+            zoom.transient(win)
+            label = ttk.Label(zoom, image=large)
+            label.photo = large
+            label.pack(padx=10, pady=8)
+            zoom.grab_set()
+
+            def close():
+                zoom.destroy()
+                if win.winfo_exists():
+                    win.grab_set()
+
+            ttk.Button(zoom, text="Zamknij", command=close).pack(pady=(0, 8))
+            zoom.bind("<Escape>", lambda _event: close())
+            zoom.protocol("WM_DELETE_WINDOW", close)
+
+        equipment_photo.bind("<Button-1>", enlarge)
 
     options_map: dict[str, str] = {}
     all_labels: list[str] = []
@@ -1126,6 +1190,8 @@ def open_dyspozycje_creator(
         selected_label = var_object_display.get().strip()
         object_id = options_map.get(selected_label, "").strip()
 
+        if equipment_photo is not None:
+            equipment_photo.grid_remove()
         for child in object_panel_buttons.winfo_children():
             child.pack_forget()
         _clear_object_card()
@@ -1139,6 +1205,8 @@ def open_dyspozycje_creator(
             )
             if entry is not None and entry.details:
                 var_object_panel_info.set(var_object_panel_info.get() + chr(10) + entry.details[:180])
+            if object_id:
+                _show_equipment_photo(typ, object_id)
         elif typ == "narzedzie":
             var_object_panel_info.set(
                 "Narzędzie powiązane z dyspozycją: "
@@ -1186,6 +1254,21 @@ def open_dyspozycje_creator(
             target = general_contexts.get(object_id, {})
             if not target:
                 var_object_panel_info.set("Wpisz fragment nazwy lub symbolu albo wybierz z drzewka.")
+            elif wizard_mode:
+                timing = []
+                due = target.get("picker_due")
+                status = target.get("picker_status")
+                if due:
+                    timing.append(f"Termin: {due}")
+                if status:
+                    timing.append(f"Status: {status}")
+                if target.get("pozostalo") is not None:
+                    left = target["pozostalo"]
+                    total = target.get("ilosc")
+                    timing.append(f"Pozostało: {left:g}/{total:g} szt." if total is not None else f"Pozostało: {left:g} szt.")
+                if "pozycje" in target:
+                    timing.append(f"Pozycje w całym zleceniu: {len(target['pozycje'])}")
+                var_object_panel_info.set(" · ".join(timing) or "Wybrano powiązanie.")
             elif target.get("polprodukt_kod"):
                 var_object_panel_info.set(f"Półprodukt: {selected_label}")
             else:
@@ -1267,6 +1350,11 @@ def open_dyspozycje_creator(
 
     picker_groups = {}
     picker_semi = {}
+    picker_colors = {}
+
+    def _display_order_choice(record):
+        return ((record.get("compact_label") if wizard_mode else None) or record.get("picker_label")
+                or record["label"])
 
     def _open_order_tree():
         from dyspozycje_order_picker import open_order_picker
@@ -1274,7 +1362,7 @@ def open_dyspozycje_creator(
         def apply_choice(key):
             if key in picker_semi:
                 rec = picker_semi[key]
-                label = rec["picker_label"]
+                label = _display_order_choice(rec)
                 general_contexts[key] = rec
                 if label not in options_map:
                     all_labels.append(label)
@@ -1294,7 +1382,7 @@ def open_dyspozycje_creator(
 
         open_order_picker(win, groups=picker_groups, whole=var_general_scope.get() == GENERAL_SCOPES[1],
                           query=var_object_search.get(), selected_id=options_map.get(var_object_display.get()),
-                          callback=apply_choice)
+                          callback=apply_choice, compact=wizard_mode)
 
     tree_button = ttk.Button(target_controls, text="Wybierz z drzewka…", command=_open_order_tree)
     tree_button.grid(row=2, column=2, sticky="w", padx=(10, 0), pady=4)
@@ -1363,6 +1451,7 @@ def open_dyspozycje_creator(
         general_contexts.clear()
         picker_groups.clear()
         picker_semi.clear()
+        picker_colors.clear()
         tree_button.grid_remove()
         if general:
             scope = var_general_scope.get()
@@ -1373,6 +1462,14 @@ def open_dyspozycje_creator(
             if describe:
                 from dyspozycje_order_picker import group_rows, order_hint, semi_targets
 
+                if wizard_mode:
+                    from gui_planista_panel import order_row_presentation
+                    from planista_modern_ui import ORDER_ROW_COLORS, ROW_COLORS
+
+                    for row, rec in picker_rows:
+                        title, tag = order_row_presentation(row, rec["ilosc"], rec["ilosc"] - rec["pozostalo"])
+                        rec["picker_status"] = title
+                        picker_colors[_display_order_choice(rec)] = ROW_COLORS[ORDER_ROW_COLORS[tag]]
                 grouped = group_rows(picker_rows)
                 # Historyczne ID całego zlecenia ma wspólny format dla obu przypadków.
                 # Nie przypisujemy razem zamówień, jeśli realny numer i techniczne ID kolidują.
@@ -1388,7 +1485,8 @@ def open_dyspozycje_creator(
                         name = f"Nr wew. {number}" if numbered else f"Bez nr wew. · ID {number}"
                         hint = order_hint(rows)
                         desc = f"{name} · {len(rows)} poz." + (f" · {hint}" if hint else "")
-                        general_contexts[key].update(picker_label=desc)
+                        compact = f"{number} · {len(rows)} poz." + (f" · {hint}" if hint else "")
+                        general_contexts[key].update(picker_label=desc, compact_label=compact)
                 if scope == GENERAL_SCOPES[1]:
                     for number in counts:
                         general_contexts.pop(f"ogolne:calosc:{number}", None)
@@ -1396,12 +1494,14 @@ def open_dyspozycje_creator(
                     key = str(ctx["obiekt_id"])
                     general_contexts[key] = picker_semi[key]
                 tree_button.grid()
-                cb_object.configure(postcommand=lambda: _style_position_popup(cb_object))
+                cb_object.configure(postcommand=lambda: _style_position_popup(
+                    cb_object, colors=picker_colors if wizard_mode else None,
+                ))
             else:
                 cb_object.configure(postcommand="")
                 if hasattr(cb_object, "_wm_position_popup_options"):
                     _style_position_popup(cb_object, enabled=False)
-            options = [(key, rec.get("picker_label") or rec["label"]) for key, rec in general_contexts.items()]
+            options = [(key, _display_order_choice(rec)) for key, rec in general_contexts.items()]
             source_key, label_text = "dyspozycje", "Powiązanie:"
             saved_id = str(ctx.get("obiekt_id") or "")
             saved_meta = ctx.get("meta") or {}
@@ -1497,7 +1597,8 @@ def open_dyspozycje_creator(
             filtered = [
                 label
                 for label in all_labels
-                if query in label.lower()
+                if query in label.lower() or (wizard_mode and var_type.get() == "zlecenie_ogolne" and
+                   query in str(general_contexts.get(options_map.get(label), {}).get("picker_label", "")).lower())
             ]
         cb_object.configure(values=filtered)
         order_scope = var_type.get() == "zlecenie_ogolne" and var_general_scope.get() in GENERAL_SCOPES[:2]

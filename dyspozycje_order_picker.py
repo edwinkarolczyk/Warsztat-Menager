@@ -46,6 +46,8 @@ def semi_targets(order, product_target):
         result[key] = {
             "label": f"{scope_name} · ID {order_id}",
             "picker_label": f"{scope_name} · {product_target['picker_label']}",
+            "compact_label": f"{product_target.get('compact_label') or order_id} · {scope_name}",
+            "picker_due": product_target.get("picker_due", ""), "picker_status": product_target.get("picker_status", ""),
             "powiazanie_id": order_id, "id": order_id, "produkt": product_target["produkt"],
             "polprodukt_kod": code, "polprodukt_nazwa": name, "pozostalo": left,
             "selectable": not settled and left is not None and left > 0,
@@ -77,7 +79,7 @@ def order_hint(ordered):
     return hint
 
 
-def open_order_picker(parent, *, groups, whole, query, selected_id, callback):
+def open_order_picker(parent, *, groups, whole, query, selected_id, callback, compact=False):
     """Zwróć dokładne ID wyłącznie po świadomym zatwierdzeniu w drzewku."""
     win = tk.Toplevel(parent)
     win.title("Wybierz całe zlecenie" if whole else "Wybierz produkt lub półprodukt")
@@ -99,6 +101,18 @@ def open_order_picker(parent, *, groups, whole, query, selected_id, callback):
     panel.rowconfigure(0, weight=1)
     tree = ttk.Treeview(panel, columns=("termin", "stan", "ilosc"), style="WM.Treeview", selectmode="browse")
     tree.grid(row=0, column=0, sticky="nsew")
+    from gui_planista_panel import order_row_presentation
+    from planista_modern_ui import ORDER_ROW_COLORS, ROW_COLORS
+
+    presentation = {}
+    if compact:
+        for tag, semantic in ORDER_ROW_COLORS.items():
+            tree.tag_configure(tag, foreground=ROW_COLORS[semantic])
+        for group in groups.values():
+            for row, rec in group["rows"]:
+                presentation[rec["id"]] = order_row_presentation(
+                    row, rec["ilosc"], rec["ilosc"] - rec["pozostalo"],
+                )
     for col, label, width, stretch in (("#0", "Zlecenie / produkt / półprodukt", 430, True),
                                         ("termin", "Termin", 96, False), ("stan", "Status", 105, False),
                                         ("ilosc", "Pozostało", 96, False)):
@@ -148,7 +162,9 @@ def open_order_picker(parent, *, groups, whole, query, selected_id, callback):
         hit = None
         for (numbered, number), group in groups.items():
             ordered = group["rows"]
-            title = f"Nr wew. {number}" if numbered else f"Bez nr wew. · ID {number}"
+            title = (number if numbered else f"{number} · bez nr wew.") if compact else (
+                f"Nr wew. {number}" if numbered else f"Bez nr wew. · ID {number}"
+            )
             victims = []
             for row, product in ordered:
                 semi = group["semis"].get(product["id"], {})
@@ -168,10 +184,13 @@ def open_order_picker(parent, *, groups, whole, query, selected_id, callback):
             for row, product, semi, haystack in victims:
                 due = deadline(row.get("termin"))
                 status = "Archiwum" if row.get("archiwum") else production_status(row)
-                child = tree.insert(root, "end", open=bool(terms), text=(
-                    f"{product.get('produkt_opis') or product['produkt'] or 'Produkt'} · ID {product['id']}"
-                ), values=(due.strftime("%d.%m.%Y") if due else "", status,
-                           f"{product['pozostalo']:g}/{product['ilosc']:g} szt."))
+                caption = (f"{product.get('produkt_opis') or product['produkt'] or 'Produkt'} · ID {product['id']}"
+                           if not compact else f"{product['id']} · {product.get('compact_name') or product['produkt']}")
+                status, tag = presentation.get(product["id"], (status, ""))
+                child = tree.insert(root, "end", open=bool(terms), text=caption,
+                                    values=(due.strftime("%d.%m.%Y") if due else "", status,
+                                            f"{product['pozostalo']:g}/{product['ilosc']:g} szt."),
+                                    tags=(tag,) if tag else ())
                 key = f"ogolne:pozycja:{product['id']}"
                 if not whole:
                     keys[child] = key

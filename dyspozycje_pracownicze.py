@@ -41,7 +41,8 @@ def _position_picker_label(row, entry, internal, product_names):
     if status:
         fields.append(status[:1].upper() + status[1:])
     fields.append(f"Pozostało {entry['pozostalo']:g}/{entry['ilosc']:g} szt.")
-    return "  ·  ".join(field for field in fields if field), subject
+    compact = " · ".join((entry["id"], internal or "—", name or product or "—"))
+    return "  ·  ".join(field for field in fields if field), subject, compact, name or product or "—", due, status
 
 
 def general_targets(scope, *, include_completed=False, describe_position=False, picker_rows=None):
@@ -70,9 +71,10 @@ def general_targets(scope, *, include_completed=False, describe_position=False, 
         entry = {"id": oid, "produkt": product, "pozostalo": remaining, "ilosc": qty}
         result[f"ogolne:pozycja:{oid}"] = {"label": label, "powiazanie_id": oid, **entry}
         if describe_position or picker_rows is not None:
-            label_ui, subject = _position_picker_label(row, entry, internal, product_names)
+            label_ui, subject, compact, name, due, status = _position_picker_label(row, entry, internal, product_names)
             detailed = result[f"ogolne:pozycja:{oid}"]
-            detailed.update(picker_label=label_ui, produkt_opis=subject)
+            detailed.update(picker_label=label_ui, produkt_opis=subject, compact_label=compact, compact_name=name,
+                            picker_due=due.strftime("%d.%m.%Y") if due else "", picker_status=status)
             if picker_rows is not None:
                 picker_rows.append((row, detailed))
         groups.setdefault(internal or oid, []).append(entry)

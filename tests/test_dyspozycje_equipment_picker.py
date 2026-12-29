@@ -77,3 +77,14 @@ def test_modal_only_confirms_explicit_choice(monkeypatch, choose_entry):
         assert received == [("42", ACTIVE if choose_entry else None)]
     finally:
         root.destroy()
+
+
+def test_tool_progress_color_comes_from_dashboard_semantics():
+    from narzedzia_ui.list_panel import TOOL_PROGRESS_ROW_COLORS
+
+    def tool(completed, total):
+        return {"zadania": [{"done": i < completed} for i in range(total)]}
+
+    assert picker._tool_dashboard_color(tool(5, 8)) == TOOL_PROGRESS_ROW_COLORS["progress_mid"]
+    assert picker._tool_dashboard_color(tool(3, 8)) == TOOL_PROGRESS_ROW_COLORS["progress_low"]
+    assert picker._tool_dashboard_color(tool(0, 0)) == TOOL_PROGRESS_ROW_COLORS["progress_0"]

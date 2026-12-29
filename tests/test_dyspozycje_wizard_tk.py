@@ -48,12 +48,18 @@ def form(monkeypatch):
     ("Maszyna", "maszyna", "42", SourceEntry("machine_cycle", "2027-01", "Przegląd cykliczny", when="2027-01-21")),
     ("Narzędzie", "narzedzie", "08", SourceEntry("tool_task", "task-1", "Zadanie: ostrzenie")),
 ])
-def test_wizard_exact_entry_description_optional_and_back_keeps_scope(form, monkeypatch, kind, type_code, source_id, entry):
+def test_wizard_exact_entry_description_optional_and_back_keeps_scope(form, monkeypatch, tmp_path, kind, type_code, source_id, entry):
     root, win, warnings, saved = form
     from dyspozycje_exact_source import entry_choices
     from dyspozycje_equipment_picker import EquipmentChoice
     import dyspozycje_equipment_picker as equipment
+    import dysp_creator_window_runtime as photo_preview
+    from PIL import Image
 
+    sample = tmp_path / "sprzet.jpg"
+    Image.new("RGB", (36, 24), "red").save(sample)
+    monkeypatch.setattr(photo_preview, "_row_for_object", lambda *_args: {"nazwa": kind})
+    monkeypatch.setattr(photo_preview, "_resolve_image_path", lambda *_args: sample)
     monkeypatch.setattr(creator, "load_exact_entries", lambda kind, oid: [entry] if (kind, oid) == (type_code, source_id) else [])
     monkeypatch.setattr(equipment, "build_equipment_choices", lambda typ, choices: (
         [EquipmentChoice(oid, label, (entry,)) for oid, label in choices], False))
@@ -69,6 +75,15 @@ def test_wizard_exact_entry_description_optional_and_back_keeps_scope(form, monk
     root.update()
     combo = next(w for w in walk(win) if isinstance(w, ttk.Combobox) and entry.label in w.cget("values"))
     assert combo.get() == next(iter(entry_choices([entry])))
+    thumbnail = next(w for w in walk(win) if isinstance(w, ttk.Label) and getattr(w, "photo", None))
+    assert thumbnail.winfo_ismapped() and str(thumbnail.cget("cursor")) == "hand2"
+    thumbnail.event_generate("<Button-1>")
+    root.update()
+    zoom = root.grab_current()
+    assert zoom.title() == "Zdjęcie obiektu"
+    find(zoom, ttk.Button, "Zamknij").invoke()
+    root.update()
+    assert root.grab_current() is win
     find(win, ttk.Button, "Dalej »").invoke()
     root.update()
     recipient = next(w for w in walk(win) if isinstance(w, ttk.Combobox)
@@ -136,9 +151,23 @@ def test_order_wizard_preserves_typed_quantity_and_rechecks_at_save(form, monkey
     tree = next(w for w in walk(modal) if isinstance(w, ttk.Treeview))
     group, = tree.get_children()
     position, = tree.get_children(group)
+    assert tree.item(group, "text") == "1018"
+    assert tree.item(position, "text") == "0081 · Rama"
+    from planista_modern_ui import ORDER_ROW_COLORS, ROW_COLORS
+    row_tag, = tree.item(position, "tags")
+    assert tree.tag_configure(row_tag)["foreground"] == ROW_COLORS[ORDER_ROW_COLORS[row_tag]]
     tree.selection_set(position)
     root.update()
     find(modal, ttk.Button, "Wybierz zakres").invoke()
+    root.update()
+    selected_combo = next(w for w in walk(win) if isinstance(w, ttk.Combobox)
+                          and w.get() == "0081 · 1018 · Rama")
+    assert selected_combo.winfo_ismapped()
+    selected_combo.tk.call("ttk::combobox::Post", selected_combo._w)
+    root.update()
+    popup = selected_combo.tk.call("ttk::combobox::PopdownWindow", selected_combo._w)
+    assert selected_combo.tk.call(f"{popup}.f.l", "itemcget", 0, "-foreground") == ROW_COLORS[ORDER_ROW_COLORS[row_tag]]
+    selected_combo.tk.call("ttk::combobox::Unpost", selected_combo._w)
     root.update()
     qty = next(w for w in walk(win) if isinstance(w, ttk.Entry) and w.winfo_ismapped() and int(w.cget("width")) == 12)
     qty.delete(0, "end")
