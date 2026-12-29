@@ -612,6 +612,36 @@ def _try_open_machine_usage(
         )
 
 
+def _style_position_popup(combo, enabled=True):
+    """Tk rysuje rozwijaną listę osobno; weź wygląd z istniejącej tabeli WM."""
+    style = ttk.Style(combo)
+    try:
+        popup = combo.tk.call("ttk::combobox::PopdownWindow", combo._w)
+        listing = f"{popup}.f.l"
+        if not enabled:
+            previous = getattr(combo, "_wm_position_popup_options", None)
+            if previous:
+                combo.tk.call(listing, "configure", *previous)
+            return
+        options = {
+            "background": style.lookup("WM.Treeview", "fieldbackground"),
+            "foreground": style.lookup("WM.Treeview", "foreground"),
+            "selectbackground": style.lookup("WM.Treeview", "background", ("selected",)),
+            "selectforeground": style.lookup("WM.Treeview", "foreground", ("selected",)),
+            "font": style.lookup("TCombobox", "font", default="TkDefaultFont"),
+        }
+        if not hasattr(combo, "_wm_position_popup_options"):
+            flags = [f"-{key}" for key in options if options[key]]
+            combo._wm_position_popup_options = [
+                arg for flag in flags for arg in (flag, combo.tk.call(listing, "cget", flag))
+            ]
+        args = [arg for key, value in options.items() if value for arg in (f"-{key}", value)]
+        combo.tk.call(listing, "configure", *args)
+    except tk.TclError:
+        # Gdy dana wersja Tk używa innego menu, wybór nadal ma się otworzyć.
+        return
+
+
 def open_dyspozycje_creator(
     master: tk.Widget | None = None,
     *,
@@ -1162,8 +1192,17 @@ def open_dyspozycje_creator(
         scope_frame.grid() if general else scope_frame.grid_remove()
         general_contexts.clear()
         if general:
-            general_contexts.update(general_targets(var_general_scope.get(), include_completed=edit_mode))
-            options = [(key, rec["label"]) for key, rec in general_contexts.items()]
+            scope = var_general_scope.get()
+            describe = edit_mode and scope == GENERAL_SCOPES[0]
+            general_contexts.update(general_targets(scope, include_completed=edit_mode, describe_position=describe))
+            options = [(key, rec.get("picker_label") or rec["label"]) for key, rec in general_contexts.items()]
+            if edit_mode:
+                if describe:
+                    cb_object.configure(postcommand=lambda: _style_position_popup(cb_object))
+                else:
+                    cb_object.configure(postcommand="")
+                    if hasattr(cb_object, "_wm_position_popup_options"):
+                        _style_position_popup(cb_object, enabled=False)
             source_key, label_text = "dyspozycje", "Powiązanie:"
             saved_id = str(ctx.get("obiekt_id") or "")
             saved_meta = ctx.get("meta") or {}

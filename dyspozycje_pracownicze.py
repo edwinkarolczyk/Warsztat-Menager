@@ -14,7 +14,37 @@ from tkinter import messagebox, ttk
 
 GENERAL_SCOPES = ("Zlecenie – konkretna pozycja", "Zlecenie – całość", "Maszyna", "Narzędzie", "Inne zadanie")
 
-def general_targets(scope, *, include_completed=False):
+def _position_picker_label(row, entry, internal, product_names):
+    """Etykieta wyłącznie do wyboru powiązania, nie do zapisu dyspozycji."""
+    import bom
+    from planista_production_timing import deadline, production_status
+
+    def clean(value):
+        return " ".join(str(value or "").split())
+
+    product = clean(entry["produkt"])
+    name = clean(row.get("produkt_nazwa") or row.get("nazwa_produktu"))
+    if product and not name:
+        key = (product, row.get("version"))
+        if key not in product_names:
+            try:
+                product_names[key] = clean(bom.get_produkt(product, version=key[1]).get("nazwa"))
+            except (OSError, ValueError, TypeError):
+                product_names[key] = ""
+        name = product_names[key]
+    subject = f"{name} [{product}]" if name and product and name.casefold() != product.casefold() else (name or product)
+    due = deadline(row.get("termin"))
+    status = "Archiwum" if row.get("archiwum") else clean(production_status(row))
+    fields = [f"ID {entry['id']}", f"Nr wew. {internal}" if internal else "Brak nr wew.", subject]
+    if due:
+        fields.append(f"Termin {due:%d.%m.%Y}")
+    if status:
+        fields.append(status[:1].upper() + status[1:])
+    fields.append(f"Pozostało {entry['pozostalo']:g}/{entry['ilosc']:g} szt.")
+    return "  ·  ".join(field for field in fields if field)
+
+
+def general_targets(scope, *, include_completed=False, describe_position=False):
     if scope == GENERAL_SCOPES[4]:
         return {"ogolne:inne": {"label": "Inne zadanie"}}
     if scope in GENERAL_SCOPES[2:4]:
@@ -22,7 +52,7 @@ def general_targets(scope, *, include_completed=False):
         loader = load_machine_choices if scope == "Maszyna" else load_tool_choices
         return {f"ogolne:{scope}:{key}": {"label": label, "powiazanie_id": str(key)} for key, label in loader()}
     import zlecenia_logika as ZL
-    result, groups = {}, {}
+    result, groups, product_names = {}, {}, {}
     for row in ZL.list_zlecenia():
         oid = str(row.get("id") or "").strip()
         if not oid:
@@ -39,6 +69,8 @@ def general_targets(scope, *, include_completed=False):
         label = f"{oid} — {product} — pozostało {remaining:g}/{qty:g} szt."
         entry = {"id": oid, "produkt": product, "pozostalo": remaining, "ilosc": qty}
         result[f"ogolne:pozycja:{oid}"] = {"label": label, "powiazanie_id": oid, **entry}
+        if describe_position and scope == GENERAL_SCOPES[0]:
+            result[f"ogolne:pozycja:{oid}"]["picker_label"] = _position_picker_label(row, entry, internal, product_names)
         groups.setdefault(internal or oid, []).append(entry)
     if scope == GENERAL_SCOPES[0]:
         return result
