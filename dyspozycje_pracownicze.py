@@ -41,10 +41,10 @@ def _position_picker_label(row, entry, internal, product_names):
     if status:
         fields.append(status[:1].upper() + status[1:])
     fields.append(f"Pozostało {entry['pozostalo']:g}/{entry['ilosc']:g} szt.")
-    return "  ·  ".join(field for field in fields if field)
+    return "  ·  ".join(field for field in fields if field), subject
 
 
-def general_targets(scope, *, include_completed=False, describe_position=False):
+def general_targets(scope, *, include_completed=False, describe_position=False, picker_rows=None):
     if scope == GENERAL_SCOPES[4]:
         return {"ogolne:inne": {"label": "Inne zadanie"}}
     if scope in GENERAL_SCOPES[2:4]:
@@ -69,8 +69,12 @@ def general_targets(scope, *, include_completed=False, describe_position=False):
         label = f"{oid} — {product} — pozostało {remaining:g}/{qty:g} szt."
         entry = {"id": oid, "produkt": product, "pozostalo": remaining, "ilosc": qty}
         result[f"ogolne:pozycja:{oid}"] = {"label": label, "powiazanie_id": oid, **entry}
-        if describe_position and scope == GENERAL_SCOPES[0]:
-            result[f"ogolne:pozycja:{oid}"]["picker_label"] = _position_picker_label(row, entry, internal, product_names)
+        if describe_position or picker_rows is not None:
+            label_ui, subject = _position_picker_label(row, entry, internal, product_names)
+            detailed = result[f"ogolne:pozycja:{oid}"]
+            detailed.update(picker_label=label_ui, produkt_opis=subject)
+            if picker_rows is not None:
+                picker_rows.append((row, detailed))
         groups.setdefault(internal or oid, []).append(entry)
     if scope == GENERAL_SCOPES[0]:
         return result
@@ -88,11 +92,18 @@ def general_task_meta(scope, target, quantity):
             qty = float(str(quantity).replace(",", "."))
         except (ValueError, TypeError):
             raise ValueError("Ilość musi być liczbą.") from None
+        if target.get("polprodukt_kod") and not target.get("selectable"):
+            raise ValueError("Brak aktualnej ilości tego półproduktu do wykonania. Sprawdź zapisany plan zlecenia.")
         maximum = float(target.get("pozostalo", target.get("ilosc_do_wykonania", 0)))
         if not math.isfinite(qty) or qty <= 0 or qty > maximum + 1e-9:
             raise ValueError(f"Ilość musi być dodatnia i nie większa niż pozostałe {maximum:g} szt.")
         result["ilosc_do_wykonania"] = qty
         result["produkt"] = target.get("produkt", "")
+    if target.get("polprodukt_kod"):
+        result.update(
+            poziom_powiazania="polprodukt", id_zlecenia=target["id"],
+            polprodukt_kod=target["polprodukt_kod"], polprodukt_nazwa=target["polprodukt_nazwa"],
+        )
     if scope == GENERAL_SCOPES[1]:
         result["pozycje"] = list(target.get("pozycje") or [])
     return result

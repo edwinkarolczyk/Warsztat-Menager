@@ -732,7 +732,8 @@ def open_dyspozycje_creator(
     var_exec_qty = tk.StringVar(value=str(((ctx.get('meta') or {}).get('ilosc_do_wykonania') if isinstance(ctx.get('meta'), dict) else '') or '1'))
     exec_qty_frame = ttk.Frame(frame)
     exec_qty_frame.grid(row=3, column=2, sticky="w", padx=(10, 0), pady=4)
-    ttk.Label(exec_qty_frame, text="Ilość do wykonania:").pack(side="left")
+    qty_caption = ttk.Label(exec_qty_frame, text="Ilość do wykonania:")
+    qty_caption.pack(side="left")
     ent_exec_qty = ttk.Entry(exec_qty_frame, textvariable=var_exec_qty, width=12)
     ent_exec_qty.pack(side="left", padx=(6, 0))
     exec_qty_frame.grid_remove()
@@ -1062,9 +1063,12 @@ def open_dyspozycje_creator(
         return ctx_exec, result
 
     def _refresh_object_panel(*_args) -> None:
-        if not edit_mode:
-            return
         typ = var_type.get().strip().lower()
+        order_scope = typ == "zlecenie_ogolne" and var_general_scope.get() in GENERAL_SCOPES[:2]
+        if not edit_mode and not order_scope:
+            if typ != "zlecenie_wykonania":
+                object_panel.grid_remove()
+            return
         selected_label = var_object_display.get().strip()
         object_id = options_map.get(selected_label, "").strip()
 
@@ -1114,6 +1118,16 @@ def open_dyspozycje_creator(
             btn_open_machine.pack(side="left")
             btn_print_machine_card.pack(side="left", padx=(8, 0))
             btn_print_blank_machine_card.pack(side="left", padx=(8, 0))
+        elif order_scope:
+            object_panel.grid()
+            target = general_contexts.get(object_id, {})
+            if not target:
+                var_object_panel_info.set("Wpisz fragment nazwy lub symbolu albo wybierz z drzewka.")
+            elif target.get("polprodukt_kod"):
+                var_object_panel_info.set(f"Półprodukt: {selected_label}")
+            else:
+                level = "Całe zlecenie" if var_general_scope.get() == GENERAL_SCOPES[1] else "Produkt"
+                var_object_panel_info.set(f"{level}: {selected_label}")
         elif typ == 'zlecenie_wykonania':
             object_panel.grid()
             ctx_exec, req = _execution_requirements(object_id, var_exec_qty.get())
@@ -1186,23 +1200,85 @@ def open_dyspozycje_creator(
         cb_link.configure(values=(link_none, *link_options), state="readonly" if link_options else "disabled")
         var_link.set(link_none if link_options else "Brak aktywnych wpisów")
 
+    picker_groups = {}
+    picker_semi = {}
+
+    def _open_order_tree():
+        from dyspozycje_order_picker import open_order_picker
+
+        def apply_choice(key):
+            if key in picker_semi:
+                rec = picker_semi[key]
+                label = rec["picker_label"]
+                general_contexts[key] = rec
+                if label not in options_map:
+                    all_labels.append(label)
+                    options_map[label] = key
+            else:
+                label = next((name for name, val in options_map.items() if val == key), "")
+            if not label:
+                return
+            # Wybór z drzewka nie jest filtrem i nie podmienia innych powiązań.
+            var_object_search.set("")
+            cb_object.configure(values=all_labels)
+            var_object_display.set(label)
+            _refresh_general_qty()
+            _refresh_object_panel()
+
+        open_order_picker(win, groups=picker_groups, whole=var_general_scope.get() == GENERAL_SCOPES[1],
+                          query=var_object_search.get(), selected_id=options_map.get(var_object_display.get()),
+                          callback=apply_choice)
+
+    tree_button = ttk.Button(frame, text="Wybierz z drzewka…", command=_open_order_tree)
+    tree_button.grid(row=2, column=2, sticky="w", padx=(10, 0), pady=4)
+    tree_button.grid_remove()
+
     def _refresh_object_choices(*_args) -> None:
         nonlocal options_map, all_labels
         general = var_type.get() == "zlecenie_ogolne"
         scope_frame.grid() if general else scope_frame.grid_remove()
         general_contexts.clear()
+        picker_groups.clear()
+        picker_semi.clear()
+        tree_button.grid_remove()
         if general:
             scope = var_general_scope.get()
-            describe = edit_mode and scope == GENERAL_SCOPES[0]
-            general_contexts.update(general_targets(scope, include_completed=edit_mode, describe_position=describe))
+            describe = scope in GENERAL_SCOPES[:2]
+            picker_rows = []
+            general_contexts.update(general_targets(scope, include_completed=edit_mode, describe_position=describe,
+                                                    picker_rows=picker_rows if describe else None))
+            if describe:
+                from dyspozycje_order_picker import group_rows, order_hint, semi_targets
+
+                grouped = group_rows(picker_rows)
+                # Historyczne ID całego zlecenia ma wspólny format dla obu przypadków.
+                # Nie przypisujemy razem zamówień, jeśli realny numer i techniczne ID kolidują.
+                counts = {number for numbered, number in grouped if (not numbered, number) in grouped and numbered}
+                for identity, rows in grouped.items():
+                    numbered, number = identity
+                    key = f"ogolne:calosc:{number}"
+                    semis = {target["id"]: semi_targets(row, target) for row, target in rows}
+                    picker_groups[identity] = {"target": key if number not in counts else None, "rows": rows, "semis": semis}
+                    for items in semis.values():
+                        picker_semi.update(items)
+                    if scope == GENERAL_SCOPES[1] and key in general_contexts and number not in counts:
+                        name = f"Nr wew. {number}" if numbered else f"Bez nr wew. · ID {number}"
+                        hint = order_hint(rows)
+                        desc = f"{name} · {len(rows)} poz." + (f" · {hint}" if hint else "")
+                        general_contexts[key].update(picker_label=desc)
+                if scope == GENERAL_SCOPES[1]:
+                    for number in counts:
+                        general_contexts.pop(f"ogolne:calosc:{number}", None)
+                elif str(ctx.get("obiekt_id") or "") in picker_semi:
+                    key = str(ctx["obiekt_id"])
+                    general_contexts[key] = picker_semi[key]
+                tree_button.grid()
+                cb_object.configure(postcommand=lambda: _style_position_popup(cb_object))
+            else:
+                cb_object.configure(postcommand="")
+                if hasattr(cb_object, "_wm_position_popup_options"):
+                    _style_position_popup(cb_object, enabled=False)
             options = [(key, rec.get("picker_label") or rec["label"]) for key, rec in general_contexts.items()]
-            if edit_mode:
-                if describe:
-                    cb_object.configure(postcommand=lambda: _style_position_popup(cb_object))
-                else:
-                    cb_object.configure(postcommand="")
-                    if hasattr(cb_object, "_wm_position_popup_options"):
-                        _style_position_popup(cb_object, enabled=False)
             source_key, label_text = "dyspozycje", "Powiązanie:"
             saved_id = str(ctx.get("obiekt_id") or "")
             saved_meta = ctx.get("meta") or {}
@@ -1212,6 +1288,9 @@ def open_dyspozycje_creator(
                     general_contexts[saved_id] = {"label": label, **saved_meta}
                     options.append((saved_id, label))
         else:
+            cb_object.configure(postcommand="")
+            if hasattr(cb_object, "_wm_position_popup_options"):
+                _style_position_popup(cb_object, enabled=False)
             source_key, label_text, options = _options_for_type(var_type.get())
             if saved_link and ctx.get("obiekt_id"):
                 linked_id = str(ctx["obiekt_id"])
@@ -1239,7 +1318,7 @@ def open_dyspozycje_creator(
                 if str(object_id) == ctx_object_id:
                     picked = label
                     break
-        if not picked and labels:
+        if not picked and labels and (not general or not describe):
             picked = labels[0]
         var_object_display.set(picked)
         if general:
@@ -1262,9 +1341,13 @@ def open_dyspozycje_creator(
         target = general_contexts.get(options_map.get(var_object_display.get(), ""), {})
         if var_general_scope.get() == GENERAL_SCOPES[0]:
             exec_qty_frame.grid()
+            qty_caption.configure(text="Półproduktów do wykonania:" if target.get("polprodukt_kod") else "Produktów do wykonania:")
             ent_exec_qty.configure(state="normal")
-            if not edit_mode or options_map.get(var_object_display.get()) != ctx.get("obiekt_id"):
-                var_exec_qty.set(str(target.get("pozostalo", 1)))
+            if target and options_map.get(var_object_display.get()) != ctx.get("obiekt_id"):
+                left = target.get("pozostalo")
+                var_exec_qty.set("" if left is None else str(left))
+            elif not target and not edit_mode:
+                var_exec_qty.set("")
         else:
             exec_qty_frame.grid_remove()
 
@@ -1292,12 +1375,13 @@ def open_dyspozycje_creator(
                 if query in label.lower()
             ]
         cb_object.configure(values=filtered)
-        if filtered:
-            current = var_object_display.get().strip()
-            if current not in filtered:
-                var_object_display.set(filtered[0])
-        else:
-            var_object_display.set("")
+        order_scope = var_type.get() == "zlecenie_ogolne" and var_general_scope.get() in GENERAL_SCOPES[:2]
+        if not order_scope:
+            if filtered:
+                if var_object_display.get().strip() not in filtered:
+                    var_object_display.set(filtered[0])
+            else:
+                var_object_display.set("")
         _refresh_general_qty()
         if previous != var_object_display.get():
             _refresh_specific_entries()
@@ -1437,7 +1521,19 @@ def open_dyspozycje_creator(
         if general:
             from dyspozycje_pracownicze import general_task_meta
             try:
-                new_meta = general_task_meta(var_general_scope.get(), general_contexts.get(object_id, {}), var_exec_qty.get())
+                target = general_contexts.get(object_id, {})
+                if object_id.startswith("ogolne:polprodukt:"):
+                    import zlecenia_logika as ZL
+                    from dyspozycje_order_picker import semi_targets
+
+                    current = next((row for row in ZL.list_zlecenia()
+                                    if str(row.get("id") or "") == str(target.get("id") or "")), None)
+                    if current is None:
+                        raise ValueError("Nie ma już zlecenia tego półproduktu. Wybierz powiązanie ponownie.")
+                    remaining = max(0, float(current.get("ilosc") or 0) - float(current.get("wykonano") or 0))
+                    target = semi_targets(current, {**target, "pozostalo": remaining,
+                                                     "ilosc": float(current.get("ilosc") or 0)}).get(object_id, {})
+                new_meta = general_task_meta(var_general_scope.get(), target, var_exec_qty.get())
                 meta_payload = {**{k: val for k, val in (ctx.get("meta") or {}).items() if k == "historia_statusow"}, **new_meta}
             except ValueError as exc:
                 messagebox.showwarning("Dyspozycje", str(exc), parent=win)

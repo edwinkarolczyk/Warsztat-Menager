@@ -1,3 +1,4 @@
+# WM 1.16.40: wybór całego zlecenia, produktu lub półproduktu z drzewka dyspozycji.
 # WM 1.16.39: czytelny wybór konkretnej pozycji w edycji dyspozycji.
 # WM 1.16.38: podpowiedź niezgodności jednostek i podgląd przeliczenia pozostałej części.
 # WM 1.16.37: Diagnostyka 0.6.0, skróty do źródła i ponowna kontrola usterek.
@@ -128,7 +129,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.16.39"
+__version__ = "1.16.40"
 
 
 def get_version() -> str:

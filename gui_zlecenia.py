@@ -597,6 +597,12 @@ def _general_object_display(item: dict[str, Any]) -> tuple[str, str]:
         live = _load_order_info_cache().get(oid.casefold(), {})
         product = str(live.get("produkt") or meta.get("produkt") or "").strip()
         label = product or label.split(" — pozostało", 1)[0].strip() or "Pozycja zlecenia"
+    elif subtype == "polprodukt":
+        name = str(meta.get("polprodukt_nazwa") or "").strip()
+        code = str(meta.get("polprodukt_kod") or "").strip()
+        label = f"Półprodukt: {name} [{code}]" if name and code and name != code else (
+            f"Półprodukt: {name or code}" if name or code else label
+        )
     elif subtype == "calosc":
         label = "Całe zlecenie"
     elif subtype in {"maszyna", "narzędzie", "narzedzie"}:

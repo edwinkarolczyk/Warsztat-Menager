@@ -181,8 +181,8 @@ def test_edit_position_picker_distinguishes_same_product_and_saves_same_link(mon
         scope.set("Zlecenie – całość")
         scope.event_generate("<<ComboboxSelected>>")
         root.update()
-        assert combo.cget("values") == ("Zlecenie 1032 — 1 poz.", "Zlecenie 989 — 1 poz.")
-        assert not combo.cget("postcommand")
+        assert tuple(label.split(" · ")[0] for label in combo.cget("values")) == ("Nr wew. 1032", "Nr wew. 989")
+        assert combo.cget("postcommand")
         scope.set("Zlecenie – konkretna pozycja")
         scope.event_generate("<<ComboboxSelected>>")
         root.update()
@@ -192,5 +192,113 @@ def test_edit_position_picker_distinguishes_same_product_and_saves_same_link(mon
         assert oid == "D-1" and payload["obiekt_id"] == "ogolne:pozycja:0081"
         assert payload["meta"]["powiazanie_id"] == "0081"
         assert payload["meta"]["object_label"] == "0081 — 5.FAM — pozostało 20/20 szt."
+    finally:
+        root.destroy()
+
+
+def test_create_dispatch_tree_searches_by_name_and_saves_exact_semi(monkeypatch):
+    from tkinter import ttk
+
+    import bom
+    import ui_theme
+    import zlecenia_logika as ZL
+
+    def order(technical, internal, product):
+        return {"id": technical, "zlec_wew": internal, "produkt": product, "status": "nowe",
+                "ilosc": 20, "wykonano": 0, "termin": "2027-01-20",
+                "plan_polprodukty": {"POL-17": {"nazwa": "Rączka skrzyni", "do_wykonania": 42}},
+                "wykonano_polprodukty": {"POL-17": 5}}
+
+    rows = [order("0081", "1018", "5.FAM"), order("0083", "1042", "5.FAM"),
+            order("1018", "", "7.BAM")]
+    monkeypatch.setattr(ZL, "list_zlecenia", lambda: rows)
+    monkeypatch.setattr(bom, "get_produkt", lambda code, **_kw: {"nazwa": f"Rama {code}"})
+    monkeypatch.setattr(creator, "_load_user_logins", lambda: [])
+    monkeypatch.setattr(creator, "load_dyspozycje", lambda: [])
+    monkeypatch.setattr(creator.messagebox, "showinfo", lambda *_a, **_kw: None)
+    warnings = []
+    monkeypatch.setattr(creator.messagebox, "showwarning", lambda _t, m, **_kw: warnings.append(m))
+    saved = []
+    monkeypatch.setattr(creator, "make_dyspozycja", lambda **payload: payload)
+    monkeypatch.setattr(creator, "add_dyspozycja", lambda payload: saved.append(payload))
+    monkeypatch.setattr(ui_theme, "_THEME_STYLES_CONFIGURED", None)
+    root = tk.Tk()
+    root.withdraw()
+    ui_theme.apply_theme(root, scheme="christmas")
+
+    def walk(widget):
+        for child in widget.winfo_children():
+            yield child
+            yield from walk(child)
+
+    def button(widget, label):
+        return next(w for w in walk(widget) if isinstance(w, ttk.Button) and w.cget("text") == label)
+
+    try:
+        win = creator.open_dyspozycje_creator(root, autor="Edwin", context={
+            "typ_dyspozycji": "zlecenie_ogolne", "opis": "Wykonaj rączki", "dla_wszystkich": True,
+        })
+        root.update()
+        combo = next(w for w in walk(win) if isinstance(w, ttk.Combobox)
+                     and any(val.startswith("ID 0081") for val in w.cget("values")))
+        assert "Nr wew. 1018" in combo.cget("values")[0] and combo.get() == ""
+        scope = next(w for w in walk(win) if isinstance(w, ttk.Combobox)
+                     and "Zlecenie – całość" in w.cget("values"))
+        scope.set("Zlecenie – całość")
+        scope.event_generate("<<ComboboxSelected>>")
+        root.update()
+        assert len(combo.cget("values")) == 1 and "Nr wew. 1042" in combo.cget("values")[0]
+        button(win, "Wybierz z drzewka…").invoke()
+        root.update()
+        popup = root.grab_current()
+        tree = next(w for w in walk(popup) if isinstance(w, ttk.Treeview))
+        first, safe, unnumbered = tree.get_children()
+        assert tree.item(first, "text") == "Nr wew. 1018"
+        assert tree.item(unnumbered, "text") == "Bez nr wew. · ID 1018"
+        tree.selection_set(first)
+        root.update()
+        assert button(popup, "Wybierz zakres").instate(["disabled"])
+        tree.selection_set(safe)
+        root.update()
+        button(popup, "Wybierz zakres").invoke()
+        root.update()
+        assert combo.get().startswith("Nr wew. 1042")
+        assert root.grab_current() is win and not saved
+
+        scope.set("Zlecenie – konkretna pozycja")
+        scope.event_generate("<<ComboboxSelected>>")
+        root.update()
+        button(win, "Wybierz z drzewka…").invoke()
+        popup = root.grab_current()
+        search = next(w for w in walk(popup) if isinstance(w, ttk.Entry))
+        search.insert(0, "rączka 1042")
+        root.update()
+        tree = next(w for w in walk(popup) if isinstance(w, ttk.Treeview))
+        group, = tree.get_children()
+        product, = tree.get_children(group)
+        semi, = tree.get_children(product)
+        assert tree.item(group, "text") == "Nr wew. 1042"
+        assert tree.item(semi, "values")[2] == "37 szt."
+        tree.selection_set(semi)
+        root.update()
+        button(popup, "Wybierz zakres").invoke()
+        assert root.grab_current() is win
+        assert combo.get().startswith("Półprodukt: Rączka skrzyni")
+        check = next(w for w in walk(win) if isinstance(w, ttk.Checkbutton)
+                     and w.cget("text") == "Dyspozycja dla wszystkich")
+        if not check.instate(["selected"]):
+            check.invoke()
+
+        # WM rereads the exact saved position and refuses a stale quantity.
+        rows[1]["wykonano_polprodukty"]["POL-17"] = 6
+        button(win, "Zapisz").invoke()
+        assert not saved and "36" in warnings[-1]
+        rows[1]["wykonano_polprodukty"]["POL-17"] = 5
+        button(win, "Zapisz").invoke()
+        payload, = saved
+        assert payload["obiekt_id"] == "ogolne:polprodukt:0083:POL-17"
+        assert payload["meta"]["id_zlecenia"] == "0083"
+        assert payload["meta"]["polprodukt_kod"] == "POL-17"
+        assert payload["meta"]["ilosc_do_wykonania"] == 37
     finally:
         root.destroy()
