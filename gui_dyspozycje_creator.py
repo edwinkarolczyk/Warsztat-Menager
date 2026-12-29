@@ -124,6 +124,20 @@ def _dysp_title_text(row: dict[str, Any]) -> str:
     return str(row.get("tytul") or "Dyspozycja").strip()
 
 
+def _linked_order_position(object_id, target):
+    return bool(target and str(object_id or "").startswith(("ogolne:pozycja:", "ogolne:polprodukt:")))
+
+
+def _order_position_instruction(target, meta):
+    if target.get("polprodukt_kod"):
+        name = target.get("polprodukt_nazwa") or target["polprodukt_kod"]
+        subject = f"półprodukt {name}"
+    else:
+        name = target.get("compact_name") or target.get("produkt") or target["id"]
+        subject = f"produkt {name}"
+    return f"Wykonaj {subject} · {meta['ilosc_do_wykonania']:g} szt."
+
+
 def _dysp_description_text(row: dict[str, Any]) -> str:
     return str(row.get("opis") or row.get("description") or "").strip()
 
@@ -1809,8 +1823,9 @@ def open_dyspozycje_creator(
         if (general or wizard_mode) and not var_all.get() and assigned.casefold() not in {login.casefold() for login in _load_user_logins()}:
             messagebox.showwarning("Dyspozycje", "Wybierz istniejącego użytkownika WM albo zaznacz dla wszystkich.", parent=win)
             return
+        linked_position = wizard_mode and general and _linked_order_position(object_id, general_contexts.get(object_id))
         needs_description = (any(entry is None for _oid, entry in equipment_targets) if batch
-                             else general or (wizard_mode and var_link.get() not in link_options))
+                             else not linked_position if general else (wizard_mode and var_link.get() not in link_options))
         description = txt_desc.get("1.0", "end").strip()
         if needs_description and not description:
             messagebox.showwarning("Dyspozycje", ("Bez konkretnego wpisu podaj, co trzeba zrobić w polu Opis."
@@ -1903,12 +1918,14 @@ def open_dyspozycje_creator(
             elif exec_level == "polprodukt":
                 title = f"Wykonaj półprodukt {meta_payload.get('polprodukt_code') or ''}".strip()
         if general:
-            title = txt_desc.get("1.0", "end").strip().splitlines()[0][:160]
+            if linked_position and not description:
+                description = _order_position_instruction(target, meta_payload)
+            title = description.splitlines()[0][:160] if description else ""
         title = title or (entry.title if entry else "") or selected_label or var_type.get().strip()
         payload = {
             "typ_dyspozycji": var_type.get().strip(),
             "tytul": title,
-            "opis": txt_desc.get("1.0", "end").strip() or (entry.details if entry else ""),
+            "opis": description or (entry.details if entry else ""),
             "autor": _actor_login(),
             "przypisane_do": assigned,
             "dla_wszystkich": for_all,
@@ -2024,7 +2041,10 @@ def open_dyspozycje_creator(
                 desc = ("Wspólny opis (wymagany):" if any(entry is None for _oid, entry in equipment_targets)
                         else "Wspólny opis (opcjonalny):")
             else:
-                desc = ("Opis (opcjonalny):" if var_link.get() in link_options else "Opis (wymagany):")
+                oid = options_map.get(var_object_display.get())
+                linked_position = (var_type.get() == "zlecenie_ogolne"
+                                   and _linked_order_position(oid, general_contexts.get(oid)))
+                desc = ("Opis (opcjonalny):" if linked_position or var_link.get() in link_options else "Opis (wymagany):")
             description_label.configure(text=desc)
             item = var_object_display.get().strip() or "Nie wybrano powiązania"
             if picked_type.get() == "inne":

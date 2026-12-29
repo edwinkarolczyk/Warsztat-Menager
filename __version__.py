@@ -1,3 +1,4 @@
+# WM 1.16.47: opis opcjonalny dla konkretnego produktu lub półproduktu w kreatorze.
 # WM 1.16.46: ochrona pliku Dyspozycji i powracające braki bez duplikatów.
 # WM 1.16.45: kontrola jednostek przed zamknięciem dyspozycji magazynowych.
 # WM 1.16.44: wielokrotny wybór sprzętu i wpisów w kreatorze Dyspozycji.
@@ -135,7 +136,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.16.46"
+__version__ = "1.16.47"
 
 
 def get_version() -> str:

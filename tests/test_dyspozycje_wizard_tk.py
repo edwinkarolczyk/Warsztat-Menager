@@ -373,3 +373,36 @@ def test_wizard_keeps_draft_when_dispatch_store_is_unreadable(form, monkeypatch,
     assert len(errors) == 1 and "kopię zapasową" in errors[0]
     assert win.winfo_exists() and description.get("1.0", "end").strip() == "Przygotuj stanowisko"
     assert not saved and not warnings
+
+
+def test_wizard_semi_product_saves_without_manual_description(form, monkeypatch):
+    import bom
+    import zlecenia_logika as ZL
+
+    root, win, warnings, saved = form
+    row = {"id": "0081", "produkt": "5.FAM", "zlec_wew": "1018", "status": "nowe", "ilosc": 20,
+           "plan_polprodukty": {"POL-01": {"nazwa": "Drut ruchomy", "do_wykonania": 20}}}
+    monkeypatch.setattr(ZL, "list_zlecenia", lambda: [row])
+    monkeypatch.setattr(bom, "get_produkt", lambda *_a, **_kw: {"nazwa": "Rama"})
+
+    find(win, ttk.Button, "Maszyna").invoke()
+    find(win, ttk.Button, "« Cofnij").invoke()
+    find(win, ttk.Button, "Zlecenie").invoke()
+    find(win, ttk.Button, "Wybierz z drzewka…").invoke()
+    root.update()
+    modal = root.grab_current()
+    tree = next(w for w in walk(modal) if isinstance(w, ttk.Treeview))
+    group, = tree.get_children()
+    position, = tree.get_children(group)
+    semi, = tree.get_children(position)
+    tree.selection_set(semi)
+    root.update()
+    find(modal, ttk.Button, "Wybierz zakres").invoke()
+    find(win, ttk.Button, "Dalej »").invoke()
+    root.update()
+    assert find(win, ttk.Label, "Opis (opcjonalny):").winfo_ismapped()
+    find(win, ttk.Button, "Zapisz").invoke()
+    assert saved, warnings
+    record, = saved
+    assert record["meta"]["polprodukt_kod"] == "POL-01"
+    assert record["tytul"] == record["opis"] == "Wykonaj półprodukt Drut ruchomy · 20 szt."
