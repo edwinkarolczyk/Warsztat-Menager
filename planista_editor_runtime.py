@@ -484,6 +484,11 @@ def _install_order_editor() -> None:
         ttk.Button(material_box, text="Szczegóły materiałów…",
                    command=lambda: open_detail(requirements_tab)).grid(row=1, column=0, sticky="e")
 
+        material_hint = ttk.Frame(material_box)
+        ttk.Label(material_hint, text="Plan ma inną jednostkę niż kartoteka lub magazyn.").pack(side="left")
+        ttk.Button(material_hint, text="Podejrzyj przeliczenie…",
+                   command=lambda: replan_current_bom()).pack(side="left", padx=8)
+
         ttk.Label(basic_tab, text="Termin").grid(row=5, column=0, sticky="w", pady=4)
         tk.Entry(
             basic_tab,
@@ -821,6 +826,11 @@ def _install_order_editor() -> None:
 
         # Postęp operacji zgłaszany bezpośrednio w tabeli.
 
+        details_hint = ttk.Frame(requirements_tab)
+        ttk.Label(details_hint, text="Niezgodna jednostka w zapisanym planie.").pack(side="left")
+        ttk.Button(details_hint, text="Podejrzyj przeliczenie…",
+                   command=lambda: replan_current_bom()).pack(side="left", padx=8)
+
         req_text = tk.Text(
             requirements_tab,
             wrap="word",
@@ -1053,6 +1063,17 @@ def _install_order_editor() -> None:
             material_note.configure(text=(
                 "Według zapisanego planu i stanu magazynu" if visible_material else material_message
             ))
+            from planista_bom_preview import can_suggest
+            try:
+                suggest_replan = any(row.get("unit_conflict") for row in visible_material) and can_suggest(order)
+            except (TypeError, ValueError):
+                suggest_replan = False
+            if suggest_replan:
+                material_hint.grid(row=2, column=0, sticky="w", pady=(4, 0))
+                details_hint.pack(side="top", fill="x", pady=(0, 6), before=req_text)
+            else:
+                material_hint.grid_remove()
+                details_hint.pack_forget()
             req_text.configure(state="normal")
             req_text.delete("1.0", "end")
             req_text.insert("1.0", requirements_text(order, material_rows=material_rows))
@@ -2136,28 +2157,97 @@ def _install_order_editor() -> None:
             fill_choices()
 
         def replan_current_bom():
+            from planista_bom_preview import preview_bom
+
             nonlocal order
-            if target_edits():
-                messagebox.showwarning("Przelicz według BOM", "Najpierw zapisz korekty ilości półproduktów.", parent=dlg)
-                return
-            if not messagebox.askyesno(
-                "Przelicz według aktualnego BOM",
-                f"Przeliczyć niezrealizowaną część zlecenia {order.get('id')} "
-                "według aktualnych kartotek?\n\n"
-                "WM ponownie wyliczy zapotrzebowanie i rezerwacje magazynowe. "
-                "Już rozliczone wykonanie pozostanie bez zmian.",
-                parent=dlg,
-            ):
+            title = "Podgląd przeliczenia wg BOM"
+            if edited(meta_fields) or edited(plan_fields) or target_edits() or auxiliary_dirty():
+                messagebox.showwarning(title, "Najpierw zapisz zmiany lub potwierdź wpisane wykonanie.", parent=dlg)
                 return
             try:
-                order = ZP.update_zlecenie(
-                    order["id"], przelicz_bom=True, kto=self.login or "system"
-                )
-            except Exception as exc:
-                messagebox.showerror("Przelicz według BOM", str(exc), parent=dlg)
+                current = load_order()
+                proposal = preview_bom(current)
+            except (ValueError, KeyError, TypeError, OSError) as exc:
+                messagebox.showwarning(title, str(exc), parent=dlg)
                 return
-            refresh_main_selection()
-            refresh_editor(reset_inputs=False)
+
+            window = tk.Toplevel(dlg)
+            window.title(title)
+            window.transient(dlg)
+            window.grab_set()
+            window.geometry("760x510")
+            window.columnconfigure(0, weight=1)
+            window.rowconfigure(1, weight=1)
+            ttk.Label(
+                window,
+                text=f"Zlecenie {current['id']} • Pozostało {proposal['remaining']:g} szt. wyrobu\n"
+                     "To tylko podgląd. Zastosowanie zmieni zapisany plan i rezerwacje. "
+                     "Nie zmieni rozliczonego wykonania ani fizycznego stanu magazynu.",
+                wraplength=680,
+            ).grid(row=0, column=0, padx=12, pady=10, sticky="w")
+            preview_frame = ttk.Frame(window)
+            preview_frame.grid(row=1, column=0, padx=12, sticky="nsew")
+            preview_frame.rowconfigure(0, weight=1)
+            preview_frame.columnconfigure(0, weight=1)
+            output = tk.Text(preview_frame, wrap="word", padx=10, pady=10,
+                             bg="#171a1f", fg="#e9eef3", relief="flat")
+            output.grid(row=0, column=0, sticky="nsew")
+            scrollbar = ttk.Scrollbar(preview_frame, orient="vertical", command=output.yview)
+            scrollbar.grid(row=0, column=1, sticky="ns")
+            output.configure(yscrollcommand=scrollbar.set)
+
+            def fmt(amount, unit):
+                return f"{amount:.12g} {unit}".rstrip() if amount else "0"
+
+            lines = ["SUROWCE • BYŁO → BĘDZIE"]
+            for code, name, old, old_unit, new, unit, reserved_before, reserved, shortage in proposal["rows"]:
+                lines += [
+                    f"{name} [{code}]" if name != code else code,
+                    f"  Zapotrzebowanie: {fmt(old, old_unit)} → {fmt(new, unit)}",
+                    f"  Rezerwacja zlecenia: {fmt(reserved_before, old_unit)} → {fmt(reserved, unit)}",
+                ]
+                if shortage:
+                    lines.append(f"  Niezarezerwowane z zapotrzebowania: {fmt(shortage, unit)}")
+                raw_plan = proposal["zapotrzebowanie_surowce"].get(code, {})
+                if raw_plan.get("blad_ciecia"):
+                    lines.append(f"  Sprawdź rozkrój: {raw_plan['blad_ciecia']}")
+                lines.append("")
+            lines += ["PÓŁPRODUKTY • REZERWACJA ZLECENIA, BYŁO → BĘDZIE"]
+            old_pp, new_pp = proposal["old_pp"], proposal["rezerwacje_polprodukty"]
+            lines += [f"{code}: {old_pp.get(code, 0):g} → {new_pp.get(code, 0):g} szt."
+                      for code in sorted(old_pp.keys() | new_pp.keys()) if old_pp.get(code) or new_pp.get(code)]
+            if lines[-1].startswith("PÓŁPRODUKTY"):
+                lines.append("Brak rezerwowanych półproduktów.")
+            output.insert("1.0", "\n".join(lines))
+            output.configure(state="disabled")
+
+            def close_preview():
+                window.destroy()
+                if dlg.winfo_exists():
+                    dlg.grab_set()
+
+            def apply_preview():
+                nonlocal order
+                try:
+                    order = ZP.update_zlecenie(
+                        current["id"], przelicz_bom=True, bom_preview_token=proposal["token"],
+                        kto=self.login or "system",
+                    )
+                except Exception as exc:
+                    apply_button.state(["disabled"])
+                    messagebox.showerror(title, str(exc), parent=window)
+                    return
+                close_preview()
+                refresh_main_selection()
+                refresh_editor(reset_inputs=False)
+
+            actions = ttk.Frame(window)
+            actions.grid(row=2, column=0, padx=12, pady=12, sticky="ew")
+            ttk.Button(actions, text="Anuluj", command=close_preview).pack(side="right")
+            apply_button = ttk.Button(actions, text="Zastosuj przeliczenie", command=apply_preview)
+            apply_button.pack(side="right", padx=(0, 8))
+            window.protocol("WM_DELETE_WINDOW", close_preview)
+            window.bind("<Escape>", lambda _event: close_preview())
 
         def print_current():
             if auxiliary_dirty():

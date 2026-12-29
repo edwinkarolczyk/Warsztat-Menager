@@ -374,7 +374,7 @@ def _install_full_transactions() -> None:
             # An API retry sees the preceding completed request.
             with file_write_lock(order_path, label="zlecenia Planisty"):
                 with warehouse_full_operation():
-                    if settlement:
+                    if settlement or kwargs.get("bom_preview_token") is not None:
                         disp_path, disp_snapshot = _disposition_snapshot()
                         try:
                             with settlement_rollback(order_path):

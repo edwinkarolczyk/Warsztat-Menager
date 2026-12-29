@@ -326,6 +326,25 @@ def semi_target_save_state(order, code, *, target):
     )
 
 
+def _prepare_current_bom(order):
+    if order.get("brak_bom"):
+        if _f(order.get("wykonano")) > 1e-9:
+            raise ValueError("Zlecenie ma wykonanie bez BOM. Wymaga ręcznej weryfikacji materiału; nie przeliczamy historii automatycznie.")
+        current_product = bom.get_produkt(order["produkt"])
+        if not bom._product_components(current_product):
+            raise ValueError("Najpierw uzupełnij półprodukty w kartotece produktu.")
+        version = current_product.get("version")
+        if version is not None:
+            order["version"] = version
+        else:
+            order.pop("version", None)
+        order.pop("brak_bom", None)
+    if str(order.get("status") or "").casefold() in {"zakończone", "anulowane"}:
+        raise ValueError("Nie można przeliczyć zamkniętego lub anulowanego zlecenia.")
+    if _f(order.get("ilosc")) <= _f(order.get("wykonano")):
+        raise ValueError("Brak pozostałych wyrobów do ponownego przeliczenia.")
+
+
 def update_zlecenie(
     zlec_id,
     *,
@@ -337,6 +356,7 @@ def update_zlecenie(
     korekty_polproduktow=None,
     allow_overproduction=None,
     przelicz_bom=False,
+    bom_preview_token=None,
     partie=None,
     expected_fields=None,
     version_change=None,
@@ -351,6 +371,19 @@ def update_zlecenie(
     order = ZL._read_json(p)
     if expected_fields and any(order.get(key) != value for key, value in expected_fields.items()):
         raise ValueError("Inny użytkownik zapisał zmianę w edytowanych polach. Otwórz ponownie edycję i porównaj dane.")
+    confirmed_bom = None
+    if bom_preview_token is not None:
+        from planista_bom_preview import preview_bom
+
+        if not przelicz_bom or any(value is not None for value in (
+            ilosc, uwagi, zlec_wew, termin, rzaz_mm, korekty_polproduktow,
+            allow_overproduction, partie, version_change, semi_target_patch,
+            work_revision, excel_provenance, expected_fields,
+        )):
+            raise ValueError("Przeliczenie z podglądu zatwierdź osobno od innych zmian.")
+        confirmed_bom = preview_bom(order)
+        if bom_preview_token != confirmed_bom["token"]:
+            raise ValueError("Zlecenie, kartoteka lub zapasy zmieniły się po podglądzie. Pokaż różnice ponownie.")
     if work_revision is not None:
         from planista_work_revision import preview_revision, revision_label
 
@@ -523,22 +556,7 @@ def update_zlecenie(
             )
 
     if przelicz_bom:
-        if order.get("brak_bom"):
-            if _f(order.get("wykonano")) > 1e-9:
-                raise ValueError("Zlecenie ma wykonanie bez BOM. Wymaga ręcznej weryfikacji materiału; nie przeliczamy historii automatycznie.")
-            current_product = bom.get_produkt(order["produkt"])
-            if not bom._product_components(current_product):
-                raise ValueError("Najpierw uzupełnij półprodukty w kartotece produktu.")
-            version = current_product.get("version")
-            if version is not None:
-                order["version"] = version
-            else:
-                order.pop("version", None)
-            order.pop("brak_bom", None)
-        if str(order.get("status") or "").casefold() in {"zakończone", "anulowane"}:
-            raise ValueError("Nie można przeliczyć zamkniętego lub anulowanego zlecenia.")
-        if _f(order.get("ilosc")) <= _f(order.get("wykonano")):
-            raise ValueError("Brak pozostałych wyrobów do ponownego przeliczenia.")
+        _prepare_current_bom(order)
         replan = True
         changed.append("przeliczenie wg lokalnego składu" if order.get("lokalny_sklad") else "przeliczenie wg aktualnego BOM")
 
@@ -558,6 +576,10 @@ def update_zlecenie(
         _credit_new_surplus(order, old_qty, _f(order.get("ilosc")), kto)
     if replan:
         _replan_remaining(order, kto, pending_snapshot=pending_snapshot)
+        if confirmed_bom is not None:
+            from planista_bom_preview import verify_applied_preview
+
+            verify_applied_preview(order, confirmed_bom)
         if version_change is not None and any(
             order.get(key) != preview[key]
             for key in ("plan_polprodukty", "zapotrzebowanie_surowce")

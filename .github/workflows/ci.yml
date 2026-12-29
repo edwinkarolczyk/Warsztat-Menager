@@ -71,7 +71,7 @@ jobs:
       - name: Run WM tray and WMM API lifecycle tests
         run: xvfb-run -a pytest -q tests/test_wm_tray_runtime.py
       - name: Run guided Planista editor Tk smoke under Xvfb
-        run: xvfb-run -a pytest -q tests/test_planista_editor_guided_tk.py
+        run: xvfb-run -a pytest -q tests/test_planista_editor_guided_tk.py tests/test_planista_bom_preview.py
       - name: Run guided Planista editor UI regressions
         run: pytest -q tests/test_planista_editor_guided_ui.py
       - name: Run WM 1.0 production settlement regressions
