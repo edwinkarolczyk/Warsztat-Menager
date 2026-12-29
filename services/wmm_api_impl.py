@@ -559,30 +559,23 @@ def _update_tool(tool_id: str, mutator) -> dict[str, Any]:
 
 
 def _dispositions() -> list[dict[str, Any]]:
-    try:
-        from dyspozycje_store import load_dyspozycje
-        rows = load_dyspozycje()
-        if isinstance(rows, list):
-            return [dict(row) for row in rows if isinstance(row, dict)]
-    except Exception:
-        logger.exception("[WMM API] nie udało się odczytać dyspozycji przez store")
-    path = _data_dir() / "dyspozycje" / "dyspozycje.json"
-    if not path.is_file():
-        legacy = _data_dir() / "dyspozycje.json"
-        if not legacy.is_file():
-            return []
-        path = legacy
-    return _rows_from_value(_read_json(path), ("items", "dyspozycje", "rows", "data"))
+    from dyspozycje_store import load_dyspozycje
+
+    return load_dyspozycje(strict=True)
 
 
 def _set_disposition_status(item_id: str, status: str, author: str) -> dict[str, Any]:
+    from dyspozycje_store import DispatchStorageError, set_dyspozycja_status
+
     try:
-        from dyspozycje_store import set_dyspozycja_status
         result = set_dyspozycja_status(item_id, status, changed_by=author)
-        if isinstance(result, dict):
-            return result
+    except DispatchStorageError:
+        raise
     except Exception:
         logger.exception("[WMM API] błąd zmiany statusu dyspozycji")
+    else:
+        if isinstance(result, dict):
+            return result
     raise RuntimeError("Nie udało się zmienić statusu dyspozycji.")
 
 

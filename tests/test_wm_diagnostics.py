@@ -524,3 +524,12 @@ def test_dispatch_unit_check_is_read_only_and_links_materials(tmp_path):
     assert "plan szt, Magazyn mm" in issue["message"]
     assert repair_destination(issue)[:3] == ("planowanie", "0001", "materials")
     assert snapshot(data) == before
+
+
+def test_invalid_dispatch_row_is_reported_without_rewriting(tmp_path):
+    data = make_data(tmp_path)
+    write(data / "dyspozycje" / "dyspozycje.json", {"items": [{"id": "D1"}, {"id": "D1"}]})
+    before = snapshot(data)
+    report = run(data)
+    assert any(issue["area"] == "dispatches" and issue["code"] == "INVALID_JSON" for issue in report["issues"])
+    assert snapshot(data) == before

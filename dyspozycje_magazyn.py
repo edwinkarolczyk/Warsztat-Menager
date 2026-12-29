@@ -94,7 +94,7 @@ def _reconcile_locked(code: str) -> MaterialDispatchResult:
     import zlecenia_logika as ZL
 
     result = MaterialDispatchResult()
-    active = [(row, target[0]) for row in load_dyspozycje()
+    active = [(row, target[0]) for row in load_dyspozycje(strict=True)
               if (target := material_dispatch_target(row)) and target[1] == code]
     if not active:
         return result

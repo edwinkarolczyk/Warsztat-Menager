@@ -541,12 +541,16 @@ def _check_material_dispatch_units(snap, path, orders, cards, raw, *, sources_co
         elif area not in report.incomplete:
             report.checked[area] += 1
             return
-    if isinstance(payload, dict):
-        payload = payload.get("items")
-    if not isinstance(payload, list):
-        if area not in report.incomplete:
-            report.add(area, "error", "INVALID_JSON", path.name, "Nieprawidłowa lista dyspozycji.")
-            report.incomplete.add(area)
+    if payload is None:
+        return
+    from dyspozycje_store import parse_dispatch_payload
+
+    try:
+        _, _, payload = parse_dispatch_payload(payload)
+    except (ValueError, TypeError):
+        report.add(area, "error", "INVALID_JSON", path.name,
+                   "Nieprawidłowa lista lub rekord dyspozycji. Nie zmieniono pliku.")
+        report.incomplete.add(area)
         return
     report.checked[area] += 1
     if not sources_complete:

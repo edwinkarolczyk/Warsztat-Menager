@@ -45,7 +45,6 @@ except Exception:  # pragma: no cover
 
 
 _DYSP_DEBUG_STORE = False
-_DYSP_LEGACY_WARNED = False
 
 
 DISP_FILE_NAME = "dyspozycje.json"
@@ -158,54 +157,43 @@ def _active_dyspozycje_path() -> Path:
 
 
 def _migrate_legacy_if_needed(target: Path) -> None:
-    global _DYSP_LEGACY_WARNED
-
-    legacy_candidates = [
-        _legacy_root_dyspozycje_path(),
-        _legacy_dyspozycje_path(),
-    ]
-    try:
-        target_norm = target.resolve()
-    except Exception:
-        target_norm = target
-
-    for legacy in legacy_candidates:
-        try:
-            if legacy.resolve() == target_norm:
-                continue
-        except Exception:
-            pass
-        if not legacy.exists():
-            continue
-        if target.exists():
-            if not _DYSP_LEGACY_WARNED:
-                print(
-                    "[WM-DBG][DYSP][STORE][WARN] legacy dyspozycje exists "
-                    f"but active is data dyspozycje: {legacy}"
-                )
-                _DYSP_LEGACY_WARNED = True
+    if target.exists():
+        return
+    for legacy in (_legacy_root_dyspozycje_path(), _legacy_dyspozycje_path()):
+        if legacy.resolve() == target.resolve():
             continue
         try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(legacy, target)
-            if _DYSP_DEBUG_STORE:
-                print(
-                    "[WM-DBG][DYSP][STORE] migrated legacy dyspozycje: "
-                    f"{legacy} -> {target}"
-                )
-            return
-        except Exception as exc:
-            if _DYSP_DEBUG_STORE:
+            legacy.stat()
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise DispatchStorageError(legacy) from exc
+        with file_write_lock(target, label="Dyspozycji"):
+            if not target.exists():
+                # Nie inicjuj pustej listy, jeśli starszego pliku nie można odczytać.
+                _dispatch_snapshot(legacy, required=True)
+                temp = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
                 try:
-                    print(f"[WM-DBG][DYSP][STORE] migration failed: {exc}")
-                except Exception:
-                    pass
+                    shutil.copyfile(legacy, temp)
+                    _dispatch_snapshot(temp, required=True)
+                    os.replace(temp, target)
+                except (OSError, DispatchStorageError) as exc:
+                    raise DispatchStorageError(legacy) from exc
+                finally:
+                    try:
+                        temp.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+        return
 
 
 def get_dyspozycje_path() -> Path:
     path = _active_dyspozycje_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    _migrate_legacy_if_needed(path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _migrate_legacy_if_needed(path)
+    except OSError as exc:
+        raise DispatchStorageError(path) from exc
     if _DYSP_DEBUG_STORE:
         try:
             print(f"[WM-DBG][DYSP][STORE] dyspozycje_path={path}")
@@ -317,42 +305,77 @@ def normalize_dyspozycja(item: dict[str, Any] | None) -> dict[str, Any]:
     return normalized
 
 
-def _load_dyspozycje_from_path(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
-        return []
+class DispatchStorageError(RuntimeError, ValueError):
+    """Nie można bezpiecznie odczytać i zmienić istniejącego pliku."""
+
+    user_message = ("Nie można odczytać pliku Dyspozycji. Zapis zablokowany; "
+                    "istniejącego pliku nie nadpisano. Sprawdź plik w WM Diagnostics i zweryfikuj kopię zapasową.")
+
+    def __init__(self, path):
+        self.path = path
+        super().__init__(self.user_message)
+
+
+def _unique_json_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Powtórzony klucz w pliku dyspozycji.")
+        result[key] = value
+    return result
+
+
+def _dispatch_snapshot(path: Path, *, required=False):
+    """Wczytaj oryginalną strukturę i widok znormalizowany bez zapisu."""
     try:
-        with path.open("r", encoding="utf-8") as handle:
-            raw = json.load(handle)
-    except Exception:
+        try:
+            with path.open("r", encoding="utf-8-sig") as handle:
+                raw = json.load(handle, object_pairs_hook=_unique_json_keys)
+        except FileNotFoundError:
+            if required or path.is_symlink():
+                raise
+            raw = _default_payload()
+        return parse_dispatch_payload(raw)
+    except (OSError, ValueError, TypeError, RecursionError) as exc:
+        raise DispatchStorageError(path) from exc
+
+
+def parse_dispatch_payload(raw):
+    """Rozpoznaj starszą listę i bieżący format bez zapisu (także dla Diagnostics)."""
+    payload = raw if isinstance(raw, dict) else _default_payload()
+    rows = raw.get("items") if isinstance(raw, dict) else raw
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ValueError("Nieprawidłowa lista dyspozycji.")
+    ids = set()
+    normalized = []
+    for row in rows:
+        key = row.get("id")
+        meta = row.get("meta")
+        if (not isinstance(key, (str, int)) or isinstance(key, bool)
+                or not str(key).strip() or str(key).strip() in ids
+                or (meta is not None and not isinstance(meta, dict))):
+            raise ValueError("Nieprawidłowy lub powtórzony rekord dyspozycji.")
+        ids.add(str(key).strip())
+        normalized.append(normalize_dyspozycja(row))
+    return payload, rows, normalized
+
+def load_dyspozycje(*, strict=False) -> list[dict[str, Any]]:
+    try:
+        return _dispatch_snapshot(get_dyspozycje_path())[2]
+    except DispatchStorageError:
+        if strict:
+            raise
+        # Historyczni czytelnicy bez interfejsu nadal mogą nie wyświetlić
+        # listy. Ścieżki zapisujące nigdy nie używają tego fallbacku.
         return []
 
-    if isinstance(raw, dict):
-        items = raw.get("items") or []
-    elif isinstance(raw, list):
-        items = raw
-    else:
-        items = []
 
-    out: list[dict[str, Any]] = []
-    for item in items:
-        if isinstance(item, dict):
-            out.append(normalize_dyspozycja(item))
-    return out
+def validate_dyspozycje_for_write() -> None:
+    load_dyspozycje(strict=True)
 
 
-def load_dyspozycje() -> list[dict[str, Any]]:
-    return _load_dyspozycje_from_path(get_dyspozycje_path())
-
-
-def _save_dyspozycje_unlocked(
-    path: Path,
-    items: list[dict[str, Any]],
-) -> Path:
-    payload = _default_payload()
-    payload["items"] = [
-        normalize_dyspozycja(item) for item in items if isinstance(item, dict)
-    ]
-    return _replace_payload(path, payload)
+def _write_rows(path, payload, rows):
+    return _replace_payload(path, {**payload, "items": rows})
 
 
 def _replace_payload(path: Path, payload: dict[str, Any]) -> Path:
@@ -372,7 +395,11 @@ def _replace_payload(path: Path, payload: dict[str, Any]) -> Path:
 def save_dyspozycje(items: list[dict[str, Any]]) -> Path:
     path = get_dyspozycje_path()
     with file_write_lock(path, label="Dyspozycji"):
-        return _save_dyspozycje_unlocked(path, items)
+        payload, _, _ = _dispatch_snapshot(path)
+        normalized = [{**item, **normalize_dyspozycja(item)} for item in items]
+        if len({item["id"] for item in normalized}) != len(normalized):
+            raise ValueError("Identyfikatory dyspozycji nie są unikalne.")
+        return _write_rows(path, payload, normalized)
 
 
 def add_dyspozycja(item: dict[str, Any]) -> dict[str, Any]:
@@ -381,14 +408,15 @@ def add_dyspozycja(item: dict[str, Any]) -> dict[str, Any]:
     from dyspozycje_exact_source import source_key
 
     with file_write_lock(path, label="Dyspozycji"):
-        items = _load_dyspozycje_from_path(path)
+        payload, rows, items = _dispatch_snapshot(path)
         key = source_key(record)
         if key is not None:
             existing = next((row for row in items if source_key(row) == key), None)
             if existing is not None:
                 return deepcopy(existing)
-        items.append(record)
-        _save_dyspozycje_unlocked(path, items)
+        if any(row["id"] == record["id"] for row in items):
+            raise ValueError("Identyfikator dyspozycji już istnieje.")
+        _write_rows(path, payload, [*rows, record])
     return deepcopy(record)
 
 
@@ -405,16 +433,7 @@ def add_dyspozycje_batch(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     path = get_dyspozycje_path()
     pending = [normalize_dyspozycja(record) for record in records]
     with file_write_lock(path, label="Dyspozycji"):
-        try:
-            with path.open("r", encoding="utf-8") as handle:
-                raw = json.load(handle)
-        except FileNotFoundError:
-            raw = []
-        items_raw = raw.get("items") if isinstance(raw, dict) else raw
-        if not isinstance(items_raw, list) or not all(isinstance(row, dict) for row in items_raw):
-            raise ValueError("Nie udało się odczytać istniejącej listy dyspozycji.")
-        # Sprawdź normalizację wszystkich wierszy przed próbą zapisu.
-        items = [normalize_dyspozycja(row) for row in items_raw]
+        payload, items_raw, items = _dispatch_snapshot(path)
         by_source = {key: row for row in items if (key := source_key(row)) is not None}
         ids = {row["id"] for row in items}
         for record in pending:
@@ -428,10 +447,86 @@ def add_dyspozycje_batch(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
             ids.add(record["id"])
             if key is not None:
                 by_source[key] = record
-        payload = dict(raw) if isinstance(raw, dict) else _default_payload()
-        payload["items"] = [*items_raw, *pending]
-        _replace_payload(path, payload)
+        _write_rows(path, payload, [*items_raw, *pending])
     return deepcopy(pending)
+
+
+def sync_order_material_shortages(order_id, shortages, *, actor, fresh_plan=False, suspend_missing=False):
+    """Jedna dyspozycja na zlecenie i surowiec; zapis wraz z historią pod blokadą."""
+    path = get_dyspozycje_path()
+    with file_write_lock(path, label="Dyspozycji"):
+        payload, rows, items = _dispatch_snapshot(path)
+        matches = {}
+        for idx, item in enumerate(items):
+            meta = item["meta"]
+            code = str(meta.get("surowiec") or "").strip()
+            if (code and item["typ_dyspozycji"] == "magazyn" and item["modul_zrodlowy"] == "zlecenia"
+                    and str(meta.get("zlecenie_id") or "").strip() == order_id
+                    and item["obiekt_id"] == f"zlecenie:{order_id}:surowiec:{code}"):
+                # Przy historycznym duplikacie nie otwieraj kolejnego wpisu obok aktywnego.
+                previous = matches.get(code)
+                if previous is None or (items[previous]["status"] == "zamknieta"
+                                        and item["status"] != "zamknieta"):
+                    matches[code] = idx
+
+        result = []
+        changed = False
+        for code, update in shortages.items():
+            idx = matches.get(code)
+            if idx is None:
+                new = make_dyspozycja(typ_dyspozycji="magazyn", autor=actor,
+                    modul_zrodlowy="zlecenia", obiekt_id=f"zlecenie:{order_id}:surowiec:{code}", **update)
+                rows.append(new)
+                result.append(new)
+                changed = True
+                continue
+            current = items[idx]
+            status = current["status"]
+            meta = dict(current["meta"])
+            system_paused = (meta.get("brak_wygasl_automatycznie") is True
+                or current["opis"] == f"Brak surowca dla zlecenia {order_id} już nie występuje.")
+            if status == "zamknieta" or (status == "wstrzymana" and system_paused):
+                if not fresh_plan:
+                    continue
+                note = "Brak pojawił się ponownie"
+                event = {
+                    "z": status, "na": "nowa", "kto": _normalize_login(actor),
+                    "kiedy": _now_iso(), "powod": note,
+                    "poprzednie_zamkniecie": {k: current[k] for k in (
+                        "wykonano", "zamknieto_at", "zamkniete_przez", "uwagi")
+                        if current.get(k)},
+                }
+                history = meta.get("historia_statusow")
+                meta["historia_statusow"] = [*(history if isinstance(history, list) else []), event]
+                # Nie ukrywaj nowego zgłoszenia; zachowaj poprzednie ukrycie w historii.
+                event["poprzednie_ukrycie"] = {k: meta.pop(k) for k in (
+                    "ukryta", "hidden", "ukryta_przez", "ukryta_at") if k in meta}
+                meta.pop("brak_wygasl_automatycznie", None)
+                current = {**current, "status": "nowa", "wykonuje": "", "rozpoczal_at": "",
+                           "wykonano": "", "zamknieto_at": "", "zamkniete_przez": "", "uwagi": ""}
+            merged = {**current, **update, "meta": {**meta, **update["meta"]}}
+            if merged != items[idx]:
+                rows[idx] = {**rows[idx], **merged}
+                changed = True
+            result.append(merged)
+
+        if fresh_plan and suspend_missing:
+            for code, idx in matches.items():
+                current = items[idx]
+                if code in shortages or current["status"] not in {"nowa", "w_toku"}:
+                    continue
+                meta = {**current["meta"], "brak_wygasl_automatycznie": True}
+                history = meta.get("historia_statusow")
+                meta["historia_statusow"] = [*(history if isinstance(history, list) else []), {
+                    "z": current["status"], "na": "wstrzymana", "kto": _normalize_login(actor),
+                    "kiedy": _now_iso(), "powod": "Brak nie występuje po przeliczeniu",
+                }]
+                rows[idx] = {**rows[idx], "status": "wstrzymana", "meta": meta,
+                             "opis": f"Brak surowca dla zlecenia {order_id} już nie występuje."}
+                changed = True
+        if changed:
+            _write_rows(path, payload, rows)
+        return deepcopy(result)
 
 
 def get_dyspozycja(dyspozycja_id: str) -> dict[str, Any] | None:
@@ -454,21 +549,22 @@ def update_dyspozycja(
 
     path = get_dyspozycje_path()
     with file_write_lock(path, label="Dyspozycji"):
-        items = _load_dyspozycje_from_path(path)
+        payload, rows, items = _dispatch_snapshot(path)
         changed: dict[str, Any] | None = None
         for idx, item in enumerate(items):
             if str(item.get("id") or "").strip() != needle:
                 continue
             merged = dict(item)
             merged.update(dict(updates or {}))
+            merged["id"] = item["id"]
             normalized = normalize_dyspozycja(merged)
-            items[idx] = normalized
+            rows[idx] = {**rows[idx], **normalized}
             changed = normalized
             break
 
         if changed is None:
             return None
-        _save_dyspozycje_unlocked(path, items)
+        _write_rows(path, payload, rows)
         return deepcopy(changed)
 
 
@@ -492,7 +588,7 @@ def set_dyspozycja_status(
 
     path = get_dyspozycje_path()
     with file_write_lock(path, label="Dyspozycji"):
-        items = _load_dyspozycje_from_path(path)
+        payload, rows, items = _dispatch_snapshot(path)
         item_index = next(
             (
                 idx
@@ -556,8 +652,8 @@ def set_dyspozycja_status(
         merged = dict(current_item)
         merged.update(updates)
         changed = normalize_dyspozycja(merged)
-        items[item_index] = changed
-        _save_dyspozycje_unlocked(path, items)
+        rows[item_index] = {**rows[item_index], **changed}
+        _write_rows(path, payload, rows)
         return deepcopy(changed)
 
 
@@ -582,15 +678,15 @@ def delete_dyspozycja(dyspozycja_id: str) -> bool:
 
     path = get_dyspozycje_path()
     with file_write_lock(path, label="Dyspozycji"):
-        items = _load_dyspozycje_from_path(path)
+        payload, rows, items = _dispatch_snapshot(path)
         filtered = [
-            item
-            for item in items
+            raw
+            for raw, item in zip(rows, items)
             if str(item.get("id") or "").strip() != needle
         ]
         if len(filtered) == len(items):
             return False
-        _save_dyspozycje_unlocked(path, filtered)
+        _write_rows(path, payload, filtered)
         return True
 
 

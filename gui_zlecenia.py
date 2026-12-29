@@ -56,10 +56,13 @@ import logging
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 from typing import Any, Callable
+from functools import wraps
 
 from config_manager import ConfigManager
 from dyspozycje_store import (
+    DispatchStorageError,
     delete_dyspozycja,
+    validate_dyspozycje_for_write,
     get_dyspozycje_path,
     load_dyspozycje,
     set_dyspozycja_status,
@@ -736,6 +739,12 @@ def _dysp_status_label(item: dict[str, Any]) -> str:
         "zamknieta": "Zamknięta",
     }
     status = _dysp_status(item) or "nowa"
+    meta = item.get("meta")
+    history = meta.get("historia_statusow") if isinstance(meta, dict) else None
+    if (item.get("typ_dyspozycji") == "magazyn" and status == "nowa"
+            and isinstance(history, list) and history and isinstance(history[-1], dict)
+            and history[-1].get("powod") == "Brak pojawił się ponownie"):
+        return "Nowa · brak wrócił"
     return labels.get(status, str(item.get("status") or "Nowa").strip() or "Nowa")
 
 
@@ -847,10 +856,7 @@ def _is_hidden_disposition(item: dict[str, Any]) -> bool:
 
 
 def _load_orders_rows() -> list[dict]:
-    try:
-        rows = load_dyspozycje()
-    except Exception:
-        rows = []
+    rows = load_dyspozycje(strict=True)
     return [
         row
         for row in rows
@@ -895,6 +901,18 @@ class _AfterGuard:
             except Exception:  # pragma: no cover - brak w testach GUI
                 continue
         self._tokens.clear()
+
+
+def _guard_dispatch_write(fn):
+    @wraps(fn)
+    def checked(self, *args, **kwargs):
+        try:
+            validate_dyspozycje_for_write()
+            return fn(self, *args, **kwargs)
+        except DispatchStorageError as exc:
+            messagebox.showerror("Dyspozycje", str(exc), parent=self)
+            return False
+    return checked
 
 
 class ZleceniaView(ttk.Frame):
@@ -1482,10 +1500,13 @@ class ZleceniaView(ttk.Frame):
         self._apply_dysp_ui_config()
         self._ensure_blink_started()
         try:
-            rows = load_dyspozycje()
+            rows = load_dyspozycje(strict=True)
+        except DispatchStorageError as exc:
+            messagebox.showerror("Dyspozycje", str(exc), parent=self)
+            return
         except Exception as exc:  # pragma: no cover - wymagane GUI
             logger.exception("[DYSP] Błąd wczytywania listy Dyspozycji: %s", exc)
-            rows = []
+            return
         cleaned = [row for row in rows if isinstance(row, dict)]
         self._last_rows_signature = _dysp_rows_signature(cleaned)
         self._fill_orders_table(cleaned)
@@ -1745,6 +1766,7 @@ class ZleceniaView(ttk.Frame):
             return calc.calculate_semi_with_stock(code, qty, ignore_root_stock=True, stock_snapshot=stock_snapshot)
         raise RequirementError("Nieznany poziom wykonania Dyspozycji.")
 
+    @_guard_dispatch_write
     def _on_start(self) -> None:
         mapped = self._selected_row()
         if not mapped:
@@ -1794,13 +1816,18 @@ class ZleceniaView(ttk.Frame):
                 return
             meta["zapotrzebowanie_start"] = list(requirements.get("rows") or [])
             meta["magazyn_rezerwacje"] = reservations
-            updated = update_dyspozycja(dysp_id, {"meta": meta})
+            store_error = None
+            try:
+                updated = update_dyspozycja(dysp_id, {"meta": meta})
+            except DispatchStorageError as exc:
+                updated, store_error = None, exc
             if not updated:
                 try:
                     release_execution_reservations(dysp_id, user=who, context="Błąd zapisu Dyspozycji")
                 except Exception:
                     pass
-                messagebox.showerror("Dyspozycje", "Nie udało się zapisać rezerwacji w Dyspozycji.", parent=self)
+                messagebox.showerror("Dyspozycje", str(store_error) if store_error else
+                                     "Nie udało się zapisać rezerwacji w Dyspozycji.", parent=self)
                 return
         if not self._change_status("w_toku") and is_execution:
             try:
@@ -1808,12 +1835,15 @@ class ZleceniaView(ttk.Frame):
             except Exception:
                 pass
 
+    @_guard_dispatch_write
     def _on_pause(self) -> None:
         self._change_status("wstrzymana")
 
+    @_guard_dispatch_write
     def _on_resume(self) -> None:
         self._change_status("w_toku")
 
+    @_guard_dispatch_write
     def _on_close(self) -> None:
         mapped = self._selected_row()
         if not mapped:
@@ -1992,6 +2022,7 @@ class ZleceniaView(ttk.Frame):
             parent=self,
         )
 
+    @_guard_dispatch_write
     def _on_delete(self) -> None:
         mapped = self._selected_row()
         if not mapped:

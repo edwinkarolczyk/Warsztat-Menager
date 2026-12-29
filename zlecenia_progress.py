@@ -293,29 +293,9 @@ def _credit_new_surplus(order, old_qty, new_qty, kto):
     return credited_semis
 
 
-def _sync_material_dispositions(order, kto="system"):
-    try:
-        import dyspozycje_store as DS
-    except Exception:
-        return
-
-    oid = str(order.get("id") or "")
-    active_codes = {str(x.get("kod") or "") for x in (order.get("braki") or [])}
-    prefix = f"zlecenie:{oid}:surowiec:"
-    for disp in DS.load_dyspozycje():
-        object_id = str(disp.get("obiekt_id") or "")
-        if disp.get("typ_dyspozycji") != "magazyn" or not object_id.startswith(prefix):
-            continue
-        code = object_id[len(prefix) :]
-        if code not in active_codes and disp.get("status") not in {"zamknieta", "wstrzymana"}:
-            DS.update_dyspozycja(
-                disp["id"],
-                {
-                    "status": "wstrzymana",
-                    "opis": f"Brak surowca dla zlecenia {oid} już nie występuje.",
-                },
-            )
-    ZL._sync_material_dispositions(order, autor=kto)
+def _sync_material_dispositions(order, kto="system", *, fresh_plan=False):
+    ZL._sync_material_dispositions(order, autor=kto, fresh_plan=fresh_plan,
+                                  suspend_missing=fresh_plan)
 
 
 def semi_target_save_state(order, code, *, target):
@@ -414,7 +394,7 @@ def update_zlecenie(
         })
         ZL._write_json(p, order)
         ZL._sync_execution_disposition(order, autor=kto)
-        _sync_material_dispositions(order, kto)
+        _sync_material_dispositions(order, kto, fresh_plan=True)
         return order
     if semi_target_patch:
         import planista_semi_progress_runtime as PS
@@ -599,7 +579,7 @@ def update_zlecenie(
         ZL._write_json(p, order)
     if changed and changed != ["podział na partie"]:
         ZL._sync_execution_disposition(order, autor=kto)
-        _sync_material_dispositions(order, kto)
+        _sync_material_dispositions(order, kto, fresh_plan=replan)
     return order
 
 
@@ -908,5 +888,5 @@ def _settle_order_material(path, order, kto, zlec_id, *, automatic=False):
 
     ZL._write_json(path, order)
     ZL._sync_execution_disposition(order, autor=kto)
-    _sync_material_dispositions(order, kto)
+    _sync_material_dispositions(order, kto, fresh_plan=True)
     return order

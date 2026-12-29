@@ -626,30 +626,53 @@ def _sync_execution_disposition(order, autor="system"):
     )
 
 
-def _sync_material_dispositions(order, autor="system"):
-    try:
-        import dyspozycje_store as DS
-    except Exception:
+def _sync_material_dispositions(order, autor="system", *, fresh_plan=False, suspend_missing=False):
+    import dyspozycje_store as DS
+    from planista_material_units import conflicting_units, unit_key
+
+    status = str(order.get("status") or "").strip().casefold()
+    if order.get("archiwum") or status in {"anulowane", "anulowany"}:
         return []
     if _production_fully_done(order):
         close_finished_order_dispositions(order, autor=autor)
         return []
-    created, oid, existing = [], str(order.get("id") or ""), DS.load_dyspozycje()
-    for shortage in order.get("braki") or []:
-        code = str(shortage.get("kod") or "")
-        if not code:
-            continue
-        object_id = f"zlecenie:{oid}:surowiec:{code}"
-        match = next((x for x in existing if x.get("typ_dyspozycji") == "magazyn" and x.get("obiekt_id") == object_id), None)
-        missing, unit = float(shortage.get("brakuje", 0) or 0), shortage.get("jednostka", "")
-        title = f"Zamówić surowiec {shortage.get('nazwa') or code}"
-        description = f"Zlecenie {oid}: brakuje {missing:g} {unit}. Produkt: {order.get('produkt','')}."
-        meta = {"zlecenie_id": oid, "surowiec": code, "brakuje": missing, "jednostka": unit}
-        if match:
-            created.append(DS.update_dyspozycja(match["id"], {"tytul": title, "opis": description, "termin": str(order.get("termin") or ""), "meta": meta}))
-        else:
-            created.append(DS.add_dyspozycja(DS.make_dyspozycja(typ_dyspozycji="magazyn", autor=autor, modul_zrodlowy="zlecenia", obiekt_id=object_id, tytul=title, opis=description, termin=str(order.get("termin") or ""), meta=meta)))
-    return [x for x in created if x]
+    oid = str(order.get("id") or "").strip()
+    if not oid:
+        return []
+    rows = {}
+    if (braki := order.get("braki")):
+        inventory = read_magazyn() if fresh_plan else {}
+        definitions = _raw_definitions() if fresh_plan else {}
+        for shortage in braki:
+            if not isinstance(shortage, dict):
+                continue
+            code = str(shortage.get("kod") or "").strip()
+            if not code:
+                continue
+            try:
+                missing = float(shortage.get("brakuje") or 0)
+            except (TypeError, ValueError):
+                continue
+            if not (0 < missing < float("inf")):
+                continue
+            unit = str(shortage.get("jednostka") or "")
+            if fresh_plan and (not unit_key(unit)
+                               or conflicting_units(unit, inventory.get(code, {}).get("jednostka"))
+                               or conflicting_units(unit, definitions.get(code, {}).get("jednostka"))):
+                # Nie ogłaszaj nowego zamówienia z liczbą z porównania mm ze sztukami.
+                # Istniejącego wpisu także nie wstrzymuj na tej podstawie.
+                suspend_missing = False
+                continue
+            rows[code] = {
+                "tytul": f"Zamówić surowiec {shortage.get('nazwa') or code}",
+                "opis": f"Zlecenie {oid}: brakuje {missing:g} {unit}. Produkt: {order.get('produkt','')}.",
+                "termin": str(order.get("termin") or ""),
+                "meta": {"zlecenie_id": oid, "surowiec": code, "brakuje": missing, "jednostka": unit},
+            }
+    if rows or (fresh_plan and suspend_missing):
+        return DS.sync_order_material_shortages(oid, rows, actor=autor, fresh_plan=fresh_plan,
+                                                suspend_missing=suspend_missing)
+    return []
 
 
 def _record_excel_provenance(order, meta, who):
@@ -713,7 +736,7 @@ def create_zlecenie(
     _write_json(_orders_dir() / f"{zlec['id']}.json", zlec)
     if auto_dyspozycje:
         _sync_execution_disposition(zlec, autor=autor)
-        _sync_material_dispositions(zlec, autor=autor)
+        _sync_material_dispositions(zlec, autor=autor, fresh_plan=True)
     return zlec, braki
 
 
@@ -933,7 +956,7 @@ def update_zlecenie(zlec_id, *, ilosc=None, uwagi=None, zlec_wew=None, termin=No
         _write_json(p, j)
     if changed:
         _sync_execution_disposition(j, autor=kto)
-        _sync_material_dispositions(j, autor=kto)
+        _sync_material_dispositions(j, autor=kto, fresh_plan=requires_replan)
     return j
 
 

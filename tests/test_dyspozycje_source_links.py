@@ -314,7 +314,7 @@ def test_hidden_dispositions_do_not_return_to_main_list(monkeypatch):
     monkeypatch.setattr(
         GZ,
         "load_dyspozycje",
-        lambda: [
+        lambda **_kwargs: [
             {"id": "VISIBLE", "meta": {}},
             {"id": "HIDDEN", "meta": {"ukryta": True}},
         ],

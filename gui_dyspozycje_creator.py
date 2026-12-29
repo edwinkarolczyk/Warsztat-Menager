@@ -39,6 +39,7 @@ from dyspozycje_store import (
     add_dyspozycja,
     add_dyspozycje_batch,
     DispatchBatchConflict,
+    DispatchStorageError,
     close_dyspozycja,
     load_dyspozycje,
     make_dyspozycja,
@@ -1750,6 +1751,9 @@ def open_dyspozycje_creator(
             return
         try:
             stored = add_dyspozycje_batch(records)
+        except DispatchStorageError as exc:
+            messagebox.showerror("Dyspozycje", str(exc), parent=win)
+            return
         except DispatchBatchConflict as exc:
             messagebox.showwarning("Dyspozycje", f"Nic nie zapisano. {exc} Odznacz ten wpis i spróbuj ponownie.", parent=win)
             show_step(1)
@@ -1762,6 +1766,18 @@ def open_dyspozycje_creator(
         win.destroy()
 
     def _save() -> None:
+        try:
+            _save_impl()
+        except DispatchStorageError as exc:
+            messagebox.showerror("Dyspozycje", str(exc), parent=win)
+
+    def _safe_close_current() -> None:
+        try:
+            _close_current()
+        except DispatchStorageError as exc:
+            messagebox.showerror("Dyspozycje", str(exc), parent=win)
+
+    def _save_impl() -> None:
         selected_label = var_object_display.get().strip()
         object_id = options_map.get(selected_label, "").strip()
         if wizard_mode and var_type.get() == "zlecenie_ogolne" and var_general_scope.get() == GENERAL_SCOPES[4]:
@@ -2103,7 +2119,7 @@ def open_dyspozycje_creator(
         ttk.Button(btns, text="Anuluj", command=win.destroy).pack(side="right", padx=(8, 0))
         ttk.Button(btns, text="Zapisz", command=_save).pack(side="right")
         if edit_mode and existing_id:
-            ttk.Button(btns, text="Zamknij dyspozycję", command=_close_current).pack(side="left")
+            ttk.Button(btns, text="Zamknij dyspozycję", command=_safe_close_current).pack(side="left")
         cb_object.focus_set()
 
     win.transient(root)

@@ -173,8 +173,9 @@ if not getattr(_impl, "_WM10_PLANISTA_DISPOSITION_GUARD", False):
     _original_set_disposition_status = _impl._set_disposition_status
 
     def _guarded_set_disposition_status(item_id, status, author):
-        from dyspozycje_store import get_dyspozycja
+        from dyspozycje_store import get_dyspozycja, validate_dyspozycje_for_write
 
+        validate_dyspozycje_for_write()
         row = get_dyspozycja(str(item_id))
         if not row:
             raise RuntimeError("Nie znaleziono Dyspozycji.")

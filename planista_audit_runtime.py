@@ -123,7 +123,7 @@ def _restore_disposition_snapshot(path, snapshot) -> None:
     if path is None or snapshot is None:
         return
     try:
-        _restore_file(path, snapshot)
+        _restore_changed_settlement_file(path, snapshot)
     except Exception:
         pass
 

@@ -353,3 +353,23 @@ def test_machine_batch_keeps_cycle_and_failure_separate(form, monkeypatch):
     assert [row["obiekt_id"] for row in saved] == ["42", "42"]
     assert records["2027-01"]["meta"]["cycle_id"] == "id-1"
     assert "cycle_id" not in records["aw-6"]["meta"]
+
+
+def test_wizard_keeps_draft_when_dispatch_store_is_unreadable(form, monkeypatch, tmp_path):
+    from dyspozycje_store import DispatchStorageError
+
+    root, win, warnings, saved = form
+    errors = []
+    monkeypatch.setattr(creator.messagebox, "showerror", lambda _title, text, **_kw: errors.append(text))
+
+    def fail(_item):
+        raise DispatchStorageError(tmp_path / "dyspozycje.json")
+
+    monkeypatch.setattr(creator, "add_dyspozycja", fail)
+    find(win, ttk.Button, "Inne zadanie").invoke()
+    description = next(w for w in walk(win) if isinstance(w, tk.Text))
+    description.insert("1.0", "Przygotuj stanowisko")
+    find(win, ttk.Button, "Zapisz").invoke()
+    assert len(errors) == 1 and "kopię zapasową" in errors[0]
+    assert win.winfo_exists() and description.get("1.0", "end").strip() == "Przygotuj stanowisko"
+    assert not saved and not warnings

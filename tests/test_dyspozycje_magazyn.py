@@ -33,7 +33,7 @@ def _arrange(monkeypatch, *, quantity, reservations=0, rows=None, orders=None, s
     }
     history = []
     monkeypatch.setattr(LM, "get_item", lambda code: stock if code == "SUR-001" else None)
-    monkeypatch.setattr(DS, "load_dyspozycje", lambda: records)
+    monkeypatch.setattr(DS, "load_dyspozycje", lambda **_kwargs: records)
     monkeypatch.setattr(ZL, "_order_path", lambda order_id: order_id)
     monkeypatch.setattr(ZL, "_read_json", lambda order_id: orders[order_id])
 
