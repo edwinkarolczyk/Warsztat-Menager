@@ -75,7 +75,7 @@ def check_again_result(report, key):
 
 
 def repair_destination(issue):
-    if issue.get("order_id") and issue["code"] == "UNIT_CONFLICT":
+    if issue.get("order_id") and issue["code"] in {"UNIT_CONFLICT", "DISPATCH_UNIT"}:
         return "planowanie", issue["order_id"], "materials", "Otwórz materiały zlecenia"
     if issue.get("warehouse_item_id") and issue["code"] == "POSSIBLE_ORPHAN":
         return "magazyn", issue["warehouse_item_id"], "reservations", "Otwórz historię rezerwacji"

@@ -358,9 +358,9 @@ class PZDialog:
             )
         else:
             try:
-                from dyspozycje_magazyn import close_fulfilled_material_dispositions
+                from dyspozycje_magazyn import warn_material_dispatch_conflicts
 
-                close_fulfilled_material_dispositions(self.item_id)
+                warn_material_dispatch_conflicts(self.item_id, parent=self.win)
             except Exception as exc:
                 messagebox.showwarning(
                     "Przyjęcie zapisane",

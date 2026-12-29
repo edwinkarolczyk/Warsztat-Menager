@@ -697,9 +697,9 @@ class MagazynEditDialog:
                 )
             else:
                 try:
-                    from dyspozycje_magazyn import close_fulfilled_material_dispositions
+                    from dyspozycje_magazyn import warn_material_dispatch_conflicts
 
-                    close_fulfilled_material_dispositions(new_id)
+                    warn_material_dispatch_conflicts(new_id, parent=self.win)
                 except Exception as exc:
                     messagebox.showwarning(
                         "Pozycja zapisana",

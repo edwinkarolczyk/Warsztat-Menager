@@ -340,3 +340,38 @@ def test_create_raw_material_through_wmm_http_shares_planista_card(tmp_path, mon
         thread.join(timeout=3)
         impl._drop_session(boss)
         impl._drop_session(worker)
+
+
+@pytest.mark.parametrize("plan_unit, should_close", [("kilogramy", True), ("mm", False)])
+def test_mobile_receipt_reconciles_real_linked_dispatch(tmp_path, monkeypatch, plan_unit, should_close):
+    import dyspozycje_store as DS
+    import logika_magazyn as LM
+    import zlecenia_logika as ZL
+
+    impl, loader, master, magazyn = _prepare(tmp_path)
+    monkeypatch.setattr(LM, "MAGAZYN_PATH", str(magazyn / "magazyn.json"))
+    monkeypatch.setattr(LM, "_surowce_path", lambda: str(master))
+    monkeypatch.setattr(LM, "_polprodukty_path", lambda: str(magazyn / "missing.json"))
+    monkeypatch.setattr(DS, "get_dyspozycje_path", lambda: tmp_path / "dyspozycje.json")
+    order_file = tmp_path / "0055.json"
+    order_file.write_text(json.dumps({
+        "id": "0055", "zapotrzebowanie_surowce": {"SR001": {"ilosc": 12, "jednostka": plan_unit}},
+        "rezerwacje_surowce": {},
+    }))
+    monkeypatch.setattr(ZL, "_order_path", lambda _id: order_file)
+    dispatch = DS.add_dyspozycja(DS.make_dyspozycja(
+        typ_dyspozycji="magazyn", tytul="Zamówić pręt", modul_zrodlowy="zlecenia",
+        obiekt_id="zlecenie:0055:surowiec:SR001", meta={"zlecenie_id": "0055", "surowiec": "SR001"},
+    ))
+    _, receipt = receive_existing_material(impl, loader, "SR001", {"qty": 2}, "edwin")
+    assert receipt["stan_po"] == 12
+    current = DS.get_dyspozycja(dispatch["id"])
+    if should_close:
+        assert receipt["dispatches_closed_count"] == 1
+        assert current["status"] == "zamknieta"
+        _, next_receipt = receive_existing_material(impl, loader, "SR001", {"qty": 1}, "edwin")
+        assert "dispatches_closed_count" not in next_receipt
+        assert len(DS.get_dyspozycja(dispatch["id"])["meta"]["historia_statusow"]) == 2
+    else:
+        assert receipt["dispatch_warnings"]
+        assert current["status"] == "nowa"

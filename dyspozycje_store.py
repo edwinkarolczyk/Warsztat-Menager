@@ -478,6 +478,7 @@ def set_dyspozycja_status(
     *,
     changed_by: str = "",
     uwagi: str = "",
+    expected_status: str | None = None,
 ) -> dict[str, Any] | None:
     """Zmień status zgodnie z obiegiem i dopisz historię kto/kiedy."""
 
@@ -505,6 +506,8 @@ def set_dyspozycja_status(
 
         current_item = items[item_index]
         current = _normalize_status(current_item.get("status"))
+        if expected_status is not None and current != expected_status:
+            return None
         if target == current:
             return deepcopy(current_item)
 

@@ -7,12 +7,13 @@ import json
 from pathlib import Path
 import re
 
+from dyspozycje_magazyn import material_dispatch_target, material_dispatch_unit_issue
 from planista_material_units import conflicting_units, legacy_eye_count, unit_key
 from planista_order_parts import validate_parts
 from warehouse_material_suggestions import material_suggestions
 
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 AREAS = {
     "sources": "Spójność źródeł WM/WMM",
     "orders": "Zlecenia",
@@ -20,6 +21,7 @@ AREAS = {
     "stock": "Magazyn i jednostki",
     "reservations": "Rezerwacje",
     "duplicates": "Powtarzające się surowce",
+    "dispatches": "Dyspozycje materiałowe",
 }
 EPS = Decimal("0.000001")
 ORDER_CONTEXT = re.compile(
@@ -29,6 +31,7 @@ ORDER_CONTEXT = re.compile(
 
 
 NEXT_STEPS = {
+    "DISPATCH_UNIT": "Otwórz Materiały zlecenia. Sprawdź jednostkę i normę przed przeliczeniem; nie zmieniaj samej etykiety.",
     "BAR_LENGTH": "Otwórz Planista → Surowce i sprawdź jednostkę oraz rzeczywistą długość materiału. Nie wpisuj domyślnej długości bez pomiaru.",
     "MISSING_FILE": "Sprawdź, czy WM korzysta z właściwego katalogu danych. Nie twórz pustego pliku w miejsce brakującego źródła.",
     "SEMI_CATALOG_UNCHECKED": "Sprawdź katalog polprodukty oraz starszą kartotekę Magazynu w aktywnym folderze danych WM.",
@@ -526,6 +529,51 @@ def _check_reservations(report, orders, cards, raw, history, *, canonical, order
                        **({"warehouse_item_id": code} if code in canonical or code in raw else {}))
 
 
+def _check_material_dispatch_units(snap, path, orders, cards, raw, *, sources_complete):
+    report = snap.report
+    area = "dispatches"
+    payload = snap.read(area, path, (list, dict), required=False)
+    if payload is None and snap.signatures.get(path) is None and area not in report.incomplete:
+        # Brak aktywnego pliku i brak źródeł, które WM mógłby migrować.
+        legacy = snap.read(area, path.parent.parent / path.name, (list, dict), required=False)
+        if legacy is not None:
+            payload = legacy
+        elif area not in report.incomplete:
+            report.checked[area] += 1
+            return
+    if isinstance(payload, dict):
+        payload = payload.get("items")
+    if not isinstance(payload, list):
+        if area not in report.incomplete:
+            report.add(area, "error", "INVALID_JSON", path.name, "Nieprawidłowa lista dyspozycji.")
+            report.incomplete.add(area)
+        return
+    report.checked[area] += 1
+    if not sources_complete:
+        report.add(area, "unchecked", "DISPATCH_SOURCES_UNCHECKED", path.name,
+                   "Niepełne źródła zleceń lub kartotek. Nie potwierdzono jednostek wszystkich dyspozycji.")
+    for row in payload:
+        target = material_dispatch_target(row)
+        if not target:
+            continue
+        order_id, code = target
+        plans = orders.get(order_id, {}).get("zapotrzebowanie_surowce")
+        requirement = plans.get(code) if isinstance(plans, dict) else None
+        card = cards.get(code)
+        if not isinstance(requirement, dict) or not isinstance(card, dict):
+            continue
+        required_qty = _number(requirement.get("ilosc"))
+        if required_qty is None or required_qty <= 0:
+            continue
+        report.checked[area] += 1
+        issue = material_dispatch_unit_issue(requirement.get("jednostka"), card.get("jednostka"),
+                                             raw.get(code, {}).get("jednostka"))
+        if issue:
+            report.add(area, "warning", "DISPATCH_UNIT", _text(row.get("id")) or f"{order_id} / {code}",
+                       f"{order_id} / {code}: {issue} Nie można automatycznie zamknąć dyspozycji.",
+                       order_id=order_id, material_id=code)
+
+
 def scan(data_dir, *, peer_data_dir=None, warehouse_path=None,
          raw_path=None, semi_path=None):
     """Scan saved production data only; no files are created or renamed."""
@@ -610,6 +658,10 @@ def scan(data_dir, *, peer_data_dir=None, warehouse_path=None,
     _check_reservations(report, orders, cards, raw, history, canonical=canonical,
                         orders_complete=orders_complete,
                         cards_complete=cards_complete)
+    _check_material_dispatch_units(
+        snap, data / "dyspozycje" / "dyspozycje.json", orders, cards, raw,
+        sources_complete=orders_complete and canonical_complete and raw_complete,
+    )
     try:
         stable = snap.stable() and paths == _order_files(folder)
     except OSError:

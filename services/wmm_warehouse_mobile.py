@@ -253,6 +253,21 @@ def receive_existing_material(
     updated = _find_existing(_with_receipts(impl, base_loader), item_id)
     if updated is None:
         raise RuntimeError("Przyjęcie zapisano, ale nie udało się odświeżyć pozycji Magazynu.")
+    # To krok po zapisie PZ: awaria sprawdzania nie może zmienić odpowiedzi
+    # w błąd sugerujący ponowienie zapisanego już przyjęcia.
+    try:
+        from dyspozycje_magazyn import reconcile_material_dispositions
+
+        result = reconcile_material_dispositions(key)
+        if result.closed:
+            receipt["dispatches_closed_count"] = len(result.closed)
+        if result.warnings:
+            receipt["dispatch_warnings"] = ["Nie zamknięto dyspozycji: sprawdź jednostki w WM."]
+    except Exception:
+        import logging
+
+        logging.getLogger(__name__).exception("WMM: sprawdzenie dyspozycji po zapisanym PZ")
+        receipt["dispatch_warnings"] = ["Przyjęcie zapisano, ale nie udało się sprawdzić dyspozycji."]
     return updated, receipt
 
 

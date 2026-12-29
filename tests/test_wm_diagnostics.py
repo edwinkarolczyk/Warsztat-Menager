@@ -67,7 +67,7 @@ class DiagnosticsTests(unittest.TestCase):
         data = self.data
         before = snapshot(data)
         report = run(data)
-        assert report["summary"] == {"ok": 6, "errors": 0,
+        assert report["summary"] == {"ok": 7, "errors": 0,
                                      "warnings": 0, "unchecked": 0}
         assert snapshot(data) == before
         assert report["mode"] == "read_only"
@@ -239,7 +239,7 @@ class DiagnosticsTests(unittest.TestCase):
         report = run(data)
         assert not {"MISSING_FILE", "MISSING_CARD", "CATALOG_UNCHECKED",
                     "ORPHANS_UNCHECKED", "SEMI_CATALOG_UNCHECKED"} & codes(report)
-        assert report["summary"] == {"ok": 6, "errors": 0, "warnings": 0, "unchecked": 0}
+        assert report["summary"] == {"ok": 7, "errors": 0, "warnings": 0, "unchecked": 0}
         assert snapshot(data) == before
 
 
@@ -507,3 +507,20 @@ class DiagnosticDisplayTests(unittest.TestCase):
         with patch.object(warehouse, "open_edit_dialog") as open_editor:
             assert warehouse.MagazynFrame.open_selected_card(warehouse_panel)
         assert open_editor.call_args.args == (warehouse_panel, "SUR-001")
+
+def test_dispatch_unit_check_is_read_only_and_links_materials(tmp_path):
+    from gui_diagnostics import repair_destination
+
+    data = make_data(tmp_path)
+    job = json.loads(order(data).read_text())
+    job["zapotrzebowanie_surowce"]["SUR1"]["jednostka"] = "szt."
+    write(order(data), job)
+    write(data / "dyspozycje" / "dyspozycje.json", {"items": [
+        {"id": "D-1", "typ_dyspozycji": "magazyn", "modul_zrodlowy": "zlecenia",
+         "status": "nowa", "obiekt_id": "zlecenie:0001:surowiec:SUR1",
+         "meta": {"zlecenie_id": "0001", "surowiec": "SUR1"}}]})
+    before = snapshot(data)
+    issue, = [issue for issue in run(data)["issues"] if issue["code"] == "DISPATCH_UNIT"]
+    assert "plan szt, Magazyn mm" in issue["message"]
+    assert repair_destination(issue)[:3] == ("planowanie", "0001", "materials")
+    assert snapshot(data) == before
