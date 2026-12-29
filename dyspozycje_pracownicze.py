@@ -81,6 +81,32 @@ def general_targets(scope, *, include_completed=False, describe_position=False, 
     return {f"ogolne:calosc:{number}": {"label": f"Zlecenie {number} — {len(entries)} poz.", "powiazanie_id": number,
             "pozycje": entries} for number, entries in groups.items()}
 
+def recheck_order_target(scope, key, displayed):
+    """Przed zapisem nowego polecenia sprawdź stan i skład wybranego zlecenia."""
+    from dyspozycje_order_picker import group_rows
+
+    rows = []
+    # Lista zwraca jedynie aktywne rekordy; drzewko rozpoznaje też kolizję
+    # technicznego ID z numerem wewnętrznym, której sama etykieta nie rozróżnia.
+    fresh = general_targets(scope, picker_rows=rows).get(key)
+    if not fresh or not displayed:
+        raise ValueError("Wybrane zlecenie nie jest już aktywne. Wróć do wyboru powiązania.")
+    if scope == GENERAL_SCOPES[0]:
+        exact = next((row for row, rec in rows if rec["id"] == fresh["id"]), {})
+        if str(exact.get("status") or "").strip().casefold() in {
+            "anulowane", "anulowany", "zamknięte", "zakończone", "zakończony", "do akceptacji",
+        }:
+            raise ValueError("Ta pozycja nie jest już aktywna. Wróć do wyboru powiązania.")
+        return fresh
+    number = fresh["powiazanie_id"]
+    groups = group_rows(rows)
+    if (True, number) in groups and (False, number) in groups:
+        raise ValueError("Numer wewnętrzny pokrywa się z technicznym ID. Wybierz konkretną pozycję.")
+    if {row["id"] for row in fresh["pozycje"]} != {row["id"] for row in displayed.get("pozycje", ())}:
+        raise ValueError("Lista pozycji zlecenia zmieniła się. Wróć do wyboru i odśwież powiązanie.")
+    return fresh
+
+
 def general_task_meta(scope, target, quantity):
     if not target or scope not in GENERAL_SCOPES:
         raise ValueError("Wybierz powiązanie.")

@@ -70,6 +70,8 @@ jobs:
         run: pytest -q tests/test_leave_balance_exception_b.py tests/test_leave_balance_service.py tests/test_profile_foreman_workspace.py
       - name: Run WM tray and WMM API lifecycle tests
         run: xvfb-run -a pytest -q tests/test_wm_tray_runtime.py
+      - name: Run both disposition creators and the equipment picker under Xvfb
+        run: xvfb-run -a pytest -q tests/test_dyspozycje_wizard_tk.py tests/test_dyspozycje_equipment_picker.py tests/test_dyspozycje_creator_tk.py
       - name: Run guided Planista editor Tk smoke under Xvfb
         run: xvfb-run -a pytest -q tests/test_planista_editor_guided_tk.py tests/test_planista_bom_preview.py
       - name: Run guided Planista editor UI regressions

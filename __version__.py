@@ -1,3 +1,4 @@
+# WM 1.16.41: osobny, trzyetapowy kreator dodawania dyspozycji.
 # WM 1.16.40: wybór całego zlecenia, produktu lub półproduktu z drzewka dyspozycji.
 # WM 1.16.39: czytelny wybór konkretnej pozycji w edycji dyspozycji.
 # WM 1.16.38: podpowiedź niezgodności jednostek i podgląd przeliczenia pozostałej części.
@@ -129,7 +130,7 @@ Zasada SemVer dla WM:
 - MAJOR (X.0.0): zmiany niekompatybilne lub duża przebudowa aplikacji.
 """
 
-__version__ = "1.16.40"
+__version__ = "1.16.41"
 
 
 def get_version() -> str:

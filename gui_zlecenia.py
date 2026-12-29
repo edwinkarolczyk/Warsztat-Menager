@@ -987,6 +987,14 @@ class ZleceniaView(ttk.Frame):
             btn_add.state(["disabled"])
         btn_add.pack(side="left")
 
+        from dyspozycje_access import ACTION_ADD, is_role_action_allowed
+        self.btn_new_wizard = ttk.Button(toolbar, text="Dodaj dyspozycję (nowy kreator)",
+                                         command=self._on_add_wizard)
+        if not self._open_order_creator or not is_role_action_allowed(self._login_role, ACTION_ADD):
+            self.btn_new_wizard.state(["disabled"])
+        self.btn_new_wizard.pack(side="left", padx=(8, 0))
+
+
         self.btn_remove = ttk.Button(
             toolbar,
             text="Usuń Dyspozycję",
@@ -1484,6 +1492,17 @@ class ZleceniaView(ttk.Frame):
 
     # region Actions ----------------------------------------------------
     def _on_add(self) -> None:
+        self._open_add_dialog()
+
+    def _on_add_wizard(self) -> None:
+        from dyspozycje_access import ACTION_ADD, is_role_action_allowed
+
+        if not is_role_action_allowed(self._login_role, ACTION_ADD):
+            messagebox.showwarning("Dyspozycje", "Nie masz uprawnień do dodawania dyspozycji.", parent=self)
+            return
+        self._open_add_dialog(wizard=True)
+
+    def _open_add_dialog(self, *, wizard=False) -> None:
         if not self._open_order_creator:
             return
         if hasattr(self, "_task_group_var"):
@@ -1494,7 +1513,8 @@ class ZleceniaView(ttk.Frame):
             self._open_order_creator(
                 self,
                 autor=self._login_user,
-                context={"modul_zrodlowy": "dyspozycje", "typ_dyspozycji": "zlecenie_ogolne"},
+                context={"modul_zrodlowy": "dyspozycje", "typ_dyspozycji": "zlecenie_ogolne",
+                         **({"kreator_krokowy": True} if wizard else {})},
             )
         except Exception as exc:  # pragma: no cover - wymagane GUI
             logger.exception("[DYSP] Błąd otwierania kreatora: %s", exc)
