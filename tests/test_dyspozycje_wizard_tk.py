@@ -57,69 +57,63 @@ def test_wizard_exact_entry_description_optional_and_back_keeps_scope(form, monk
     monkeypatch.setattr(creator, "load_exact_entries", lambda kind, oid: [entry] if (kind, oid) == (type_code, source_id) else [])
     monkeypatch.setattr(equipment, "build_equipment_choices", lambda typ, choices: (
         [EquipmentChoice(oid, label, (entry,)) for oid, label in choices], False))
-    find(win, ttk.Radiobutton, kind).invoke()
-    find(win, ttk.Button, "Dalej").invoke()
+    find(win, ttk.Button, kind).invoke()
     root.update()
     assert root.grab_current() is win
-    find(win, ttk.Button, "Wybierz obiekt i wpis…").invoke()
-    root.update()
-    modal = root.grab_current()
-    tree = next(w for w in walk(modal) if isinstance(w, ttk.Treeview))
+    tree = next(w for w in walk(win) if isinstance(w, ttk.Treeview) and w.winfo_ismapped())
+    assert tree.winfo_toplevel() is win
     parent, = tree.get_children()
     exact, = tree.get_children(parent)
+    assert entry.kind in tree.item(exact, "tags")
     tree.selection_set(exact)
-    root.update()
-    find(modal, ttk.Button, "Wybierz zakres").invoke()
     root.update()
     combo = next(w for w in walk(win) if isinstance(w, ttk.Combobox) and entry.label in w.cget("values"))
     assert combo.get() == next(iter(entry_choices([entry])))
-    find(win, ttk.Button, "Dalej").invoke()
+    find(win, ttk.Button, "Dalej »").invoke()
     root.update()
-    check = find(win, ttk.Checkbutton, "Dyspozycja dla wszystkich")
-    if not check.instate(["selected"]):
-        check.invoke()
-    root.update()
+    recipient = next(w for w in walk(win) if isinstance(w, ttk.Combobox)
+                     and "Dla wszystkich" in w.cget("values"))
+    assert recipient.get() == "Dla wszystkich" and recipient.winfo_ismapped()
     assert find(win, ttk.Label, "Opis (opcjonalny):").winfo_ismapped()
-    find(win, ttk.Button, "Wstecz").invoke()
+    find(win, ttk.Button, "« Cofnij").invoke()
     root.update()
     assert combo.get() == entry.label and not saved
-    find(win, ttk.Button, "Dalej").invoke()
+    find(win, ttk.Button, "Dalej »").invoke()
     find(win, ttk.Button, "Zapisz").invoke()
     assert saved, warnings
     row, = saved
     assert row["obiekt_id"] == source_id and row["typ_dyspozycji"] == type_code
     assert row["meta"]["source_entry"]["id"] == entry.id
     assert row["tytul"] == entry.title and not warnings
+    assert row["dla_wszystkich"] and row["przypisane_do"] == ""
 
 
 def test_wizard_task_without_source_requires_description_and_keeps_draft(form):
     root, win, warnings, saved = form
-    find(win, ttk.Radiobutton, "Inne zadanie").invoke()
-    find(win, ttk.Button, "Dalej").invoke()
+    find(win, ttk.Button, "Inne zadanie").invoke()
     root.update()
-    check = find(win, ttk.Checkbutton, "Dyspozycja dla wszystkich")
-    if not check.instate(["selected"]):
-        check.invoke()
-    root.update()
+    recipient = next(w for w in walk(win) if isinstance(w, ttk.Combobox)
+                     and "Dla wszystkich" in w.cget("values"))
+    assert recipient.get() == "Dla wszystkich" and recipient.winfo_ismapped()
     find(win, ttk.Button, "Zapisz").invoke()
     assert not saved and "Opis" in warnings[-1]
     description = next(w for w in walk(win) if isinstance(w, tk.Text))
     description.insert("1.0", "Przygotuj stanowisko")
-    find(win, ttk.Button, "Wstecz").invoke()
-    find(win, ttk.Button, "Dalej").invoke()
+    find(win, ttk.Button, "« Cofnij").invoke()
+    find(win, ttk.Button, "Inne zadanie").invoke()
     assert description.get("1.0", "end").strip() == "Przygotuj stanowisko"
     find(win, ttk.Button, "Zapisz").invoke()
     assert saved, warnings
     row, = saved
     assert row["obiekt_id"] == "ogolne:inne"
     assert row["tytul"] == "Przygotuj stanowisko"
+    assert row["dla_wszystkich"] and row["przypisane_do"] == ""
 
 
 def test_wizard_without_explicit_target_cannot_advance(form):
     root, win, warnings, saved = form
-    find(win, ttk.Radiobutton, "Maszyna").invoke()
-    find(win, ttk.Button, "Dalej").invoke()
-    find(win, ttk.Button, "Dalej").invoke()
+    find(win, ttk.Button, "Maszyna").invoke()
+    find(win, ttk.Button, "Dalej »").invoke()
     assert warnings == ["Wybierz powiązanie przed przejściem dalej."] and not saved
 
 
@@ -133,11 +127,9 @@ def test_order_wizard_preserves_typed_quantity_and_rechecks_at_save(form, monkey
     monkeypatch.setattr(bom, "get_produkt", lambda *_a, **_kw: {"nazwa": "Rama"})
 
     # Przejdź do innego typu i wróć, żeby odczytać kartotekę z fixture.
-    find(win, ttk.Radiobutton, "Maszyna").invoke()
-    find(win, ttk.Button, "Dalej").invoke()
-    find(win, ttk.Button, "Wstecz").invoke()
-    find(win, ttk.Radiobutton, "Zlecenie").invoke()
-    find(win, ttk.Button, "Dalej").invoke()
+    find(win, ttk.Button, "Maszyna").invoke()
+    find(win, ttk.Button, "« Cofnij").invoke()
+    find(win, ttk.Button, "Zlecenie").invoke()
     find(win, ttk.Button, "Wybierz z drzewka…").invoke()
     root.update()
     modal = root.grab_current()
@@ -154,18 +146,22 @@ def test_order_wizard_preserves_typed_quantity_and_rechecks_at_save(form, monkey
     search = next(w for w in walk(win) if type(w) is ttk.Entry and w.winfo_ismapped() and w is not qty)
     search.insert(0, "rama")
     assert qty.get() == "3"
-    find(win, ttk.Button, "Dalej").invoke()
-    find(win, ttk.Checkbutton, "Dyspozycja dla wszystkich").invoke()
+    find(win, ttk.Button, "Dalej »").invoke()
+    recipient = next(w for w in walk(win) if isinstance(w, ttk.Combobox)
+                     and "Dla wszystkich" in w.cget("values"))
+    recipient.set("Dawid")
+    recipient.event_generate("<<ComboboxSelected>>")
     next(w for w in walk(win) if isinstance(w, tk.Text)).insert("1.0", "Przygotuj trzy")
-    find(win, ttk.Button, "Wstecz").invoke()
+    find(win, ttk.Button, "« Cofnij").invoke()
     assert qty.get() == "3"
-    find(win, ttk.Button, "Dalej").invoke()
+    find(win, ttk.Button, "Dalej »").invoke()
     row["wykonano"] = 18
     find(win, ttk.Button, "Zapisz").invoke()
     assert not saved and "pozostałe 2" in warnings[-1]
     row["wykonano"] = 17
     find(win, ttk.Button, "Zapisz").invoke()
     assert saved[0]["meta"]["ilosc_do_wykonania"] == 3
+    assert saved[0]["przypisane_do"] == "Dawid" and not saved[0]["dla_wszystkich"]
 
 
 def test_separate_add_button_method_reuses_role_and_old_entry(monkeypatch):
@@ -187,3 +183,21 @@ def test_separate_add_button_method_reuses_role_and_old_entry(monkeypatch):
     monkeypatch.setattr(dyspozycje_access, "is_role_action_allowed", lambda *_: False)
     orders.ZleceniaView._on_add_wizard(view)
     assert len(calls) == 2 and notices == [1]
+
+
+def test_navigation_is_centered_in_order_and_cancel_never_saves(form):
+    root, win, warnings, saved = form
+    past = find(win, ttk.Button, "« Cofnij")
+    cancel = find(win, ttk.Button, "Anuluj")
+    ahead = find(win, ttk.Button, "Dalej »")
+    assert past.master is cancel.master is ahead.master
+    assert [int(widget.grid_info()["column"]) for widget in (past, cancel, ahead)] == [0, 1, 2]
+    assert past.instate(["disabled"]) and ahead.instate(["disabled"])
+    midpoint = (past.winfo_rootx() + ahead.winfo_rootx() + ahead.winfo_width()) / 2
+    assert abs(midpoint - (win.winfo_rootx() + win.winfo_width()/2)) < 8
+    find(win, ttk.Button, "Inne zadanie").invoke()
+    root.update()
+    assert find(win, ttk.Button, "Zapisz").winfo_ismapped()
+    assert not past.instate(["disabled"])
+    cancel.invoke()
+    assert not win.winfo_exists() and not saved and not warnings

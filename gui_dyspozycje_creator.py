@@ -657,7 +657,12 @@ def open_dyspozycje_creator(
     win.title("Nowy kreator dyspozycji" if wizard_mode else (
         "Kreator – Edytuj Dyspozycję" if edit_mode else "Kreator – Dodaj Dyspozycję"
     ))
-    win.geometry("1200x800")
+    if wizard_mode:
+        sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+        width, height = min(1100, sw-36), min(710, sh-78)
+        win.geometry(f"{width}x{height}+{max(0, (sw-width)//2)}+{max(0, (sh-height)//2-16)}")
+    else:
+        win.geometry("1200x800")
     win.resizable(True, True)
     if not wizard_mode:
         try:
@@ -674,7 +679,7 @@ def open_dyspozycje_creator(
         header = tk.StringVar(win)
         from ui_theme import attach_theme
         attach_theme(win)
-        ttk.Label(frame, textvariable=header, style="WM.H1.TLabel").pack(anchor="w", pady=(0, 12))
+        ttk.Label(frame, textvariable=header, style="WM.H1.TLabel", anchor="center").pack(fill="x", pady=(6, 14))
         page_host = ttk.Frame(frame)
         page_host.pack(fill="both", expand=True)
         for_type, for_target, for_details = (ttk.Frame(page_host) for _ in range(3))
@@ -705,7 +710,13 @@ def open_dyspozycje_creator(
     if edit_mode:
         cb_type.configure(state="disabled")
     from dyspozycje_pracownicze import GENERAL_SCOPES, general_targets
-    scope_frame = ttk.Frame(for_target)
+    target_controls = for_target
+    if wizard_mode:
+        target_controls = ttk.LabelFrame(for_target, text="Wybór powiązania", padding=12)
+        target_controls.grid(row=1, column=0, columnspan=3, sticky="ew")
+        target_controls.columnconfigure(1, weight=1)
+
+    scope_frame = ttk.Frame(target_controls)
     scope_frame.grid(row=1, column=2, sticky="w", padx=(10, 0))
     ttk.Label(scope_frame, text="Dotyczy:").pack(side="left")
     saved_scope = str((ctx.get("meta") or {}).get("zakres_ogolny") or "")
@@ -720,12 +731,12 @@ def open_dyspozycje_creator(
     general_contexts = {}
 
     var_object_label = tk.StringVar(value="Obiekt:")
-    lbl_object = ttk.Label(for_target, textvariable=var_object_label)
+    lbl_object = ttk.Label(target_controls, textvariable=var_object_label)
     lbl_object.grid(row=3, column=0, sticky="w", pady=4)
 
     var_object_display = tk.StringVar()
     cb_object = ttk.Combobox(
-        for_target,
+        target_controls,
         textvariable=var_object_display,
         values=[],
         state="readonly",
@@ -735,7 +746,7 @@ def open_dyspozycje_creator(
 
     # Drugi wybór przy Maszynie/Narzędziu nie zastępuje obiektu ani jego zdjęcia.
     link_none = "Bez wskazywania wpisu"
-    link_frame = ttk.Frame(for_target)
+    link_frame = ttk.Frame(target_controls)
     link_frame.grid(row=3, column=2, sticky="w", padx=(10, 0), pady=4)
     ttk.Label(link_frame, text="Konkretny wpis:").pack(side="left")
     var_link = tk.StringVar(value=link_none)
@@ -746,7 +757,7 @@ def open_dyspozycje_creator(
     saved_link = source_link(ctx) if edit_mode else None
 
     var_exec_qty = tk.StringVar(value=str(((ctx.get('meta') or {}).get('ilosc_do_wykonania') if isinstance(ctx.get('meta'), dict) else '') or '1'))
-    exec_qty_frame = ttk.Frame(for_target)
+    exec_qty_frame = ttk.Frame(target_controls)
     exec_qty_frame.grid(row=3, column=2, sticky="w", padx=(10, 0), pady=4)
     qty_caption = ttk.Label(exec_qty_frame, text="Ilość do wykonania:")
     qty_caption.pack(side="left")
@@ -755,24 +766,36 @@ def open_dyspozycje_creator(
     exec_qty_frame.grid_remove()
 
     var_object_search = tk.StringVar()
-    lbl_object_search = ttk.Label(for_target, text="Wyszukaj:")
+    lbl_object_search = ttk.Label(target_controls, text="Wyszukaj:")
     lbl_object_search.grid(row=2, column=0, sticky="w", pady=4)
     lbl_object_search.grid_remove()
-    ent_object_search = ttk.Entry(for_target, textvariable=var_object_search)
+    ent_object_search = ttk.Entry(target_controls, textvariable=var_object_search)
     ent_object_search.grid(row=2, column=1, sticky="ew", pady=4)
     ent_object_search.grid_remove()
 
-    description_label = ttk.Label(for_details, text="Opis:")
-    description_label.grid(row=4, column=0, sticky="nw", pady=4)
-    txt_desc = tk.Text(for_details, height=6, width=54)
-    txt_desc.grid(row=4, column=1, sticky="ew", pady=4)
+    if wizard_mode:
+        for_details.columnconfigure(0, weight=1)
+        for_details.columnconfigure(1, weight=1)
+        assignment_box = ttk.LabelFrame(for_details, text="Odbiorca, termin i priorytet", padding=12)
+        assignment_box.grid(row=1, column=0, sticky="new", padx=(0, 8))
+        assignment_box.columnconfigure(1, weight=1)
+        description_box = ttk.LabelFrame(for_details, text="Treść polecenia", padding=12)
+        description_box.grid(row=1, column=1, sticky="new", padx=(8, 0))
+        description_box.columnconfigure(0, weight=1)
+    else:
+        assignment_box = description_box = for_details
+
+    description_label = ttk.Label(description_box, text="Opis:")
+    description_label.grid(row=0 if wizard_mode else 4, column=0, sticky="nw", pady=4)
+    txt_desc = tk.Text(description_box, height=7 if wizard_mode else 6, width=35 if wizard_mode else 54, wrap="word" if wizard_mode else "char")
+    txt_desc.grid(row=1 if wizard_mode else 4, column=0 if wizard_mode else 1, sticky="ew", pady=4)
     if ctx.get("opis"):
         txt_desc.insert("1.0", str(ctx.get("opis")))
 
-    ttk.Label(for_details, text="Priorytet:").grid(row=5, column=0, sticky="w", pady=4)
+    ttk.Label(assignment_box, text="Priorytet:").grid(row=5, column=0, sticky="w", pady=4)
     var_priority = tk.StringVar(value=str(ctx.get("priorytet") or "normalny"))
     cb_priority = ttk.Combobox(
-        for_details,
+        assignment_box,
         textvariable=var_priority,
         values=["niski", "normalny", "wysoki", "krytyczny"],
         state="readonly",
@@ -780,12 +803,12 @@ def open_dyspozycje_creator(
     )
     cb_priority.grid(row=5, column=1, sticky="w", pady=4)
 
-    ttk.Label(for_details, text="Termin (DD-MM-RR):").grid(row=6, column=0, sticky="w", pady=4)
+    ttk.Label(assignment_box, text="Termin (DD-MM-RR):").grid(row=6, column=0, sticky="w", pady=4)
     initial_deadline = _deadline_to_display(ctx.get("termin") or "")
     if not initial_deadline:
         initial_deadline = _dt.date.today().strftime("%d-%m-%y")
     var_deadline = tk.StringVar(value=initial_deadline)
-    deadline_frame = ttk.Frame(for_details)
+    deadline_frame = ttk.Frame(assignment_box)
     deadline_frame.grid(row=6, column=1, sticky="w", pady=4)
     ent_deadline = ttk.Entry(
         deadline_frame,
@@ -793,42 +816,56 @@ def open_dyspozycje_creator(
         width=14,
         state="readonly",
     )
-    ent_deadline.pack(side="left")
+    ent_deadline.pack(side="left", anchor="w") if not wizard_mode else ent_deadline.pack(anchor="w")
+    deadline_actions = ttk.Frame(deadline_frame) if wizard_mode else deadline_frame
+    if wizard_mode:
+        deadline_actions.pack(anchor="w", pady=(5, 0))
     ttk.Button(
-        deadline_frame,
+        deadline_actions,
         text="📅 Kalendarz",
         command=lambda: _open_deadline_calendar(),
-    ).pack(side="left", padx=(8, 0))
+    ).pack(side="left", padx=(0, 4) if wizard_mode else (8, 0))
     ttk.Button(
-        deadline_frame,
+        deadline_actions,
         text="+2 dni",
         command=lambda: _set_deadline_offset(2),
-    ).pack(side="left", padx=(8, 0))
+    ).pack(side="left", padx=(0, 4) if wizard_mode else (8, 0))
     ttk.Button(
-        deadline_frame,
+        deadline_actions,
         text="+1 tydzień",
         command=lambda: _set_deadline_offset(7),
-    ).pack(side="left", padx=(8, 0))
+    ).pack(side="left", padx=(0, 4) if wizard_mode else (8, 0))
     ttk.Button(
-        deadline_frame,
+        deadline_actions,
         text="+2 tygodnie",
         command=lambda: _set_deadline_offset(14),
-    ).pack(side="left", padx=(8, 0))
+    ).pack(side="left", padx=(0, 4) if wizard_mode else (8, 0))
 
-    var_all = tk.BooleanVar(value=bool(ctx.get("dla_wszystkich", False)))
-    chk_all = ttk.Checkbutton(for_details, text="Dyspozycja dla wszystkich", variable=var_all)
-    chk_all.grid(row=7, column=1, sticky="w", pady=(8, 4))
-
-    ttk.Label(for_details, text="Przypisane do:").grid(row=8, column=0, sticky="w", pady=4)
     var_assigned = tk.StringVar(value=str(ctx.get("przypisane_do") or ""))
-    cb_assigned = ttk.Combobox(
-        for_details,
-        textvariable=var_assigned,
-        values=_load_user_logins(),
-        state="normal",
-        width=24,
-    )
-    cb_assigned.grid(row=8, column=1, sticky="w", pady=4)
+    var_all = tk.BooleanVar(value=bool(ctx.get("dla_wszystkich", False)) or (
+        wizard_mode and not var_assigned.get().strip()
+    ))
+    if wizard_mode:
+        all_users = "Dla wszystkich"
+        recipient_display = tk.StringVar(win, value=all_users if var_all.get() else var_assigned.get())
+        ttk.Label(assignment_box, text="Odbiorca:").grid(row=0, column=0, sticky="w", pady=4)
+        cb_assigned = ttk.Combobox(assignment_box, textvariable=recipient_display,
+                                   values=(all_users, *_load_user_logins()), state="readonly", width=22)
+        cb_assigned.grid(row=0, column=1, sticky="ew", pady=(2, 8))
+
+        def select_recipient(_event=None):
+            universal = recipient_display.get() == all_users
+            var_all.set(universal)
+            var_assigned.set("" if universal else recipient_display.get())
+
+        cb_assigned.bind("<<ComboboxSelected>>", select_recipient)
+    else:
+        chk_all = ttk.Checkbutton(assignment_box, text="Dyspozycja dla wszystkich", variable=var_all)
+        chk_all.grid(row=7, column=1, sticky="w", pady=(8, 4))
+        ttk.Label(assignment_box, text="Przypisane do:").grid(row=8, column=0, sticky="w", pady=4)
+        cb_assigned = ttk.Combobox(assignment_box, textvariable=var_assigned,
+                                   values=_load_user_logins(), state="normal", width=24)
+        cb_assigned.grid(row=8, column=1, sticky="w", pady=4)
 
     object_panel = ttk.LabelFrame(for_target, text="Powiązany obiekt dyspozycji")
     object_panel.grid(row=9, column=0, columnspan=2, sticky="nsew", pady=(14, 0))
@@ -1100,9 +1137,8 @@ def open_dyspozycje_creator(
                 (f"{selected_label} · {entry.label}" if entry else f"{selected_label} · Bez wskazywania wpisu")
                 if object_id else "Wybierz maszynę lub narzędzie, a następnie konkretny wpis albo zadanie własne."
             )
-            if object_id:
-                preview = _find_machine_preview(object_id) if typ == "maszyna" else _find_tool_preview(object_id)
-                _render_object_card("Podgląd obiektu", preview)
+            if entry is not None and entry.details:
+                var_object_panel_info.set(var_object_panel_info.get() + chr(10) + entry.details[:180])
         elif typ == "narzedzie":
             var_object_panel_info.set(
                 "Narzędzie powiązane z dyspozycją: "
@@ -1188,6 +1224,8 @@ def open_dyspozycje_creator(
             )
 
     def _toggle_assigned(*_args) -> None:
+        if wizard_mode:
+            return
         if var_all.get():
             try:
                 cb_assigned.configure(state="disabled")
@@ -1258,48 +1296,65 @@ def open_dyspozycje_creator(
                           query=var_object_search.get(), selected_id=options_map.get(var_object_display.get()),
                           callback=apply_choice)
 
-    tree_button = ttk.Button(for_target, text="Wybierz z drzewka…", command=_open_order_tree)
+    tree_button = ttk.Button(target_controls, text="Wybierz z drzewka…", command=_open_order_tree)
     tree_button.grid(row=2, column=2, sticky="w", padx=(10, 0), pady=4)
     tree_button.grid_remove()
 
-    def _pick_equipment():
-        from dyspozycje_equipment_picker import open_equipment_picker
+    equipment_box = ttk.Frame(for_target) if wizard_mode else None
+    equipment_search = None
 
+    def _apply_equipment_choice(object_id, entry):
+        label = next((name for name, val in options_map.items() if val == object_id), "")
+        if not label:
+            return
+        var_object_display.set(label)
+        _refresh_specific_entries()
+        if entry is not None:
+            exact_label = next((name for name, val in link_options.items()
+                                if (val.kind, val.id) == (entry.kind, entry.id)), None)
+            if exact_label is None:
+                var_object_display.set("")
+                var_link.set(link_none)
+                _refresh_object_panel()
+                messagebox.showwarning("Dyspozycje", "Wybrany wpis nie jest już aktywny. Wybierz inny wpis.", parent=win)
+                return
+            var_link.set(exact_label)
+        _refresh_object_panel()
+
+    def _mount_equipment():
+        nonlocal equipment_search
+        if equipment_box is None:
+            return
         typ = var_type.get()
+        for child in equipment_box.winfo_children():
+            child.destroy()
+        equipment_search = None
+        if typ not in {"maszyna", "narzedzie"}:
+            equipment_box.grid_remove()
+            target_controls.grid()
+            for_target.rowconfigure(8, weight=0)
+            for_target.rowconfigure(9, weight=1)
+            return
+        from dyspozycje_equipment_picker import embed_equipment_picker
+
+        target_controls.grid_remove()
+        equipment_box.grid(row=8, column=0, columnspan=3, sticky="nsew")
+        for_target.rowconfigure(8, weight=1)
+        for_target.rowconfigure(9, weight=0)
         module = "maszyny" if typ == "maszyna" else "narzedzia"
         allows = getattr(root, "_wm_dysp_source_allowed", None)
         if callable(allows) and not allows(module):
-            messagebox.showwarning("Dyspozycje", "Nie masz dostępu do wpisów modułu źródłowego.", parent=win)
+            ttk.Label(equipment_box, text="Nie masz dostępu do modułu źródłowego.").grid(
+                row=0, column=0, padx=10, pady=10, sticky="w")
             return
-
-        def apply_choice(object_id, entry):
-            label = next((name for name, val in options_map.items() if val == object_id), "")
-            if not label:
-                return
-            var_object_search.set("")
-            var_object_display.set(label)
-            _refresh_specific_entries()
-            if entry is not None:
-                exact_label = next((name for name, val in link_options.items()
-                                    if (val.kind, val.id) == (entry.kind, entry.id)), None)
-                if exact_label is None:
-                    messagebox.showwarning("Dyspozycje", "Wybrany wpis nie jest już aktywny. Wybierz inny wpis.", parent=win)
-                    return
-                var_link.set(exact_label)
-            _refresh_object_panel()
-
         selected_id = options_map.get(var_object_display.get())
         entry = link_options.get(var_link.get())
         if selected_id and entry:
             selected_id = (selected_id, (entry.kind, entry.id))
-        open_equipment_picker(win, typ=typ, choices=[(oid, label) for label, oid in options_map.items()],
-                              query=var_object_search.get(), selected_id=selected_id, callback=apply_choice)
-
-    equipment_button = None
-    if wizard_mode:
-        equipment_button = ttk.Button(for_target, text="Wybierz obiekt i wpis…", command=_pick_equipment)
-        equipment_button.grid(row=2, column=2, sticky="w", padx=(10, 0), pady=4)
-        equipment_button.grid_remove()
+        equipment_search = embed_equipment_picker(
+            equipment_box, typ=typ, choices=[(oid, label) for label, oid in options_map.items()],
+            query=var_object_search.get(), selected_id=selected_id, callback=_apply_equipment_choice,
+        )
 
     def _refresh_object_choices(*_args) -> None:
         nonlocal options_map, all_labels
@@ -1309,11 +1364,6 @@ def open_dyspozycje_creator(
         picker_groups.clear()
         picker_semi.clear()
         tree_button.grid_remove()
-        if equipment_button is not None:
-            if var_type.get() in {"maszyna", "narzedzie"}:
-                equipment_button.grid()
-            else:
-                equipment_button.grid_remove()
         if general:
             scope = var_general_scope.get()
             describe = scope in GENERAL_SCOPES[:2]
@@ -1408,6 +1458,7 @@ def open_dyspozycje_creator(
             exec_qty_frame.grid_remove()
         _refresh_specific_entries()
         _refresh_object_panel()
+        _mount_equipment()
 
     def _refresh_general_qty(_event=None):
         if var_type.get() != "zlecenie_ogolne":
@@ -1559,6 +1610,8 @@ def open_dyspozycje_creator(
             return
 
         assigned = var_assigned.get().strip()
+        if wizard_mode and not assigned:
+            var_all.set(True)
         general = var_type.get() == "zlecenie_ogolne"
         if (general or wizard_mode) and not var_all.get() and assigned.casefold() not in {login.casefold() for login in _load_user_logins()}:
             messagebox.showwarning("Dyspozycje", "Wybierz istniejącego użytkownika WM albo zaznacz dla wszystkich.", parent=win)
@@ -1704,7 +1757,6 @@ def open_dyspozycje_creator(
         )
         win.destroy()
 
-    ttk.Button(btns, text="Anuluj", command=win.destroy).pack(side="right", padx=(8, 0))
     if wizard_mode:
         pages = (for_type, for_target, for_details)
         step_titles = ("Co dodajesz?", "Czego dotyczy?", "Komu i na kiedy?")
@@ -1713,32 +1765,56 @@ def open_dyspozycje_creator(
         initial_choice = ("inne" if var_general_scope.get() == GENERAL_SCOPES[4] else var_type.get())
         picked_type = tk.StringVar(win, value=initial_choice)
         type_buttons = {}
+        chooser = ttk.Frame(for_type)
+        chooser.place(relx=.5, rely=.46, anchor="center")
+        chooser.columnconfigure(0, uniform="dispatch", weight=1)
+        chooser.columnconfigure(1, uniform="dispatch", weight=1)
+        style = ttk.Style(win)
+        style.configure("WM.DispatchType.TButton", font=("Segoe UI", 16, "bold"), padding=(16, 20))
+        style.configure("WM.DispatchNav.TButton", font=("Segoe UI", 13, "bold"), padding=(16, 10))
+
+        def choose_type(key):
+            picked_type.set(key)
+            move_next()
+
         for i, (key, name, hint) in enumerate((
-            ("zlecenie_ogolne", "Zlecenie", "Całe zlecenie, produkt albo półprodukt"),
-            ("maszyna", "Maszyna", "Przegląd, serwis, awaria lub własne polecenie"),
-            ("narzedzie", "Narzędzie", "Zadanie z kartoteki lub własne polecenie"),
-            ("inne", "Inne zadanie", "Polecenie bez powiązania z kartoteką"),
-        ), 1):
-            control = ttk.Radiobutton(for_type, text=name, value=key, variable=picked_type)
-            control.grid(row=i, column=0, sticky="w", pady=12)
-            ttk.Label(for_type, text=hint, wraplength=500).grid(row=i, column=1, padx=16, sticky="w")
+            ("zlecenie_ogolne", "Zlecenie", "Całość, produkt albo półprodukt"),
+            ("maszyna", "Maszyna", "Przegląd, serwis lub awaria"),
+            ("narzedzie", "Narzędzie", "Zadanie z kartoteki lub własne"),
+            ("inne", "Inne zadanie", "Polecenie bez powiązania"),
+        )):
+            tile = ttk.Frame(chooser, padding=(7, 8))
+            tile.grid(row=i//2, column=i%2, sticky="nsew")
+            control = ttk.Button(tile, text=name, width=18, style="WM.DispatchType.TButton",
+                                 command=lambda value=key: choose_type(value))
+            control.pack(fill="x")
+            description = ttk.Label(tile, text=hint, anchor="center", justify="center", wraplength=250)
+            description.pack(fill="x", pady=(6, 0))
+            description.bind("<Button-1>", lambda _event, value=key: choose_type(value))
             type_buttons[key] = control
 
         summary = tk.StringVar(win)
-        ttk.Label(for_details, textvariable=summary, justify="left", wraplength=760).grid(
-            row=0, column=0, columnspan=2, sticky="w", pady=(0, 12))
+        review_box = ttk.LabelFrame(for_details, text="Podgląd przed zapisem", padding=12)
+        review_box.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 12))
+        ttk.Label(review_box, textvariable=summary, justify="left", wraplength=760).pack(anchor="w")
         step_hint = ttk.Label(for_target, wraplength=820, justify="left",
                               text="Przy zleceniu wybierz zakres w polu „Dotyczy”. Wyszukuj także po nazwie lub symbolu.")
         step_hint.grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
-        next_button = ttk.Button(btns, text="Dalej")
-        next_button.pack(side="right")
-        back_button = ttk.Button(btns, text="Wstecz")
-        back_button.pack(side="right", padx=(0, 8))
+        footer_center = ttk.Frame(btns)
+        footer_center.pack(anchor="center")
+        back_button = ttk.Button(footer_center, text="« Cofnij", width=12, style="WM.DispatchNav.TButton")
+        back_button.grid(row=0, column=0, padx=4)
+        ttk.Button(footer_center, text="Anuluj", width=12, style="WM.DispatchNav.TButton",
+                   command=win.destroy).grid(row=0, column=1, padx=4)
+        next_button = ttk.Button(footer_center, text="Dalej »", width=12, style="WM.DispatchNav.TButton")
+        next_button.grid(row=0, column=2, padx=4)
 
         def update_summary(*_args):
             desc = ("Opis (opcjonalny):" if var_link.get() in link_options else "Opis (wymagany):")
             description_label.configure(text=desc)
             item = var_object_display.get().strip() or "Nie wybrano powiązania"
+            if picked_type.get() == "inne":
+                item = "Bez powiązania z kartoteką"
             link = link_options.get(var_link.get())
             title = "Inne zadanie" if picked_type.get() == "inne" else _dysp_type_label(var_type.get())
             if var_type.get() == "zlecenie_ogolne" and picked_type.get() != "inne":
@@ -1751,8 +1827,8 @@ def open_dyspozycje_creator(
             person = "Wszyscy" if var_all.get() else var_assigned.get().strip() or "Nie wybrano"
             lines = [f"{title}: {item}"]
             if link:
-                lines.append(f"Wpis: {link.label}")
-            lines.append(f"Dla: {person}   ·   Termin: {var_deadline.get()}")
+                lines.append(f"Wpis: {link.title}" + (f" · {_deadline_to_display(link.when[:10])}" if link.when else ""))
+            lines.append(f"Dla: {person}   ·   Termin: {var_deadline.get()}   ·   Priorytet: {var_priority.get()}")
             summary.set(chr(10).join(lines))
 
         def show_step(index):
@@ -1763,13 +1839,16 @@ def open_dyspozycje_creator(
             pages[step].pack(fill="both", expand=True)
             header.set(f"{step+1}/3  ·  {step_titles[step]}")
             back_button.configure(state="normal" if step else "disabled")
-            next_button.configure(text="Zapisz" if step == 2 else "Dalej")
+            next_button.configure(text="Zapisz" if step == 2 else "Dalej »", state="disabled" if step == 0 else "normal")
             if step == 1:
                 equipment = var_type.get() in {"maszyna", "narzedzie"}
-                step_hint.configure(text=("Najpierw wybierz obiekt. Potem wybierz wpis albo dodaj własne polecenie."
+                step_hint.configure(text=("Kliknij konkretny wpis albo cały obiekt, jeśli chcesz dodać własne polecenie."
                                           if equipment else
-                                          "Wybierz zakres w polu „Dotyczy”. Możesz szukać po nazwie albo symbolu."))
-                ent_object_search.focus_set()
+                                          "Wybierz zakres i wyszukaj produkt, symbol lub numer zlecenia."))
+                if equipment and equipment_search is not None:
+                    equipment_search.focus_set()
+                elif not equipment:
+                    ent_object_search.focus_set()
             elif step == 2:
                 update_summary()
                 cb_assigned.focus_set()
@@ -1805,10 +1884,11 @@ def open_dyspozycje_creator(
 
         next_button.configure(command=move_next)
         back_button.configure(command=lambda: show_step(0 if picked_type.get() == "inne" else max(0, step-1)))
-        for var in (var_all, var_assigned, var_deadline, var_link, var_object_display, var_exec_qty):
+        for var in (var_all, var_assigned, var_deadline, var_link, var_object_display, var_exec_qty, var_priority):
             var.trace_add("write", update_summary)
         show_step(0)
     else:
+        ttk.Button(btns, text="Anuluj", command=win.destroy).pack(side="right", padx=(8, 0))
         ttk.Button(btns, text="Zapisz", command=_save).pack(side="right")
         if edit_mode and existing_id:
             ttk.Button(btns, text="Zamknij dyspozycję", command=_close_current).pack(side="left")

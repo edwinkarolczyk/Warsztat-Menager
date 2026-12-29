@@ -3,6 +3,7 @@
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
 import json
 import logging
 import tkinter as tk
@@ -21,6 +22,16 @@ class EquipmentChoice:
     id: str
     label: str
     entries: tuple[SourceEntry, ...] = ()
+
+
+def _entry_date(value):
+    text = str(value or "").strip()
+    try:
+        date = datetime.fromisoformat(text)
+    except ValueError:
+        return text
+    mask = "%d.%m.%Y %H:%M" if len(text) > 10 else "%d.%m.%Y"
+    return date.strftime(mask)
 
 
 def _search_key(value):
@@ -129,16 +140,34 @@ def _entry_colors(typ):
 
 def open_equipment_picker(parent, *, typ, choices, query, selected_id, callback):
     """Callback(object_id, SourceEntry lub None) tylko po świadomym zatwierdzeniu."""
-    choices, limited = build_equipment_choices(typ, choices)
     win = tk.Toplevel(parent)
     win.title("Wybierz maszynę" if typ == "maszyna" else "Wybierz narzędzie")
     win.transient(parent)
     win.geometry("780x470")
     win.minsize(480, 330)
-    win.columnconfigure(0, weight=1)
-    win.rowconfigure(2, weight=1)
     previous_grab = parent.grab_current()
     win.grab_set()
+
+    def close():
+        win.destroy()
+        if previous_grab is not None and previous_grab.winfo_exists():
+            previous_grab.grab_set()
+
+    _build_equipment_picker(win, typ=typ, choices=choices, query=query,
+                            selected_id=selected_id, callback=callback, close=close)
+    return win
+
+
+def embed_equipment_picker(parent, *, typ, choices, query, selected_id, callback):
+    """To samo drzewko i kolory, bez dodatkowego okna oraz potwierdzania wyboru w nim."""
+    return _build_equipment_picker(parent, typ=typ, choices=choices, query=query,
+                                   selected_id=selected_id, callback=callback)
+
+
+def _build_equipment_picker(win, *, typ, choices, query, selected_id, callback, close=None):
+    choices, limited = build_equipment_choices(typ, choices)
+    win.columnconfigure(0, weight=1)
+    win.rowconfigure(2, weight=1)
     ttk.Label(win, text="Szukaj po nazwie, numerze lub opisie wpisu.").grid(
         row=0, column=0, padx=12, pady=(10, 4), sticky="w")
     value = tk.StringVar(win, value=query or "")
@@ -152,7 +181,7 @@ def open_equipment_picker(parent, *, typ, choices, query, selected_id, callback)
     tree.grid(row=0, column=0, sticky="nsew")
     for col, label, width, minimum, stretch in (
         ("#0", "Sprzęt / konkretny wpis", 480, 240, True),
-        ("data", "Data", 120, 80, False), ("stan", "Status", 148, 100, False),
+        ("data", "Data", 145, 90, False), ("stan", "Status", 148, 100, False),
     ):
         tree.heading(col, text=label)
         tree.column(col, width=width, minwidth=minimum, stretch=stretch)
@@ -178,11 +207,6 @@ def open_equipment_picker(parent, *, typ, choices, query, selected_id, callback)
     actions.grid(row=5, column=0, padx=12, pady=(0, 10), sticky="ew")
     keys = {}
 
-    def close():
-        win.destroy()
-        if previous_grab is not None and previous_grab.winfo_exists():
-            previous_grab.grab_set()
-
     def selected():
         selection = tree.selection()
         return keys.get(selection[0]) if selection else None
@@ -190,13 +214,15 @@ def open_equipment_picker(parent, *, typ, choices, query, selected_id, callback)
     def advance(_event=None):
         target = selected()
         if target:
-            close()
+            if close is not None:
+                close()
             callback(*target)
         return "break"
 
     def toggle(_event=None):
         target = selected()
-        button.configure(state="normal" if target else "disabled")
+        if close is not None:
+            button.configure(state="normal" if target else "disabled")
         if not target:
             caption = "Wybierz sprzęt lub jeden z jego aktywnych wpisów."
         elif target[1] is None:
@@ -205,9 +231,10 @@ def open_equipment_picker(parent, *, typ, choices, query, selected_id, callback)
             caption = "Zakres: konkretny wpis źródłowy."
         banner.set(caption)
 
-    ttk.Button(actions, text="Anuluj", command=close).pack(side="right")
-    button = ttk.Button(actions, text="Wybierz zakres", command=advance, state="disabled")
-    button.pack(side="right", padx=(0, 8))
+    if close is not None:
+        ttk.Button(actions, text="Anuluj", command=close).pack(side="right", padx=(0, 8))
+        button = ttk.Button(actions, text="Wybierz zakres", command=advance, state="disabled")
+        button.pack(side="right")
     # Wspiera identyfikator sprzętu oraz opcjonalny klucz dokładnego wpisu przy ponownym otwarciu.
     current = (str(selected_id or ""), None)
     if isinstance(selected_id, tuple) and len(selected_id) == 2:
@@ -232,7 +259,9 @@ def open_equipment_picker(parent, *, typ, choices, query, selected_id, callback)
             if wanted == (choice.id, None):
                 hit = node
             for label, entry in entry_choices(entries).items():
-                leaf = tree.insert(node, "end", text=label, values=(entry.when, entry.status),
+                distinction = label[len(entry.label):] if label.startswith(entry.label) else ""
+                leaf = tree.insert(node, "end", text=entry.title + distinction,
+                                   values=(_entry_date(entry.when), entry.status),
                                    tags=("active", entry.kind))
                 keys[leaf] = (choice.id, entry)
                 if wanted == (choice.id, (entry.kind, entry.id)):
@@ -245,11 +274,24 @@ def open_equipment_picker(parent, *, typ, choices, query, selected_id, callback)
         if not keys:
             banner.set("Brak wyników. Spróbuj podać fragment nazwy lub numeru.")
 
+    applied = [current]
+
+    def selection_changed(_event=None):
+        toggle()
+        if close is None:
+            target = selected()
+            if target:
+                ref = (target[0], (target[1].kind, target[1].id) if target[1] else None)
+                if ref != applied[0]:
+                    applied[0] = ref
+                    callback(*target)
+
     value.trace_add("write", redraw)
-    tree.bind("<<TreeviewSelect>>", toggle)
-    tree.bind("<Return>", advance)
-    win.bind("<Escape>", lambda _event: close())
-    win.protocol("WM_DELETE_WINDOW", close)
+    tree.bind("<<TreeviewSelect>>", selection_changed)
+    if close is not None:
+        tree.bind("<Return>", advance)
+        win.bind("<Escape>", lambda _event: close())
+        win.protocol("WM_DELETE_WINDOW", close)
     redraw()
     search.focus_set()
-    return win
+    return search
